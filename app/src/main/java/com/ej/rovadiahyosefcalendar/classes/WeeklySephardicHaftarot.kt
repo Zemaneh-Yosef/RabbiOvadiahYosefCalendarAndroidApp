@@ -124,7 +124,7 @@ class WeeklySephardicHaftarot {
                 Parshah.VAYAKHEL -> HaftarahReading("וישלח המלך", "מלכים א ז")
                 Parshah.PEKUDEI, Parshah.VAYAKHEL_PEKUDEI -> HaftarahReading("ויעש חירום", "מלכים א ז")
                 Parshah.VAYIKRA -> HaftarahReading("עם זו", "ישעיה מ\"ג")
-                Parshah.TZAV -> HaftarahReading("כה אמרס", "ירמיה ז")
+                Parshah.TZAV -> HaftarahReading("כה אמר", "ירמיה ז")
                 Parshah.SHMINI -> HaftarahReading("ויסף עוד", "שמואל ב ו")
                 Parshah.TAZRIA -> HaftarahReading("ואיש בא", "מלכים ב ד")
                 Parshah.METZORA, Parshah.TAZRIA_METZORA -> HaftarahReading("וארבעה אנשים", "מלכים ב ז")
