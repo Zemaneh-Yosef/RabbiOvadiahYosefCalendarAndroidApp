@@ -974,7 +974,7 @@ public class SiddurFragment extends Fragment {
                 result = TextUtils.join(", ", entries);
             } else if (prayer.equals("מנחה")) {
                 List<String> entries = new ArrayList<>();
-                if (isMinchaAfterSunsetBeforeTzeit) {
+                if (isMinchaAfterSunsetBeforeTzeit && !showAllPrayers) {
                     timeAdjustedJDI.back();
                 }
                 if (timeAdjustedJDI.getJewishCalendar().isRoshChodesh() || timeAdjustedJDI.getJewishCalendar().isCholHamoed()) {
@@ -1000,7 +1000,7 @@ public class SiddurFragment extends Fragment {
                 };
                 entries.add(tachanun);
                 result = TextUtils.join(", ", entries);
-                if (isMinchaAfterSunsetBeforeTzeit) {
+                if (isMinchaAfterSunsetBeforeTzeit && !showAllPrayers) {
                     timeAdjustedJDI.forward();
                 }
             } else if (prayer.equals("ערבית")) {
