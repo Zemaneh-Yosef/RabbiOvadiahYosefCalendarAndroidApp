@@ -574,7 +574,11 @@ public class Utils {
                     hebrewSentence.append(" ו");
                 }
             } else if (number >= 10) {
-                hebrewSentence.append(hebrewUnits.get(number - 10)).append(" ").append("עשרה");
+                if (number == 10) {
+                    hebrewSentence.append(hebrewTens.get(10));
+                } else {
+                    hebrewSentence.append(hebrewUnits.get(number - 10)).append(" ").append("עשרה");
+                }
                 number = 0;
             }
 
