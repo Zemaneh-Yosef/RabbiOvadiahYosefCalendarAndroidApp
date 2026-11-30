@@ -1131,7 +1131,8 @@ public class SiddurFragment extends Fragment {
             }
 
             if ((intentDate.getJewishCalendar().getYomTovIndex() == JewishCalendar.PURIM ||
-                    intentDate.getJewishCalendar().getYomTovIndex() == JewishCalendar.SHUSHAN_PURIM)
+                    intentDate.getJewishCalendar().getYomTovIndex() == JewishCalendar.SHUSHAN_PURIM ||
+                    intentDate.isPurimMeshulash())
                     && !prayer.equals(mContext.getString(R.string.birchat_meyin_shalosh))// no text for purim in birchat meyin shalosh unlike birchat hamazon
                     && !prayer.equals(mContext.getString(R.string.birchat_levana))
                     && !prayer.equals(mContext.getString(R.string.tefilat_haderech))
