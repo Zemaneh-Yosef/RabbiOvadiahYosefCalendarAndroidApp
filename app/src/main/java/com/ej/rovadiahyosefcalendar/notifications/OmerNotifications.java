@@ -232,6 +232,9 @@ public class OmerNotifications extends BroadcastReceiver implements Consumer<Loc
         if (status.isEmpty()) {
             return;// outside the 7 - 14-day window
         }
+        if (jewishDateInfo.tomorrow().getJewishCalendar().isAssurBemelacha()) {
+            return;// not said on Shabbat or Yom Tov nights
+        }
         Instant now = Instant.now();
         Instant sunset = c.getSunset();
         if (sunset != null && now.isBefore(sunset)) {
