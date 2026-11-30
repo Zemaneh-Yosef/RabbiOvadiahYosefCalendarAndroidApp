@@ -31,13 +31,13 @@ public class LimudAdapter extends RecyclerView.Adapter<LimudAdapter.ZmanViewHold
     private final JewishDateInfo mJewishDateInfo;
     private View.OnClickListener onSeeMoreClickListener = null;
     private static final String[] masechtosBavliSefariaTransliterated = { "Berakhot", "Shabbat", "Eruvin", "Pesachim", "Shekalim",
-            "Yoma", "Sukkah", "Beitzah", "Rosh_Hashana", "Taanit", "Megillah", "Moed_Katan", "Chagigah", "Yevamot",
+            "Yoma", "Sukkah", "Beitzah", "Rosh_Hashanah", "Taanit", "Megillah", "Moed_Katan", "Chagigah", "Yevamot",
             "Ketubot", "Nedarim", "Nazir", "Sotah", "Gittin", "Kiddushin", "Bava_Kamma", "Bava_Metzia", "Bava_Batra",
             "Sanhedrin", "Makkot", "Shevuot", "Avodah_Zarah", "Horayot", "Zevachim", "Menachot", "Chullin", "Bekhorot",
             "Arakhin", "Temurah", "Keritot", "Meilah", "Kinnim", "Tamid", "Midot", "Niddah" };
     private static final String[] masechtotYerushalmiSephariaTransliterated = { "Berakhot", "Peah", "Demai", "Kilayim", "Sheviit",
             "Terumot", "Maasrot", "Maaser_Sheni", "Challah", "Orlah", "Bikkurim", "Shabbat", "Eruvin", "Pesachim",
-            "Beitzah", "Rosh_Hashana", "Yoma", "Sukkah", "Taanit", "Shekalim", "Megillah", "Chagigah", "Moed_Katan",
+            "Beitzah", "Rosh_Hashanah", "Yoma", "Sukkah", "Taanit", "Shekalim", "Megillah", "Chagigah", "Moed_Katan",
             "Yevamot", "Ketubot", "Sotah", "Nedarim", "Nazir", "Gittin", "Kiddushin", "Bava_Kamma", "Bava_Metzia",
             "Bava_Batra", "Shevuot", "Makkot", "Sanhedrin", "Avodah_Zarah", "Horayot", "Niddah", "No Daf Today" };
 
@@ -123,10 +123,10 @@ public class LimudAdapter extends RecyclerView.Adapter<LimudAdapter.ZmanViewHold
                 } else if (limudim.get(position).getLimudTitle().contains(context.getString(R.string.yerushalmi_yomi))) {
                     Daf dafYomiYerushalmi = YerushalmiYomiCalculator.getDafYomiYerushalmi(mJewishDateInfo.getJewishCalendar());
                     dafYomiYerushalmi.setYerushalmiMasechtaTransliterated(masechtotYerushalmiSephariaTransliterated);
-                    String yerushalmiYomiLink = "https://www.sefaria.org/" + "Jerusalem_Talmud_" + dafYomiYerushalmi.getYerushalmiMasechtaTransliterated();
                     dialogBuilder.setTitle(context.getString(R.string.open_sefaria_link_for) + limudim.get(position).getLimudTitle().replace(context.getString(R.string.yerushalmi_yomi) + " ", "") + "?")
                             .setMessage(R.string.this_will_open_the_sefaria_website_or_app_in_a_new_window_with_the_page)
-                            .setPositiveButton(context.getString(R.string.open), (dialog, which) -> Utils.startActivitySafely(context, new Intent(Intent.ACTION_VIEW).setData(Uri.parse(yerushalmiYomiLink))))
+                            .setPositiveButton(context.getString(R.string.open), (dialog, which) -> YerushalmiSefariaLink.link(dafYomiYerushalmi.getYerushalmiMasechtaTransliterated(), dafYomiYerushalmi.getDaf(),
+                                    url -> Utils.startActivitySafely(context, new Intent(Intent.ACTION_VIEW).setData(Uri.parse(url)))))
                             .setNegativeButton(context.getString(R.string.dismiss), (dialog, which) -> dialog.dismiss())
                             .show();
                 } else if (limudim.get(position).getLimudTitle().contains(context.getString(R.string.mishna_yomi))) {
