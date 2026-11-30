@@ -610,7 +610,7 @@ class MainActivity : ComponentActivity() {
         }
 
         if (sharedPref.getBoolean("showShabbatMevarchim", false)) {
-            if (mJewishDateInfo.tomorrow().jewishCalendar.isShabbosMevorchim) {
+            if (mJewishDateInfo.jewishCalendar.isShabbosMevorchim) {
                 zmanim.add(ZmanListEntry("שבת מברכים"))
             }
         }
