@@ -123,10 +123,10 @@ public class LimudAdapter extends RecyclerView.Adapter<LimudAdapter.ZmanViewHold
                 } else if (limudim.get(position).getLimudTitle().contains(context.getString(R.string.yerushalmi_yomi))) {
                     Daf dafYomiYerushalmi = YerushalmiYomiCalculator.getDafYomiYerushalmi(mJewishDateInfo.getJewishCalendar());
                     dafYomiYerushalmi.setYerushalmiMasechtaTransliterated(masechtotYerushalmiSephariaTransliterated);
-                    String yerushalmiYomiLink = "https://www.sefaria.org/" + "Jerusalem_Talmud_" + dafYomiYerushalmi.getYerushalmiMasechtaTransliterated();
                     dialogBuilder.setTitle(context.getString(R.string.open_sefaria_link_for) + limudim.get(position).getLimudTitle().replace(context.getString(R.string.yerushalmi_yomi) + " ", "") + "?")
                             .setMessage(R.string.this_will_open_the_sefaria_website_or_app_in_a_new_window_with_the_page)
-                            .setPositiveButton(context.getString(R.string.open), (dialog, which) -> Utils.startActivitySafely(context, new Intent(Intent.ACTION_VIEW).setData(Uri.parse(yerushalmiYomiLink))))
+                            .setPositiveButton(context.getString(R.string.open), (dialog, which) -> YerushalmiSefariaLink.link(dafYomiYerushalmi.getYerushalmiMasechtaTransliterated(), dafYomiYerushalmi.getDaf(),
+                                    url -> Utils.startActivitySafely(context, new Intent(Intent.ACTION_VIEW).setData(Uri.parse(url)))))
                             .setNegativeButton(context.getString(R.string.dismiss), (dialog, which) -> dialog.dismiss())
                             .show();
                 } else if (limudim.get(position).getLimudTitle().contains(context.getString(R.string.mishna_yomi))) {
