@@ -11,6 +11,7 @@ import android.os.PersistableBundle;
 import android.util.Log;
 
 import com.ej.rovadiahyosefcalendar.activities.ZmanimAppWidget;
+import com.ej.rovadiahyosefcalendar.activities.ZmanimDetailedWidget;
 import com.ej.rovadiahyosefcalendar.classes.ROZmanimCalendar;
 import com.kosherjava.zmanim.util.GeoLocation;
 
@@ -87,6 +88,7 @@ public class VisibleSunriseJob extends JobService {
                 if (computed) {// set the notifications again with them, and redraw the widget
                     sendBroadcast(new Intent(this, ZmanimNotifications.class));
                     ZmanimAppWidget.updateAllWidgets(this);
+                    ZmanimDetailedWidget.updateAllWidgets(this);
                 }
                 jobFinished(params, false);
             }

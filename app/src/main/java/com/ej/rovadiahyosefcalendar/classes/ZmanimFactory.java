@@ -37,6 +37,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 
@@ -358,7 +359,15 @@ public class ZmanimFactory {
     }
 
     public static ZmanListEntry getNextUpcomingZman(LocalDate mCurrentDateShown, ROZmanimCalendar roZmanimCalendar, JewishDateInfo mJewishDateInfo, SharedPreferences mSettingsPreferences, SharedPreferences mSharedPreferences) {
-        ZmanListEntry theZman = null;
+        List<ZmanListEntry> upcoming = getUpcomingZmanim(mCurrentDateShown, roZmanimCalendar, mJewishDateInfo, mSettingsPreferences, mSharedPreferences, 1);
+        return upcoming.isEmpty() ? null : upcoming.get(0);
+    }
+
+    /**
+     * The next {@code count} zmanim after now, in time order, drawn from the same list the app shows for yesterday, today
+     * and tomorrow.
+     */
+    public static List<ZmanListEntry> getUpcomingZmanim(LocalDate mCurrentDateShown, ROZmanimCalendar roZmanimCalendar, JewishDateInfo mJewishDateInfo, SharedPreferences mSettingsPreferences, SharedPreferences mSharedPreferences, int count) {
         List<ZmanListEntry> zmanim = new ArrayList<>();
         LocalDate today = LocalDate.now();
         ROZmanimCalendar mROZmanimCalendar = roZmanimCalendar.getCopy();
@@ -381,13 +390,15 @@ public class ZmanimFactory {
 
         mROZmanimCalendar.setLocalDate(mCurrentDateShown);
         mJewishDateInfo.setLocalDate(mCurrentDateShown);//reset
-        //find the next upcoming zman that is after the current time and before all the other zmanim
-        for (ZmanListEntry zmanListEntry: zmanim) {
-            if (zmanListEntry.getZman() != null && zmanListEntry.getZman().isAfter(Instant.now()) && (theZman == null || zmanListEntry.getZman().isBefore(theZman.getZman()))) {
-                theZman = zmanListEntry;
+        Instant now = Instant.now();
+        List<ZmanListEntry> upcoming = new ArrayList<>();
+        for (ZmanListEntry zmanListEntry : zmanim) {
+            if (zmanListEntry.getZman() != null && zmanListEntry.getZman().isAfter(now)) {
+                upcoming.add(zmanListEntry);
             }
         }
-        return theZman;
+        upcoming.sort(Comparator.comparing(ZmanListEntry::getZman));
+        return upcoming.subList(0, Math.min(count, upcoming.size()));
     }
 
     public static List<ZmanListEntry> getDemoZmanim(boolean isZmanimInHebrew, boolean isZmanimEnglishTranslated, boolean isZmanimAmericanized) {

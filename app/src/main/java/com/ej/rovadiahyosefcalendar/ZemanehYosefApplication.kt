@@ -10,6 +10,7 @@ import androidx.preference.PreferenceManager
 import java.time.LocalDate
 import com.ej.rovadiahyosefcalendar.classes.DpadSupport
 import com.ej.rovadiahyosefcalendar.activities.ZmanimAppWidget
+import com.ej.rovadiahyosefcalendar.activities.ZmanimDetailedWidget
 import com.ej.rovadiahyosefcalendar.classes.WatchZmanimSync
 import com.ej.rovadiahyosefcalendar.notifications.ZmanimNotifications
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.RefractionRepository
@@ -54,6 +55,7 @@ class ZemanehYosefApplication : Application() {
     private val updateNotificationsAndWidget = Runnable {
         sendBroadcast(Intent(this, ZmanimNotifications::class.java))
         ZmanimAppWidget.updateAllWidgets(this)
+        ZmanimDetailedWidget.updateAllWidgets(this)
     }
     private fun scheduleNotificationsAndWidgetUpdate() {
         handler.post {

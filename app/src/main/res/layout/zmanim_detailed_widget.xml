@@ -1,0 +1,115 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/detailed_widget_container"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/detailed_widget_background"
+    android:orientation="vertical"
+    android:padding="16dp"
+    android:theme="@style/AppTheme.AppWidgetContainer">
+
+    <!-- Top row: Gregorian date | Location | Hebrew date. Kept left-to-right in every locale -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:layoutDirection="ltr"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/detailed_gregorian_date"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="left"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            tools:text="10 January" />
+
+        <TextView
+            android:id="@+id/detailed_location_name"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:textSize="13sp"
+            android:textStyle="normal"
+            tools:text="Queens, NY (10367)" />
+
+        <TextView
+            android:id="@+id/detailed_hebrew_date"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="right"
+            android:textSize="14sp"
+            tools:text="י טבת" />
+
+    </LinearLayout>
+
+    <!-- Divider line. A FrameLayout, since plain View isn't allowed in widgets -->
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="2dp"
+        android:background="@color/cardview_border" />
+
+    <!-- Middle section: Tachanun + Daf beside the Parasha, centered as one group -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:layoutDirection="ltr"
+        android:orientation="horizontal"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginRight="12dp"
+            android:gravity="left"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/detailed_tachanun"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textSize="13sp"
+                tools:text="Tachanun Today" />
+
+            <TextView
+                android:id="@+id/detailed_daf_yomi"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingTop="2dp"
+                android:textSize="12sp"
+                tools:text="זבחים יט." />
+
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/detailed_parasha"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:textSize="36sp"
+            android:textStyle="bold"
+            tools:text="ויחי" />
+
+    </LinearLayout>
+
+    <!-- Upcoming zmanim. Rows are added in code, as many as fit the widget's height -->
+    <LinearLayout
+        android:id="@+id/detailed_zmanim_list"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical" />
+
+</LinearLayout>
