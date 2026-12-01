@@ -19,6 +19,7 @@ import androidx.core.view.WindowInsetsCompat;
 
 import com.ej.rovadiahyosefcalendar.classes.Utils;
 import com.ej.rovadiahyosefcalendar.R;
+import com.google.android.material.color.MaterialColors;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.royrodriguez.transitionbutton.TransitionButton;
 
@@ -64,7 +65,7 @@ public class WelcomeScreenActivity extends AppCompatActivity {
         });
         TransitionButton getStarted = findViewById(R.id.getStartedButton);
         GradientDrawable squareBackground = new GradientDrawable();
-        squareBackground.setColor(ContextCompat.getColor(this, R.color.light_blue)); // or your app color
+        squareBackground.setColor(MaterialColors.getColor(this, R.attr.colorPrimary, ContextCompat.getColor(this, R.color.light_blue)));
         squareBackground.setCornerRadius(0f); // removes rounding
 
         getStarted.setBackground(squareBackground);

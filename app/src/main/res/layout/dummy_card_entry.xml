@@ -15,7 +15,7 @@
         <View
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="#E0E0E0" />
+            android:background="?attr/colorSurfaceVariant" />
 
     </com.google.android.material.card.MaterialCardView>
 

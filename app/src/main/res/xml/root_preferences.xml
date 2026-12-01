@@ -143,7 +143,7 @@
             app:allowDividerBelow="false" />
 
         <com.github.tttt55.materialyoupreferences.preferences.MaterialColorPreference
-            android:defaultValue="?attr/colorOnBackground"
+            android:defaultValue="?android:attr/colorBackground"
             app:key="backgroundColor"
             app:selectable="true"
             app:summary="@string/choose_the_color_of_the_background"
@@ -160,7 +160,7 @@
             app:allowDividerBelow="false" />
 
         <com.github.tttt55.materialyoupreferences.preferences.MaterialColorPreference
-            android:defaultValue="#FFFFFFFF"
+            android:defaultValue="?attr/colorOnSurface"
             app:key="textColor"
             app:selectable="true"
             app:summary="@string/choose_the_color_of_the_text"
@@ -169,7 +169,7 @@
             app:allowDividerBelow="false" />
 
         <com.github.tttt55.materialyoupreferences.preferences.MaterialColorPreference
-            android:defaultValue="@color/dark_blue"
+            android:defaultValue="?attr/colorPrimary"
             app:key="calendarButtonColor"
             app:selectable="true"
             app:summary="@string/choose_the_color_of_the_calendar_button"

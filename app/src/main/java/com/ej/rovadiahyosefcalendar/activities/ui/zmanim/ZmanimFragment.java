@@ -31,6 +31,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -98,6 +99,7 @@ import com.ej.rovadiahyosefcalendar.notifications.DailyNotifications;
 import com.ej.rovadiahyosefcalendar.notifications.NotificationUtils;
 import com.ej.rovadiahyosefcalendar.notifications.OmerNotifications;
 import com.ej.rovadiahyosefcalendar.notifications.ZmanimNotifications;
+import com.google.android.material.color.MaterialColors;
 import com.google.android.material.datepicker.MaterialDatePicker;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.kosherjava.zmanim.hebrewcalendar.HebrewDateFormatter;
@@ -1372,7 +1374,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
 
         for (int i = 0; i < 7; i++) {
             if (sROZmanimCalendar.getLocalDate().equals(LocalDate.now())) {
-                weeklyInfo.get(i)[4].setBackgroundColor(mContext.getColor(R.color.dark_gold));
+                weeklyInfo.get(i)[4].setBackgroundColor(MaterialColors.getColor(mContext, com.google.android.material.R.attr.colorTertiaryContainer, mContext.getColor(R.color.dark_gold)));
             } else {
                 weeklyInfo.get(i)[4].setBackground(null);
             }
@@ -1786,6 +1788,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
         }
 
         boolean isShabbat = sCurrentDateShown.getDayOfWeek() == DayOfWeek.SATURDAY;
+        mCalendarButton.setCompoundDrawableTintList(null);
 
         StringBuilder sb = new StringBuilder();
 
@@ -1963,11 +1966,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             mActivity.getWindow().setHideOverlayWindows(false);
         }
-        if (sSharedPreferences.getBoolean("useDefaultCalButtonColor", true)) {
-            mCalendarButton.setBackgroundColor(mContext.getColor(R.color.dark_blue));
-        } else {
-            mCalendarButton.setBackgroundColor(sSharedPreferences.getInt("CalButtonColor", 0x18267C));
-        }
+        applyCalendarButtonColors();
         mCalendarButton.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, Utils.getCurrentCalendarDrawable(sSettingsPreferences, sROZmanimCalendar.getLocalDate()));
         mNextDate.setVisibility(View.VISIBLE);
         mPreviousDate.setVisibility(View.VISIBLE);
@@ -2119,16 +2118,27 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                 binding.prevDay.setBackgroundColor(bgColor);
             } else {// use default
                 mLayout.setBackgroundColor(0);
-                binding.nextDay.setBackgroundColor(ContextCompat.getColor(mContext, R.color.buttonColor));
-                binding.prevDay.setBackgroundColor(ContextCompat.getColor(mContext, R.color.buttonColor));
+                binding.nextDay.setBackgroundColor(MaterialColors.getColor(mContext, android.R.attr.colorBackground, ContextCompat.getColor(mContext, R.color.buttonColor)));
+                binding.prevDay.setBackgroundColor(MaterialColors.getColor(mContext, android.R.attr.colorBackground, ContextCompat.getColor(mContext, R.color.buttonColor)));
             }
             if (mDailySummary != null) {
                 mDailySummary.applyThemeColors();
             }
             if (!sShabbatMode) {
-                mCalendarButton.setBackgroundColor(sSharedPreferences.getBoolean("useDefaultCalButtonColor", true) ? mContext.getColor(R.color.dark_blue) : sSharedPreferences.getInt("CalButtonColor", 0x18267C));
+                applyCalendarButtonColors();
             }
             mCalendarButton.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, Utils.getCurrentCalendarDrawable(sSettingsPreferences, sCurrentDateShown));
+        }
+    }
+
+    private void applyCalendarButtonColors() {
+        if (sSharedPreferences.getBoolean("useDefaultCalButtonColor", true)) {
+            mCalendarButton.setBackgroundColor(MaterialColors.getColor(mContext, R.attr.colorPrimary, mContext.getColor(R.color.dark_blue)));
+            mCalendarButton.setCompoundDrawableTintList(ColorStateList.valueOf(MaterialColors.getColor(mContext, R.attr.colorOnPrimary, 0xFFFFFFFF)));
+        } else {
+            // A custom button color keeps the user's own light/dark icon choice
+            mCalendarButton.setBackgroundColor(sSharedPreferences.getInt("CalButtonColor", 0x18267C));
+            mCalendarButton.setCompoundDrawableTintList(null);
         }
     }
 

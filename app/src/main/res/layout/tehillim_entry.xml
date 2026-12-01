@@ -12,7 +12,7 @@
         style="@style/Theme.AppTheme.MaterialPreferenceCategory.Text"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:textColor="@color/light_blue_A400"
+        android:textColor="?attr/colorPrimary"
         android:visibility="gone"
         tools:text="Book 1"
         tools:visibility="visible" />

@@ -12,6 +12,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.ej.rovadiahyosefcalendar.R;
+import com.google.android.material.color.MaterialColors;
 
 import java.util.List;
 
@@ -49,7 +50,7 @@ public class WeeklyHillulotAdapter extends RecyclerView.Adapter<WeeklyHillulotAd
         Day day = mDays.get(position);
         holder.mDay.setText(day.label());
         if (day.isToday()) {
-            holder.mDay.setBackgroundColor(mContext.getColor(R.color.dark_gold));
+            holder.mDay.setBackgroundColor(MaterialColors.getColor(mContext, com.google.android.material.R.attr.colorTertiaryContainer, mContext.getColor(R.color.dark_gold)));
         } else {
             holder.mDay.setBackgroundResource(R.drawable.border);
         }

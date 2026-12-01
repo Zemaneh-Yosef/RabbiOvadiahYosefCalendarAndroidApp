@@ -25,7 +25,7 @@ import androidx.core.app.ActivityCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
-import androidx.fragment.app.FragmentActivity;
+import androidx.appcompat.app.AppCompatActivity;
 
 import com.ej.rovadiahyosefcalendar.R;
 import com.ej.rovadiahyosefcalendar.databinding.ActivityJerusalemDirectionMapsBinding;
@@ -36,11 +36,13 @@ import com.google.android.gms.maps.SupportMapFragment;
 import com.google.android.gms.maps.model.BitmapDescriptorFactory;
 import com.google.android.gms.maps.model.LatLng;
 import com.google.android.gms.maps.model.LatLngBounds;
+import com.google.android.gms.maps.model.MapColorScheme;
 import com.google.android.gms.maps.model.Marker;
 import com.google.android.gms.maps.model.MarkerOptions;
 import com.google.android.gms.maps.model.Polyline;
 import com.google.android.gms.maps.model.PolylineOptions;
 import com.google.android.material.appbar.MaterialToolbar;
+import com.google.android.material.color.MaterialColors;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.snackbar.Snackbar;
 import com.google.maps.android.SphericalUtil;
@@ -49,7 +51,7 @@ import com.kosherjava.zmanim.util.GeoLocation;
 import java.util.ArrayList;
 import java.util.LinkedList;
 
-public class JerusalemDirectionMapsActivity extends FragmentActivity implements OnMapReadyCallback, SensorEventListener {
+public class JerusalemDirectionMapsActivity extends AppCompatActivity implements OnMapReadyCallback, SensorEventListener {
 
     private SensorManager sensorManager;
     private Sensor accelerometer;
@@ -147,6 +149,7 @@ public class JerusalemDirectionMapsActivity extends FragmentActivity implements 
     @SuppressLint("PotentialBehaviorOverride")
     @Override
     public void onMapReady(@NonNull GoogleMap googleMap) {
+        googleMap.setMapColorScheme(MapColorScheme.FOLLOW_SYSTEM);
         DisplayMetrics displayMetrics = new DisplayMetrics();
         if (getWindowManager() != null) {
             getWindowManager().getDefaultDisplay().getMetrics(displayMetrics);
@@ -194,7 +197,7 @@ public class JerusalemDirectionMapsActivity extends FragmentActivity implements 
             return true;
         });
 
-        Polyline polyline = googleMap.addPolyline(new PolylineOptions().width(4.5f).color(Color.BLUE));
+        Polyline polyline = googleMap.addPolyline(new PolylineOptions().width(4.5f).color(MaterialColors.getColor(this, R.attr.colorPrimary, Color.BLUE)));
         ArrayList<LatLng> points = new ArrayList<>();
         points.add(new LatLng(sLatitude, sLongitude));
         points.add(jer);
@@ -328,15 +331,16 @@ public class JerusalemDirectionMapsActivity extends FragmentActivity implements 
     public void onAccuracyChanged(Sensor sensor, int accuracy) {
         if (accuracy == SENSOR_STATUS_UNRELIABLE || accuracy == SensorManager.SENSOR_STATUS_ACCURACY_LOW) {
             Snackbar.make(this.findViewById(R.id.map), R.string.sensor_accuracy_is_low_please_move_the_device_in_a_figure_eight_movement_to_increase_the_accuracy, Snackbar.LENGTH_LONG)
-                    .setBackgroundTint(Color.RED)
+                    .setBackgroundTint(MaterialColors.getColor(this, R.attr.colorError, Color.RED))
+                    .setTextColor(MaterialColors.getColor(this, R.attr.colorOnError, Color.WHITE))
                     .show();
         } else if (accuracy == SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM || accuracy == SensorManager.SENSOR_STATUS_ACCURACY_HIGH) {
             Snackbar.make(this.findViewById(R.id.map), R.string.sensor_accuracy_is_okay, Snackbar.LENGTH_LONG)
-                    .setBackgroundTint(Color.GREEN)
+                    .setBackgroundTint(getColor(R.color.green))
+                    .setTextColor(getColor(R.color.black))
                     .show();
         } else if (accuracy == SensorManager.SENSOR_STATUS_NO_CONTACT) {
             Snackbar.make(this.findViewById(R.id.map), R.string.no_sensor_found, Snackbar.LENGTH_LONG)
-                    .setBackgroundTint(Color.BLACK)
                     .show();
         }
     }

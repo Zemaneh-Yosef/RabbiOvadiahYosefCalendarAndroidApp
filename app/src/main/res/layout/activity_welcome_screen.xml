@@ -122,11 +122,11 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="@string/get_started"
-                android:textColor="@android:color/white"
+                android:textColor="?attr/colorOnPrimary"
                 android:textSize="16sp"
                 android:background="@drawable/button_square_background"
                 android:backgroundTint="@null"
-                app:defaultColor="@color/light_blue"
+                app:defaultColor="?attr/colorPrimary"
                 app:loaderColor="@android:color/white" />
 
         </LinearLayout>

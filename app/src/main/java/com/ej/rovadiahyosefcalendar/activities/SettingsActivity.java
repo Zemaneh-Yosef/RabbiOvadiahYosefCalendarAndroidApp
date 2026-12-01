@@ -37,6 +37,7 @@ import com.ej.rovadiahyosefcalendar.classes.MaterialButtonToggleGroupPreference;
 import com.github.tttt55.materialyoupreferences.preferences.MaterialColorPreference;
 import com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference;
 import com.google.android.material.appbar.MaterialToolbar;
+import com.google.android.material.color.MaterialColors;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.skydoves.colorpickerview.ColorPickerDialog;
 import com.skydoves.colorpickerview.listeners.ColorEnvelopeListener;
@@ -189,9 +190,9 @@ public class SettingsActivity extends AppCompatActivity {
             MaterialColorPreference backgroundColorPref = findPreference("backgroundColor");
             if (backgroundColorPref != null) {
                 backgroundColorPref.setOnPreferenceClickListener(preference -> {
-                    new ColorPickerDialog.Builder(requireContext())
+                    startingAt(new ColorPickerDialog.Builder(requireContext())
                         .setTitle(getString(R.string.set_background_color))
-                        .setPreferenceName("backgroundColor")
+                        .setPreferenceName("backgroundColor"), themeColor(android.R.attr.colorBackground))
                         .setPositiveButton(getString(R.string.confirm), (ColorEnvelopeListener) (envelope, fromUser) -> {
                             if (fromUser) {
                                 requireContext().getSharedPreferences(SHARED_PREF, MODE_PRIVATE)
@@ -217,9 +218,9 @@ public class SettingsActivity extends AppCompatActivity {
                                 .apply();
                             PreferenceManager.getDefaultSharedPreferences(requireContext())
                                 .edit()
-                                .putInt("backgroundColor", 0x32312C)
+                                .putInt("backgroundColor", themeColor(android.R.attr.colorBackground))
                                 .apply();
-                            backgroundColorPref.setColor(0x32312C);
+                            backgroundColorPref.setColor(themeColor(android.R.attr.colorBackground));
                         })
                         .setNegativeButton(getString(R.string.cancel), (dialogInterface, i) -> dialogInterface.dismiss())
                         .setBottomSpace(12) // set a bottom space between the last slidebar and buttons.
@@ -300,9 +301,9 @@ public class SettingsActivity extends AppCompatActivity {
             MaterialColorPreference textColorPref = findPreference("textColor");
             if (textColorPref != null) {
                 textColorPref.setOnPreferenceClickListener(preference -> {
-                    new ColorPickerDialog.Builder(requireContext())
+                    startingAt(new ColorPickerDialog.Builder(requireContext())
                         .setTitle(getString(R.string.set_text_color))
-                        .setPreferenceName("textColor")
+                        .setPreferenceName("textColor"), themeColor(R.attr.colorOnSurface))
                         .setPositiveButton(getString(R.string.confirm), (ColorEnvelopeListener) (envelope, fromUser) -> {
                             if (fromUser) {
                                 requireContext().getSharedPreferences(SHARED_PREF, MODE_PRIVATE)
@@ -324,9 +325,9 @@ public class SettingsActivity extends AppCompatActivity {
                                 .apply();
                             PreferenceManager.getDefaultSharedPreferences(requireContext())
                                 .edit()
-                                .putInt("textColor", 0xFFFFFF)
+                                .putInt("textColor", themeColor(R.attr.colorOnSurface))
                                 .apply();
-                            textColorPref.setColor(0xFFFFFF);
+                            textColorPref.setColor(themeColor(R.attr.colorOnSurface));
                         })
                         .setNegativeButton(getString(R.string.cancel), (dialogInterface, i) -> dialogInterface.dismiss())
                         .setBottomSpace(12) // set a bottom space between the last slidebar and buttons.
@@ -338,9 +339,9 @@ public class SettingsActivity extends AppCompatActivity {
             MaterialColorPreference calendarButtonColorPref = findPreference("calendarButtonColor");
             if (calendarButtonColorPref != null) {
                 calendarButtonColorPref.setOnPreferenceClickListener(preference -> {
-                    new ColorPickerDialog.Builder(requireContext())
+                    startingAt(new ColorPickerDialog.Builder(requireContext())
                         .setTitle(getString(R.string.set_calendar_button_color))
-                        .setPreferenceName("calendarButtonColor")
+                        .setPreferenceName("calendarButtonColor"), themeColor(R.attr.colorPrimary))
                         .setPositiveButton(getString(R.string.confirm), (ColorEnvelopeListener) (envelope, fromUser) -> {
                             if (fromUser) {
                                 requireContext().getSharedPreferences(SHARED_PREF, MODE_PRIVATE)
@@ -362,9 +363,9 @@ public class SettingsActivity extends AppCompatActivity {
                                 .apply();
                             PreferenceManager.getDefaultSharedPreferences(requireContext())
                                 .edit()
-                                .putInt("calendarButtonColor", 0xFFFFFF)
+                                .putInt("calendarButtonColor", themeColor(R.attr.colorPrimary))
                                 .apply();
-                            calendarButtonColorPref.setColor(0xFFFFFF);
+                            calendarButtonColorPref.setColor(themeColor(R.attr.colorPrimary));
                         })
                         .setNegativeButton(getString(R.string.cancel), (dialogInterface, i) -> dialogInterface.dismiss())
                         .setBottomSpace(12) // set a bottom space between the last slidebar and buttons.
@@ -484,6 +485,16 @@ public class SettingsActivity extends AppCompatActivity {
                     return false;
                 });
             }
+        }
+
+        private int themeColor(int attr) {
+            return MaterialColors.getColor(requireContext(), attr, 0xFF000000);
+        }
+
+        // Only takes effect until the user has picked a color; the picker then remembers its own position
+        private static ColorPickerDialog.Builder startingAt(ColorPickerDialog.Builder builder, int color) {
+            builder.getColorPickerView().setInitialColor(color);
+            return builder;
         }
     }
 

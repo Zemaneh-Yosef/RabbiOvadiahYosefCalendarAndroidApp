@@ -68,8 +68,8 @@
                     android:gravity="center"
                     android:padding="8dp"
                     android:text="@string/yes"
-                    android:textColor="@color/white"
-                    android:backgroundTint="@color/dark_blue"
+                    android:textColor="?attr/colorOnPrimary"
+                    android:backgroundTint="?attr/colorPrimary"
                     android:textStyle="bold"
                     android:textAllCaps="false"
                     android:textSize="28sp" />
@@ -83,7 +83,7 @@
                     android:gravity="center"
                     android:text="@string/skip_for_now"
                     android:backgroundTint="@android:color/darker_gray"
-                    android:textColor="@color/gray"
+                    android:textColor="?attr/colorOnSurfaceVariant"
                     android:textAllCaps="false"
                     android:textStyle="bold"
                     android:textSize="22sp" />
@@ -101,10 +101,10 @@
                     android:id="@+id/whats_this_button"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:backgroundTint="@color/dark_gold"
-                    android:textColor="@color/black"
+                    android:backgroundTint="?attr/colorTertiary"
+                    android:textColor="?attr/colorOnTertiary"
                     android:drawableEnd="@drawable/baseline_info_outline_24"
-                    android:drawableTint="@color/black"
+                    android:drawableTint="?attr/colorOnTertiary"
                     android:text="@string/what_is_this">
                 </Button>
 

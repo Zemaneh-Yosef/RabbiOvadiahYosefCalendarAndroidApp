@@ -41,6 +41,7 @@ import com.ej.rovadiahyosefcalendar.classes.Utils;
 import com.ej.rovadiahyosefcalendar.classes.ZmanAdapter;
 import com.ej.rovadiahyosefcalendar.classes.ZmanListEntry;
 import com.ej.rovadiahyosefcalendar.databinding.DailySummaryBinding;
+import com.google.android.material.color.MaterialColors;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.kosherjava.zmanim.hebrewcalendar.JewishCalendar;
 
@@ -229,7 +230,7 @@ public class DailySummaryController {
                 sROZmanimCalendar.getLocalDate().getYear();
 
         if (sROZmanimCalendar.getLocalDate().equals(LocalDate.now())) {
-            mBinding.dailyCard.setStrokeColor(ContextCompat.getColor(mContext, R.color.sunset_orange));
+            mBinding.dailyCard.setStrokeColor(MaterialColors.getColor(mContext, R.attr.colorPrimary, ContextCompat.getColor(mContext, R.color.sunset_orange)));
             mBinding.dailyCard.setStrokeWidth(6);
 
             engDate = mContext.getString(R.string.today) + " — " + engDate;
@@ -243,7 +244,7 @@ public class DailySummaryController {
             mBinding.topDate.setText(engDate);
             mBinding.bottomDate.setText(hebDate);
         } else {
-            mBinding.dailyCard.setStrokeColor(ContextCompat.getColor(mContext, R.color.cardview_border));
+            mBinding.dailyCard.setStrokeColor(MaterialColors.getColor(mContext, com.google.android.material.R.attr.colorOutlineVariant, ContextCompat.getColor(mContext, R.color.cardview_border)));
             mBinding.dailyCard.setStrokeWidth(3);
             mBinding.topDate.setText(engDate);
             mBinding.bottomDate.setText(sJewishDateInfo.getJewishCalendar().toString());
@@ -385,12 +386,12 @@ public class DailySummaryController {
         if (!sSharedPreferences.getBoolean("useImage", false)) {
             int cardColor = sSharedPreferences.getBoolean("customBackgroundColor", false) && !sSharedPreferences.getBoolean("useDefaultBackgroundColor", false)
                     ? sSharedPreferences.getInt("bColor", 0x32312C)
-                    : ContextCompat.getColor(mContext, R.color.cardview_background);
+                    : MaterialColors.getColor(mContext, com.google.android.material.R.attr.colorSurfaceContainerHigh, ContextCompat.getColor(mContext, R.color.cardview_background));
             mBinding.dailyCard.setCardBackgroundColor(cardColor);
             mBinding.parshaCard.setCardBackgroundColor(cardColor);
             mBinding.infoCard.setCardBackgroundColor(cardColor);
         }
-        int textColor = sSharedPreferences.getBoolean("customTextColor", false) ? sSharedPreferences.getInt("tColor", 0xFFFFFFFF) : ContextCompat.getColor(mContext, R.color.textColor);
+        int textColor = sSharedPreferences.getBoolean("customTextColor", false) ? sSharedPreferences.getInt("tColor", 0xFFFFFFFF) : MaterialColors.getColor(mContext, com.google.android.material.R.attr.colorOnSurface, ContextCompat.getColor(mContext, R.color.textColor));
         mBinding.dailyLocationName.setTextColor(textColor);
         mBinding.weekday.setTextColor(textColor);
         mBinding.topDate.setTextColor(textColor);

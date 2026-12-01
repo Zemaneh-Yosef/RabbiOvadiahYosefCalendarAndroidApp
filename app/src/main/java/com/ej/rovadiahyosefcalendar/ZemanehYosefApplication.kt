@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.preference.PreferenceManager
 import java.time.LocalDate
+import com.google.android.material.color.DynamicColors
 import com.ej.rovadiahyosefcalendar.classes.DpadSupport
 import com.ej.rovadiahyosefcalendar.activities.ZmanimAppWidget
 import com.ej.rovadiahyosefcalendar.activities.ZmanimDetailedWidget
@@ -23,6 +24,7 @@ import com.ej.rovadiahyosefcalendar.classes.royzmanim.RefractionSupport
 class ZemanehYosefApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        DynamicColors.applyToActivitiesIfAvailable(this)
         DpadSupport.install(this)// D-pad focus ring and TV keyboard, in every screen
         RefractionRepository.init(this)
         RefractionRepository.preloadLastUsed()// in the background: the first screen then finds the data in memory

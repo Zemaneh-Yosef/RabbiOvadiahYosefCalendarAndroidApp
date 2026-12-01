@@ -31,10 +31,10 @@
         android:padding="5dp"
         android:scrollHorizontally="true"
         tools:text="SHABBAT/CHAG MODE                SHABBAT/CHAG MODE               SHABBAT/CHAG MODE           SHABBAT/CHAG MODE             SHABBAT/CHAG MODE"
-        android:textColor="@color/white"
+        android:textColor="?attr/colorOnPrimary"
         android:textSize="18sp"
         android:textStyle="bold"
-        android:background="@color/darkblue"
+        android:background="?attr/colorPrimary"
         android:gravity="center"
         android:visibility="gone"
         tools:ignore="HardcodedText" />
@@ -128,7 +128,8 @@
             android:layout_width="0dp"
             android:layout_weight="1"
             android:layout_height="44dp"
-            android:backgroundTint="@color/dark_blue"
+            android:backgroundTint="?attr/colorPrimary"
+            android:drawableTint="?attr/colorOnPrimary"
             android:contentDescription="@string/change_date"
             style="?android:attr/button" />
 

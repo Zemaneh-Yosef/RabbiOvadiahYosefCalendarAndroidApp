@@ -106,8 +106,8 @@
             android:layout_gravity="center"
             android:layout_margin="8dp"
             android:text="@string/confirm"
-            android:textColor="@color/white"
-            android:backgroundTint="@color/dark_blue" />
+            android:textColor="?attr/colorOnPrimary"
+            android:backgroundTint="?attr/colorPrimary" />
 
     </LinearLayout>
 

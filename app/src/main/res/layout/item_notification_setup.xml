@@ -55,9 +55,9 @@
                 android:id="@+id/setup_fix"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:backgroundTint="@color/light_blue"
+                android:backgroundTint="?attr/colorPrimary"
                 android:text="@string/turn_on"
-                android:textColor="@color/white" />
+                android:textColor="?attr/colorOnPrimary" />
 
             <ImageView
                 android:id="@+id/setup_done"

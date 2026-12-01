@@ -11,8 +11,9 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.content.res.ColorStateList;
 import android.graphics.Color;
+
+import com.google.android.material.color.MaterialColors;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -43,7 +44,7 @@ import androidx.appcompat.content.res.AppCompatResources;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
-import androidx.fragment.app.FragmentActivity;
+import androidx.appcompat.app.AppCompatActivity;
 import androidx.preference.PreferenceManager;
 import androidx.recyclerview.widget.DividerItemDecoration;
 import androidx.recyclerview.widget.ItemTouchHelper;
@@ -62,6 +63,7 @@ import com.google.android.gms.maps.SupportMapFragment;
 import com.google.android.gms.maps.model.LatLng;
 import com.google.android.gms.maps.model.LatLngBounds;
 import com.google.android.gms.maps.model.Marker;
+import com.google.android.gms.maps.model.MapColorScheme;
 import com.google.android.gms.maps.model.MarkerOptions;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.snackbar.Snackbar;
@@ -73,7 +75,7 @@ import java.util.List;
 import java.util.TimeZone;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-public class GetUserLocationWithMapActivity extends FragmentActivity implements OnMapReadyCallback {
+public class GetUserLocationWithMapActivity extends AppCompatActivity implements OnMapReadyCallback {
 
     private GoogleMap mMap;
     private ActivityGetUserLocationWithMapBinding binding;
@@ -222,7 +224,8 @@ public class GetUserLocationWithMapActivity extends FragmentActivity implements 
                     mMap.animateCamera(CameraUpdateFactory.newLatLngBounds(new LatLngBounds(southWestCorner, northEastCorner), 0));
                 }
                 Snackbar.make(GetUserLocationWithMapActivity.this, binding.getRoot(), getString(R.string.the_application_will_not_track_your_location), Snackbar.LENGTH_SHORT)
-                        .setBackgroundTint(Color.RED)
+                        .setBackgroundTint(MaterialColors.getColor(GetUserLocationWithMapActivity.this, R.attr.colorError, Color.RED))
+                        .setTextColor(MaterialColors.getColor(GetUserLocationWithMapActivity.this, R.attr.colorOnError, Color.WHITE))
                         .show();
                 updateRV("");
                 return false;
@@ -273,7 +276,8 @@ public class GetUserLocationWithMapActivity extends FragmentActivity implements 
                 }
             } else {
                 Snackbar.make(GetUserLocationWithMapActivity.this, binding.getRoot(), getString(R.string.no_location_has_been_set), Snackbar.LENGTH_SHORT)
-                        .setBackgroundTint(Color.RED)
+                        .setBackgroundTint(MaterialColors.getColor(GetUserLocationWithMapActivity.this, R.attr.colorError, Color.RED))
+                        .setTextColor(MaterialColors.getColor(GetUserLocationWithMapActivity.this, R.attr.colorOnError, Color.WHITE))
                         .show();
             }
         });
@@ -349,7 +353,6 @@ public class GetUserLocationWithMapActivity extends FragmentActivity implements 
     private void updateConfirmButton() {
         boolean hasLocation = chosenLocation != null;
         binding.confirmLocation.setEnabled(hasLocation);
-        binding.confirmLocation.setBackgroundTintList(ColorStateList.valueOf(hasLocation ? getColor(R.color.light_blue) : Color.GRAY));
     }
 
     private void configureSettingsBasedOnLocation() {
@@ -428,6 +431,7 @@ public class GetUserLocationWithMapActivity extends FragmentActivity implements 
     @Override
     public void onMapReady(@NonNull GoogleMap googleMap) {
         mMap = googleMap;
+        mMap.setMapColorScheme(MapColorScheme.FOLLOW_SYSTEM);
 
         DisplayMetrics displayMetrics = new DisplayMetrics();
         if (getWindowManager() != null) {
@@ -478,7 +482,8 @@ public class GetUserLocationWithMapActivity extends FragmentActivity implements 
             });
             mMap.moveCamera(CameraUpdateFactory.newLatLng(latLng));
             Snackbar.make(GetUserLocationWithMapActivity.this, binding.getRoot(), getString(R.string.the_application_will_not_track_your_location), Snackbar.LENGTH_SHORT)
-                    .setBackgroundTint(Color.RED)
+                    .setBackgroundTint(MaterialColors.getColor(GetUserLocationWithMapActivity.this, R.attr.colorError, Color.RED))
+                    .setTextColor(MaterialColors.getColor(GetUserLocationWithMapActivity.this, R.attr.colorOnError, Color.WHITE))
                     .show();
         });
     }
@@ -903,7 +908,8 @@ public class GetUserLocationWithMapActivity extends FragmentActivity implements 
                     mMap.animateCamera(CameraUpdateFactory.newLatLngBounds(new LatLngBounds(southWestCorner, northEastCorner), 0));
                     binding.searchRV.setVisibility(View.GONE);
                     Snackbar.make(GetUserLocationWithMapActivity.this, binding.getRoot(), getString(R.string.the_application_will_not_track_your_location), Snackbar.LENGTH_SHORT)
-                            .setBackgroundTint(Color.RED)
+                            .setBackgroundTint(MaterialColors.getColor(GetUserLocationWithMapActivity.this, R.attr.colorError, Color.RED))
+                            .setTextColor(MaterialColors.getColor(GetUserLocationWithMapActivity.this, R.attr.colorOnError, Color.WHITE))
                             .show();
 
                 };

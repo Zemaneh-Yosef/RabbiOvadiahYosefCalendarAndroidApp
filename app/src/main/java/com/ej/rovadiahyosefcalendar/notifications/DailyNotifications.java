@@ -122,7 +122,7 @@ public class DailyNotifications extends BroadcastReceiver implements Consumer<Lo
                     .setCategory(NotificationCompat.CATEGORY_REMINDER)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setSound(alarmSound)
-                    .setColor(context.getColor(R.color.dark_gold))
+                    .setColor(Utils.getNotificationAccentColor(context))
                     .setAutoCancel(true)
                     .setWhen(when)
                     .setTimeoutAfter(259_200_000)// remove the notification after 3 days (259,200,000 milliseconds)

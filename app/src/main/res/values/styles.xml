@@ -30,16 +30,15 @@
         <item name="android:buttonBarStyle">?android:attr/buttonBarStyle</item>
     </style>
 
-    <style name="tooltip" parent="Widget.MaterialComponents.Tooltip">
+    <style name="tooltip" parent="Widget.Material3.Tooltip">
         <item name="shapeAppearanceOverlay">@style/tooltipShapeOverylay</item>
-        <item name="backgroundTint">@color/textColor</item>
     </style>
 
     <style name="tooltipShapeOverylay">
         <item name="cornerSize">50%</item>
     </style>
 
-    <style name="AppTheme.AlertDialogTheme" parent="ThemeOverlay.MaterialComponents.Dialog.Alert">
+    <style name="AppTheme.AlertDialogTheme" parent="ThemeOverlay.Material3.Dialog.Alert">
         <item name="dialogCornerRadius">20dp</item>
     </style>
 

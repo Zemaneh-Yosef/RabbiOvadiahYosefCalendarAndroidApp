@@ -43,14 +43,12 @@
         android:autofillHints="name"
         android:queryHint="@string/insert_location_name_zip_code" />
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/deviceLocation"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/use_my_device_s_location"
-            android:textColor="@color/white"
-            android:backgroundTint="@color/light_blue"
-            android:drawableLeft="@drawable/baseline_location_on_24"
+            app:icon="@drawable/baseline_location_on_24"
             android:contentDescription="@string/search_for_a_place" />
 
     </LinearLayout>
@@ -93,13 +91,13 @@
             map:layout_constraintStart_toStartOf="parent"
             map:layout_constraintTop_toTopOf="parent" />
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/confirm_location"
             android:layout_width="320dp"
             android:layout_height="wrap_content"
-            android:backgroundTint="@color/light_blue"
+            android:backgroundTint="@color/confirm_location_background"
             android:text="@string/confirm"
-            android:textColor="@color/white"
+            android:textColor="@color/confirm_location_text"
             android:textStyle="bold"
             map:layout_constraintBottom_toBottomOf="parent"
             map:layout_constraintEnd_toEndOf="parent"

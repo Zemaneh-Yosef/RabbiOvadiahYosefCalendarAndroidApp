@@ -8,6 +8,7 @@ import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivit
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sSharedPreferences;
 
 import android.content.Context;
+import android.os.Build;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.BitmapFactory;
@@ -252,6 +253,13 @@ public class Utils {
     /**
      * Returns the current calendar drawable depending on the current day of the month.
      */
+    public static int getNotificationAccentColor(Context context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            return context.getColor(android.R.color.system_accent1_500);
+        }
+        return context.getColor(R.color.dark_gold);
+    }
+
     public static int getCurrentCalendarDrawable(SharedPreferences mSettingsPreferences, LocalDate localDate) {
         if (!mSettingsPreferences.getBoolean("useDarkCalendarIcon", false)) {
             return getCurrentCalendarDrawableLight(localDate);
