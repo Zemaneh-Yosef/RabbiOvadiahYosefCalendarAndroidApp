@@ -503,24 +503,24 @@ public class MainFragmentManagerActivity extends AppCompatActivity {
             return false;
         }
         View focused = getCurrentFocus();
-        if (focused == null || mViewPager == null || !isInside(mViewPager, focused)) {
+        if (focused == null || mViewPager == null || isOutside(mViewPager, focused)) {
             return false;
         }
         int direction = keyCode == KeyEvent.KEYCODE_DPAD_LEFT ? View.FOCUS_LEFT : View.FOCUS_RIGHT;
         View next = FocusFinder.getInstance().findNextFocus((ViewGroup) getWindow().getDecorView(), focused, direction);
-        if (next != null && !isInside(mViewPager, next)) {
+        if (next != null && isOutside(mViewPager, next)) {
             return next.requestFocus(direction);
         }
         return false;
     }
 
-    private static boolean isInside(View parent, View view) {
+    private static boolean isOutside(View parent, View view) {
         for (View v = view; v != null; v = v.getParent() instanceof View p ? p : null) {
             if (v == parent) {
-                return true;
+                return false;
             }
         }
-        return false;
+        return true;
     }
 
     /**
@@ -583,10 +583,6 @@ public class MainFragmentManagerActivity extends AppCompatActivity {
         }
     }
 
-    /**
-     * Redraws the day summary sidebar (wide screens only) for the date currently shown. Every tab calls this after it changes
-     * the shared date (sCurrentDateShown), so that the sidebar always matches the tab next to it.
-     */
     /** The day summary sidebar on wide screens, or null. */
     @Nullable
     public static DailySummaryController getSidebar() {

@@ -14,18 +14,17 @@ import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.os.Bundle;
-import android.util.DisplayMetrics;
 import android.view.ViewGroup;
 
 import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
+import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.content.res.AppCompatResources;
 import androidx.core.app.ActivityCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
-import androidx.appcompat.app.AppCompatActivity;
 
 import com.ej.rovadiahyosefcalendar.R;
 import com.ej.rovadiahyosefcalendar.databinding.ActivityJerusalemDirectionMapsBinding;
@@ -150,13 +149,10 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
     @Override
     public void onMapReady(@NonNull GoogleMap googleMap) {
         googleMap.setMapColorScheme(MapColorScheme.FOLLOW_SYSTEM);
-        DisplayMetrics displayMetrics = new DisplayMetrics();
-        if (getWindowManager() != null) {
-            getWindowManager().getDefaultDisplay().getMetrics(displayMetrics);
-            int height = displayMetrics.heightPixels;
-            int width = displayMetrics.widthPixels;
-            googleMap.setPadding(width / 10, height / 10, width / 10, height / 10);
-        }
+
+        int height = getResources().getDisplayMetrics().heightPixels;
+        int width = getResources().getDisplayMetrics().widthPixels;
+        googleMap.setPadding(width / 10, height / 10, width / 10, height / 10);
 
         googleMap.setMapType(GoogleMap.MAP_TYPE_NORMAL);
 

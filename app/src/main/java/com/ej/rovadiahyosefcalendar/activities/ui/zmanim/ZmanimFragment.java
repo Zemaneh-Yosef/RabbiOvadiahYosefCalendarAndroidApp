@@ -64,6 +64,7 @@ import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.MenuCompat;
 import androidx.core.widget.NestedScrollView;
+import androidx.core.widget.TextViewCompat;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
 import androidx.recyclerview.widget.DividerItemDecoration;
@@ -76,24 +77,27 @@ import com.ej.rovadiahyosefcalendar.R;
 import com.ej.rovadiahyosefcalendar.activities.GetUserLocationWithMapActivity;
 import com.ej.rovadiahyosefcalendar.activities.JerusalemDirectionMapsActivity;
 import com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity;
-import com.ej.rovadiahyosefcalendar.activities.NotificationSetupActivity;
 import com.ej.rovadiahyosefcalendar.activities.MoladActivity;
 import com.ej.rovadiahyosefcalendar.activities.NetzActivity;
+import com.ej.rovadiahyosefcalendar.activities.NotificationSetupActivity;
 import com.ej.rovadiahyosefcalendar.activities.SettingsActivity;
 import com.ej.rovadiahyosefcalendar.activities.WelcomeScreenActivity;
 import com.ej.rovadiahyosefcalendar.activities.ui.DailySummaryController;
 import com.ej.rovadiahyosefcalendar.classes.DailyEntriesBuilder;
 import com.ej.rovadiahyosefcalendar.classes.DummyZmanAdapter;
-import com.ej.rovadiahyosefcalendar.classes.JewishDateInfo;
 import com.ej.rovadiahyosefcalendar.classes.HebrewDayMonthYearPickerDialog;
+import com.ej.rovadiahyosefcalendar.classes.JewishDateInfo;
 import com.ej.rovadiahyosefcalendar.classes.LocationResolver;
 import com.ej.rovadiahyosefcalendar.classes.MakamJCal;
 import com.ej.rovadiahyosefcalendar.classes.ROZmanimCalendar;
 import com.ej.rovadiahyosefcalendar.classes.Utils;
 import com.ej.rovadiahyosefcalendar.classes.ZmanAdapter;
-import com.ej.rovadiahyosefcalendar.classes.ZmanimShowcase;
 import com.ej.rovadiahyosefcalendar.classes.ZmanListEntry;
 import com.ej.rovadiahyosefcalendar.classes.ZmanimFactory;
+import com.ej.rovadiahyosefcalendar.classes.ZmanimShowcase;
+import com.ej.rovadiahyosefcalendar.classes.royzmanim.RefractionRepository;
+import com.ej.rovadiahyosefcalendar.classes.royzmanim.RefractionStatus;
+import com.ej.rovadiahyosefcalendar.classes.royzmanim.RefractionSupport;
 import com.ej.rovadiahyosefcalendar.databinding.FragmentZmanimBinding;
 import com.ej.rovadiahyosefcalendar.notifications.DailyNotifications;
 import com.ej.rovadiahyosefcalendar.notifications.NotificationUtils;
@@ -128,14 +132,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.TimeZone;
 import java.util.function.Consumer;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-
-import com.ej.rovadiahyosefcalendar.classes.royzmanim.RefractionRepository;
-import com.ej.rovadiahyosefcalendar.classes.royzmanim.RefractionStatus;
-import com.ej.rovadiahyosefcalendar.classes.royzmanim.RefractionSupport;
 
 import kotlin.Unit;
 import kotlin.jvm.functions.Function2;
@@ -229,8 +226,9 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
             handler.post(this::updateRefractionStatusBanner);
         }
     };
-    /** Shows the "adjusting the times" banner; posted with a short delay so loads from the saved data never flash it. */
-    /** What the updating banner says: the weather is downloading, or the visible sunrise is being calculated. */
+    /** Shows the "adjusting the times" banner; posted with a short delay so loads from the saved data never flash it.
+     *  What the updating banner says: the weather is downloading, or the visible sunrise is being calculated.
+     * */
     private int mRefractionUpdatingText = R.string.refraction_updating;
     private final Runnable mShowRefractionUpdating = () -> showRefractionStatusBanner(this.mRefractionUpdatingText, true);
     private final Runnable mHideRefractionStatus = this::hideRefractionStatusBanner;
@@ -990,6 +988,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
         });
     }
 
+    @SuppressLint("NotifyDataSetChanged")
     private void updateDailyZmanim(@Nullable List<ZmanListEntry> prebuiltZmanim) {
         if (mMainRecyclerView == null) {
             if (binding != null) {
@@ -1170,8 +1169,9 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
      * @param refreshList true to rebuild the whole list afterwards (when a zman passed), false to only move the arrow (the list was
      *                    just built by the caller)
      */
+    @SuppressLint("NotifyDataSetChanged")
     private void setNextUpcomingZman(boolean refreshList) {
-        if (sROZmanimCalendar == null || sJewishDateInfo == null || sCurrentDateShown == null) {
+        if (sROZmanimCalendar == null || sCurrentDateShown == null) {
             return;
         }
         ROZmanimCalendar calendar = sROZmanimCalendar.getCopy();
@@ -1619,14 +1619,6 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
     }
 
     /**
-     * This method is called when the user clicks on shabbat mode. The main point of this method is to automatically scroll through the list of zmanim
-     * and update the date when the time reaches the next date at 12:00:01am. It will also update the shabbat banner to reflect the next day's date.
-     * (The reason why I chose 12:00:01am is to avoid a hiccup if the device is too fast to update the time, although it is probably not a big deal.)
-     *
-     * @see #startScrollingThread() to start the thread that will scroll through the list of zmanim
-     * @see #setShabbatBannerColors(boolean) to set the text of the shabbat banners
-     */
-    /**
      * The times first appear from the saved data (or an estimate of the visible sunrise) and are redrawn when newer weather,
      * terrain or visible sunrise data land, a few seconds later. Meanwhile a banner tells the user the times are about to be
      * adjusted, and if the download failed, that the saved data are shown. Only with the weather, terrain and haze setting on.
@@ -1788,7 +1780,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
         }
 
         boolean isShabbat = sCurrentDateShown.getDayOfWeek() == DayOfWeek.SATURDAY;
-        mCalendarButton.setCompoundDrawableTintList(null);
+        TextViewCompat.setCompoundDrawableTintList(mCalendarButton, null);
 
         StringBuilder sb = new StringBuilder();
 
@@ -2134,11 +2126,11 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
     private void applyCalendarButtonColors() {
         if (sSharedPreferences.getBoolean("useDefaultCalButtonColor", true)) {
             mCalendarButton.setBackgroundColor(MaterialColors.getColor(mContext, R.attr.colorPrimary, mContext.getColor(R.color.dark_blue)));
-            mCalendarButton.setCompoundDrawableTintList(ColorStateList.valueOf(MaterialColors.getColor(mContext, R.attr.colorOnPrimary, 0xFFFFFFFF)));
+            TextViewCompat.setCompoundDrawableTintList(mCalendarButton, ColorStateList.valueOf(MaterialColors.getColor(mContext, R.attr.colorOnPrimary, 0xFFFFFFFF)));
         } else {
             // A custom button color keeps the user's own light/dark icon choice
             mCalendarButton.setBackgroundColor(sSharedPreferences.getInt("CalButtonColor", 0x18267C));
-            mCalendarButton.setCompoundDrawableTintList(null);
+            TextViewCompat.setCompoundDrawableTintList(mCalendarButton, null);
         }
     }
 

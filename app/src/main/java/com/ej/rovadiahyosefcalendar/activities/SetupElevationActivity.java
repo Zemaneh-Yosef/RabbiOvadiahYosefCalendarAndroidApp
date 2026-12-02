@@ -88,7 +88,7 @@ public class SetupElevationActivity extends AppCompatActivity {
         mManualButton.setOnClickListener(v -> showManualElevationDialog());
 
         mGeoNamesButton.setOnClickListener(v -> {
-            setButtonsEnabled(false);
+            disableButtons();
             mProgressBar.setVisibility(View.VISIBLE);
             mSharedPreferences.edit()
                     .putBoolean("useElevation", true)
@@ -141,9 +141,9 @@ public class SetupElevationActivity extends AppCompatActivity {
                 .show();
     }
 
-    private void setButtonsEnabled(boolean enabled) {
-        mMishorButton.setEnabled(enabled);
-        mManualButton.setEnabled(enabled);
-        mGeoNamesButton.setEnabled(enabled);
+    private void disableButtons() {
+        mMishorButton.setEnabled(false);
+        mManualButton.setEnabled(false);
+        mGeoNamesButton.setEnabled(false);
     }
 }

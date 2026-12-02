@@ -11,8 +11,8 @@ android {
         minSdk 26
         compileSdk 37
         targetSdk 37
-        versionCode 266
-        versionName "28.2"
+        versionCode 267
+        versionName "28.3"
         multiDexEnabled true
 
         ndk { debugSymbolLevel 'FULL' }

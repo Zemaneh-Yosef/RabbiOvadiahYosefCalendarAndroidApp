@@ -109,6 +109,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.tan
+import kotlin.time.Duration.Companion.milliseconds
+import androidx.core.content.edit
 
 /**
  * The sunrise countdown: the place's own horizon toward the sunrise (terrain from the refraction server or AWS, draped with
@@ -254,7 +256,7 @@ class NetzActivity : AppCompatActivity() {
     // ------------------------------------------------------------------------------------------------ the day's moments
 
     /** One day's sunrise of the chosen kind, the chatzot after it and the hatzot halayla before it. */
-    private class Day(val date: LocalDate, val sunrise: Instant?, val fromTerrain: Boolean, val chatzot: Instant?, val hatzotHalayla: Instant?)
+    private class Day(val sunrise: Instant?, val fromTerrain: Boolean, val chatzot: Instant?, val hatzotHalayla: Instant?)
 
     /** What is shown at an instant: counting down to (or up from, after it) a day's sunrise. */
     private class Phase(val day: Day, val countingUp: Boolean)
@@ -263,7 +265,7 @@ class NetzActivity : AppCompatActivity() {
         cal.localDate = date
         val visibleSunrise = cal.haNetz// null without a terrain horizon: then both kinds are from sea level (mishor)
         val sunrise = if (kind == SunriseKind.FULL_REVEAL) cal.sunriseFullDisk else visibleSunrise ?: cal.seaLevelSunrise
-        return Day(date, sunrise, visibleSunrise != null, cal.chatzot, cal.previousSolarMidnight)
+        return Day(sunrise, visibleSunrise != null, cal.chatzot, cal.previousSolarMidnight)
     }
 
     private fun phaseAt(today: Day, tomorrow: Day, now: Instant): Phase {
@@ -303,7 +305,7 @@ class NetzActivity : AppCompatActivity() {
         LaunchedEffect(Unit) {
             while (isActive) {
                 now = Instant.now()
-                delay(1000 - now.toEpochMilli() % 1000)
+                delay((1000 - now.toEpochMilli() % 1000).milliseconds)
             }
         }
 
@@ -383,7 +385,7 @@ class NetzActivity : AppCompatActivity() {
                     // (a few coarse tiles, no imagery) is shown meanwhile
                     val p = if (!first) renderOnce(false) else coroutineScope {
                         val full = async { renderOnce(false) }
-                        if (withTimeoutOrNull(PREVIEW_AFTER_MS) { full.join() } == null) {
+                        if (withTimeoutOrNull(PREVIEW_AFTER_MS.milliseconds) { full.join() } == null) {
                             val rough = renderOnce(true)
                             if (rough != null && !full.isCompleted) {
                                 image = rough.bitmap.asImageBitmap()
@@ -398,7 +400,7 @@ class NetzActivity : AppCompatActivity() {
                         panorama = p
                         if (p.complete || ++redraws > MAX_REDRAWS) break
                     }
-                    delay(OFFLINE_RETRY_MS)
+                    delay(OFFLINE_RETRY_MS.milliseconds)
                 }
             }
 
@@ -556,7 +558,7 @@ class NetzActivity : AppCompatActivity() {
             selected = kind,
             onPick = {
                 kind = it
-                prefs.edit().putString(PREF_KIND, it.pref).apply()
+                prefs.edit { putString(PREF_KIND, it.pref) }
                 showPicker = false
                 updateRefractionStatus()// another kind of sunrise may still be computing
             },
