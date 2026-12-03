@@ -424,14 +424,41 @@ public class ROZmanimCalendar extends ZmanimCalendar {
         return synced != null ? synced.seaLevelSunset : super.getSeaLevelSunset();
     }
 
+    /** The sunrise the seasonal hours start from: the phone's (with a base level, one base at both ends), else by the elevation setting. */
     @Override
     public Instant getSunriseBasedOnElevationSetting() {
-        return super.getSunriseBasedOnElevationSetting();
+        SyncedZmanim.Day synced = getSyncedDay();
+        return synced != null && synced.hasHours && isUseElevation() ? synced.hoursSunrise : super.getSunriseBasedOnElevationSetting();
     }
 
+    /** The sunset the seasonal hours end at: the phone's (with a base level, one base at both ends), else by the elevation setting. */
     @Override
     public Instant getSunsetBasedOnElevationSetting() {
-        return super.getSunsetBasedOnElevationSetting();
+        SyncedZmanim.Day synced = getSyncedDay();
+        return synced != null && synced.hasHours && isUseElevation() ? synced.hoursSunset : super.getSunsetBasedOnElevationSetting();
+    }
+
+    /** The sunrise to show (with a base level, over the sunrise's own base): the elevated sunrise, else sea level. */
+    public Instant getListedSunrise() {
+        return isUseElevation() ? getSunrise() : getSeaLevelSunrise();
+    }
+
+    /**
+     * The sunset to show, and the one candle lighting and the fixed-minute times after sunset count from (with a base level,
+     * over the sunset's own base): the elevated sunset, else sea level.
+     */
+    public Instant getListedSunset() {
+        return isUseElevation() ? getSunset() : getSeaLevelSunset();
+    }
+
+    /** The sunrise shown when there is no visible sunrise: the later of the sea-level and the listed sunrise. */
+    public Instant getHaNetzFallback() {
+        Instant seaLevel = getSeaLevelSunrise();
+        Instant listed = getListedSunrise();
+        if (seaLevel == null || listed == null) {
+            return seaLevel != null ? seaLevel : listed;
+        }
+        return listed.isAfter(seaLevel) ? listed : seaLevel;
     }
 
     /**
@@ -442,7 +469,7 @@ public class ROZmanimCalendar extends ZmanimCalendar {
     @Override
     public Instant getCandleLighting() {
         long totalNanos = (long) (-getCandleLightingOffset() * MINUTE_NANOS);
-        return getTimeOffset(getSunsetBasedOnElevationSetting(), Duration.ofNanos(totalNanos));
+        return getTimeOffset(getListedSunset(), Duration.ofNanos(totalNanos));
     }
 
     /**
@@ -495,7 +522,7 @@ public class ROZmanimCalendar extends ZmanimCalendar {
      */
     public Instant getTzaisAteretTorah() {
         long totalNanos = (long) (getAteretTorahSunsetOffset() * MINUTE_NANOS);
-        return getTimeOffset(getSunsetBasedOnElevationSetting(), Duration.ofNanos(totalNanos));
+        return getTimeOffset(getListedSunset(), Duration.ofNanos(totalNanos));
     }
 
     /**
@@ -670,7 +697,7 @@ public class ROZmanimCalendar extends ZmanimCalendar {
         SyncedZmanim.Day synced = getSyncedDay();// the phone's, moved by the evening's haze
         Instant tzait = synced != null ? synced.tzet7165 : getSunsetOffsetByDegrees(GEOMETRIC_ZENITH + 7.165);
         if (tzait != null) {
-            Instant tzait20 = getTimeOffset(getSunsetBasedOnElevationSetting(), Duration.of(20, ChronoUnit.MINUTES));
+            Instant tzait20 = getTimeOffset(getListedSunset(), Duration.of(20, ChronoUnit.MINUTES));
             if (tzait20 != null && tzait20.isAfter(tzait)) { // if shabbat ends before 20 minutes after sunset, use 20 minutes
                 return tzait20;
             }

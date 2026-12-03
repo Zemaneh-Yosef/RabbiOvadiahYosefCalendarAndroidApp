@@ -132,6 +132,9 @@ object WatchZmanimSync {
                 .put("sr", iso(cal.sunrise))
                 .put("ssS", iso(cal.seaLevelSunset))
                 .put("ss", iso(cal.sunset))
+                // the seasonal hours' pair (with a base level, one base at both ends)
+                .put("hsr", iso(cal.sunriseBasedOnElevationSetting))
+                .put("hss", iso(cal.sunsetBasedOnElevationSetting))
                 .put("netz", iso(cal.getHaNetz(true)))
                 .put("tz7165", iso(cal.getDegreeTzetWithHaze(7.165)))
                 // the 8.5 degree limits of the Amudei Horaah dawn and nightfall, from the phone's calculator

@@ -90,8 +90,8 @@ public class DailyNotifications extends BroadcastReceiver implements Consumer<Lo
                 mSharedPreferences.edit().putString("debugNotifs", mSharedPreferences.getString("debugNotifs", "") + "special day was not empty" + "\n\n").apply();
             }
             long when;
-            if (calendar.getSunsetBasedOnElevationSetting() != null) {
-                when = calendar.getSunsetBasedOnElevationSetting().toEpochMilli();
+            if (calendar.getListedSunset() != null) {
+                when = calendar.getListedSunset().toEpochMilli();
             } else {
                 when = System.currentTimeMillis();
             }

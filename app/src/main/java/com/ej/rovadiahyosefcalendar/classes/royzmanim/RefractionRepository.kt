@@ -719,7 +719,7 @@ object RefractionRepository {
                     else {
                         notes.add("terrain changed here: horizon downloaded again")
                         // a new URL, so a cached copy of the old one isn't used
-                        guarded(HorizonClient.fetchHorizonForArea(REFRACTION_SERVER, hLat, hLon, version = "$TERRAIN_VERSION.${current.layers ?: "-"}.${current.fine ?: "-"}.${current.algo}").json).also { terrainCheckedAt = now }
+                        guarded(HorizonClient.fetchHorizonForArea(REFRACTION_SERVER, hLat, hLon, version = "$TERRAIN_VERSION.${current.layers ?: "-"}.${current.fine ?: "-"}.${current.algo}.${current.base ?: "-"}").json).also { terrainCheckedAt = now }
                     }
                 }
             }.also { if (it !== storedHorizon || terrainCheckedAt == now) ElevationSetting.reportServerReachable(true) }

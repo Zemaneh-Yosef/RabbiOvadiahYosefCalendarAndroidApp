@@ -51,6 +51,10 @@ import kotlin.math.tan
  *     added to the Sweer model as a correction (the trace at the real heights minus the trace with the base at sea level), so a
  *     base at sea level (or no horizon elevation set) gives exactly the result of before. Sea-level times are unchanged.
  *     A provider's air without a heightM is taken at the observer's real height, not at the height above the base.
+ * 14. The base level ([getBaseLevel], [getBaseLevelFromSet]; the website's getBaseLevel, ROYZmanim.js baseLevelDay): the height
+ *     of the level surface whose horizon is seen at the angle the land's horizon is, from the refraction server's base
+ *     candidates (the mountain-free surface's points in the Sun's direction). ROZmanimCalendar sets it as the horizon elevation
+ *     of its elevated sunrise and sunset (item 13).
  *
  * Depression-angle zmanim (16.04 degrees, 7.165 degrees) are untouched by 1-10, as in KosherJava.
  */
@@ -81,6 +85,8 @@ class ROYSPACalculator @JvmOverloads constructor(
     private val sunNodes = lru<String, DoubleArray>(32)
     private val sunDays = lru<String, DoubleArray>(16)
     private val resultCache = lru<String, Double>(512)
+    /** The base levels found (item 14), by date, event, place and horizon set; a one-element list so "none" is kept too. */
+    private val baseLevelCache = lru<String, List<SetBaseLevel?>>(256)
 
     init {
         refraction = refractionArcmin / 60
@@ -125,6 +131,8 @@ class ROYSPACalculator @JvmOverloads constructor(
     // these settings change the results for the same date and place
     public override fun clearResultCache() {
         synchronized(resultCache) { resultCache.clear() }
+        @Suppress("SENSELESS_COMPARISON")
+        if (baseLevelCache != null) synchronized(baseLevelCache) { baseLevelCache.clear() }
         super.clearResultCache()
     }
 
@@ -576,6 +584,96 @@ class ROYSPACalculator @JvmOverloads constructor(
         out.sortWith { a, b -> if (event == SolarEvent.SUNRISE) a.epochMs.compareTo(b.epochMs) else b.epochMs.compareTo(a.epochMs) }
         return out
     }
+
+    // ---------------------------------------------------------------------------------------- base level (item 14)
+
+    /**
+     * The base level of an elevated sunrise / sunset from the server's candidates ((distance km, height m) pairs): the height of
+     * the level surface whose horizon the observer sees at the angle of the candidate seen highest. Null without candidates.
+     * observerHeightM / groundM: the eye's and the ground's real height when the GeoLocation can't hold them (below sea level).
+     */
+    @JvmOverloads
+    fun getBaseLevel(date: LocalDate, geo: GeoLocation, candidates: List<DoubleArray>, event: SolarEvent, observerHeightM: Double? = null, groundM: Double? = null): BaseLevel? {
+        if (candidates.isEmpty()) return null
+        val ho = if (observerHeightM != null && observerHeightM.isFinite()) observerHeightM else geo.elevation
+        val floorM = if (ho < 0) min(if (groundM != null && groundM.isFinite()) groundM else ho, ho) else 0.0
+        val R = earthRadius * 1000
+        val atm = atmosphereFor(date, event, geo, ho) ?: Refraction.atmosphereFromSpec(ho, null)
+        fun elevationOf(hm: Double, dm: Double) = if (terrainRays) Refraction.terrainElevation(atm, ho, hm, dm, R, floorM, terrainImages)
+            else Refraction.geometricElevation(ho, hm, dm, R) + Refraction.terrestrialRefraction(atm, ho, hm, kotlin.math.hypot(dm, (R + hm) * cos(dm / R) - (R + ho)))
+        var best = Double.NEGATIVE_INFINITY
+        var at = Double.NaN
+        var atZ = Double.NaN
+        for (c in candidates) {
+            if (c.size < 2) continue
+            val e = elevationOf(c[1], c[0] * 1000)
+            if (e > best) { best = e; at = c[0]; atZ = c[1] }
+        }
+        if (!best.isFinite()) return null
+        if (best >= 0) return BaseLevel(ho, 0.0, at, best)
+        fun seen(b: Double) = atm.seaHorizon(ho, R, b)
+        var lo = candidates.filter { it.size >= 2 }.minOf { it[1] }
+        var hi = ho
+        var step = 50.0
+        while (seen(lo) > best && step < 40000) { lo -= step; step *= 2 }
+        while (hi - lo > 0.05) {
+            val m = (lo + hi) / 2
+            if (seen(m) > best) hi = m else lo = m
+        }
+        var baseM = (lo + hi) / 2
+        if (baseM < atZ && atZ - baseM < 1) baseM = atZ
+        return BaseLevel(baseM, ho - baseM, at, best)
+    }
+
+    /**
+     * [getBaseLevel] for a horizon set from the server, for the person's own place and height (the GeoLocation's elevation is the
+     * eye): the candidates of the set's point nearest the place with an entry within 1 degree of the Sun's azimuth. Null when no
+     * point has candidates there (the times are counted as before).
+     */
+    fun getBaseLevelFromSet(date: LocalDate, geo: GeoLocation, set: HorizonSet, event: SolarEvent, azimuthDeg: Double): SetBaseLevel? {
+        val lat = geo.latitude
+        val lon = geo.longitude
+        val kx = cos(Math.toRadians(lat))
+        var entry: DemHorizonPoint? = null
+        var point: HorizonSetPoint? = null
+        var nearest = Double.POSITIVE_INFINITY
+        for (p in set.points) {
+            var e: DemHorizonPoint? = null
+            var gap = 1.0
+            for (q in p.profile(event)?.points ?: emptyList()) {
+                if (q !is DemHorizonPoint || q.baseCandidates == null) continue
+                val g = abs((((q.azimuthDeg - azimuthDeg) % 360 + 360) % 360 + 540) % 360 - 180)
+                if (g <= gap) { gap = g; e = q }
+            }
+            if (e == null) continue
+            val km = kotlin.math.hypot((p.lat - lat) * 111.19, (p.lon - lon) * 111.19 * kx)
+            if (km < nearest) { nearest = km; entry = e; point = p }
+        }
+        if (entry == null || point == null) return null
+        val spot = GeoLocation("base", point.lat, point.lon, max(0.0, point.height), geo.zoneId)
+        val b = getBaseLevel(date, spot, entry.baseCandidates!!, event, point.height, point.ground) ?: return null
+        val eyeM = if (geo.elevation <= 0 && point.height < 0) point.height else geo.elevation
+        return SetBaseLevel(b.baseM, max(0.0, eyeM - b.baseM), eyeM, b.horizonKm, b.apparentDeg, nearest)
+    }
+
+    /**
+     * The base level of a date's sunrise or sunset at the place: the Sun's azimuth at the sea-level time picks the horizon set's
+     * entry. Kept per date, event, place and set (the calculator is per data, so new data start afresh).
+     */
+    fun baseLevel(date: LocalDate, geo: GeoLocation, set: HorizonSet, event: SolarEvent, seaLevel: Instant?): SetBaseLevel? {
+        if (seaLevel == null) return null
+        val key = "$date|$event|${geo.latitude}|${geo.longitude}|${geo.elevation}|${System.identityHashCode(set)}"
+        synchronized(baseLevelCache) { baseLevelCache[key] }?.let { return it[0] }
+        val level = getBaseLevelFromSet(date, geo, set, event, getSolarAzimuth(seaLevel, geo))
+        synchronized(baseLevelCache) { baseLevelCache[key] = listOf(level) }
+        return level
+    }
+
+    /** [getBaseLevel]'s answer: the base (m above sea level), the eye above it, and the candidate seen highest. */
+    data class BaseLevel(val baseM: Double, val aboveM: Double, val horizonKm: Double, val apparentDeg: Double)
+
+    /** [getBaseLevelFromSet]'s answer, for the person's own eye (eyeM), from the vantage point fromKm away. */
+    data class SetBaseLevel(val baseM: Double, val aboveM: Double, val eyeM: Double, val horizonKm: Double, val apparentDeg: Double, val fromKm: Double)
 
     class Thresholds(val azimuthDeg: DoubleArray, val apparentDeg: DoubleArray, val thresholdDeg: DoubleArray)
     private class RefractionTable(val a: DoubleArray, val refr: DoubleArray, val rough: BooleanArray)

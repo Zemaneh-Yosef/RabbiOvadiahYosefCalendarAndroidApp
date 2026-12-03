@@ -15,8 +15,8 @@ object HorizonClient {
     /** A place's first horizon, still being computed on the server: ask again after retryAfterS seconds. */
     class HorizonPendingException(message: String, val retryAfterS: Int, val etaS: Int?) : java.io.IOException(message)
 
-    /** A horizon's terrain, as /v1/terrain-version gives it. */
-    data class TerrainVersion(val fine: String?, val layers: String?, val algo: Int)
+    /** A horizon's terrain, as /v1/terrain-version gives it (base: the version of the server's base levels). */
+    data class TerrainVersion(val fine: String?, val layers: String?, val algo: Int, val base: String? = null)
 
     /** A horizon set as the server sent it: the raw JSON (to store) and the parsed set (for the calculator). */
     class ServerHorizon(val json: JSONObject) {
@@ -81,11 +81,12 @@ object HorizonClient {
             is String -> fineAny.ifEmpty { null }
             else -> null
         }
-        return TerrainVersion(fine, t.optString("layers").takeIf { it.isNotEmpty() && !t.isNull("layers") }, t.optInt("algo", 1))
+        return TerrainVersion(fine, t.optString("layers").takeIf { it.isNotEmpty() && !t.isNull("layers") }, t.optInt("algo", 1),
+            t.optString("base").takeIf { it.isNotEmpty() && !t.isNull("base") })
     }
 
     @JvmStatic
-    fun sameTerrain(a: TerrainVersion, b: TerrainVersion) = a.fine == b.fine && a.layers == b.layers && a.algo == b.algo
+    fun sameTerrain(a: TerrainVersion, b: TerrainVersion) = a.fine == b.fine && a.layers == b.layers && a.algo == b.algo && a.base == b.base
 
     private fun parseProfile(a: JSONArray?): HorizonProfile? {
         if (a == null || a.length() == 0) return null
@@ -94,15 +95,21 @@ object HorizonClient {
             if (p.has("elevationDeg") && !p.isNull("elevationDeg")) ObservedHorizonPoint(p.getDouble("azimuthDeg"), p.getDouble("elevationDeg"))
             else {
                 val alts = p.optJSONArray("alternates")
+                val base = p.optJSONArray("baseCandidates")
                 DemHorizonPoint(
                     p.getDouble("azimuthDeg"), p.getDouble("distanceKm"), p.getDouble("heightM"),
-                    if (alts == null) emptyList() else (0 until alts.length()).map { k -> alts.getJSONArray(k).let { doubleArrayOf(it.getDouble(0), it.getDouble(1)) } },
+                    if (alts == null) emptyList() else pairs(alts),
                     WeatherHttp.numOrNull(p, "floorM"),
+                    base?.let { pairs(it) },
                 )
             }
         }
         return HorizonProfile(pts)
     }
+
+    /** [distance km, height m] pairs. */
+    private fun pairs(a: JSONArray): List<DoubleArray> =
+        (0 until a.length()).map { k -> a.getJSONArray(k).let { doubleArrayOf(it.getDouble(0), it.getDouble(1)) } }
 
     /** A HorizonSet from the server's JSON. */
     @JvmStatic

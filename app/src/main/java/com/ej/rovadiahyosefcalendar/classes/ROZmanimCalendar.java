@@ -127,6 +127,18 @@ import java.util.List;
  * {@link #getTzeitShabbatAmudeiHoraah()},
  * {@link #getTzais72ZmanisAmudeiHoraahLkulah()}
  * <br><br>
+ * The base level (website ROYZmanim.js baseLevelDay): where the refraction server's terrain horizon carries base candidates, the
+ * elevated sunrise and sunset are measured from the land the horizon lies on, not from the sea
+ * ({@link ROYSPACalculator#getBaseLevelFromSet}). Two pairs come from it:
+ * <ul>
+ * <li>The listed pair ({@link #getSunrise()} / {@link #getSunset()}, {@link #getListedSunrise()} / {@link #getListedSunset()}): each
+ * over its own base. Sunset, candle lighting and the fixed-minute times after sunset count from the listed sunset.</li>
+ * <li>The hours' pair ({@link #getSunriseBasedOnElevationSetting()} / {@link #getSunsetBasedOnElevationSetting()}): one base at
+ * both ends, the one giving the longer day, so the seasonal hours are equal and the day is centred on chatzot. Every seasonal
+ * zman counts from it.</li>
+ * </ul>
+ * Without base candidates (or without a terrain horizon: elevation off) both pairs are KosherJava's.
+ * <br><br>
  * Backported from the ROYZmanim website (ROYZmanim.js and its KosherJava 3.0 libraries):
  * <ul>
  * <li>The astronomical calculator is {@link ROYSPACalculator}: KosherJava's SPA with the website's corrections (34.48'
@@ -512,25 +524,168 @@ public class ROZmanimCalendar extends ZmanimCalendar {
         return getTimeOffset(getTzeit(), dakahZmanit.multipliedBy(15).plus(shaahZmanit).negated());
     }
 
-    @Override
-    public Instant getSunriseBasedOnElevationSetting() {
-        return super.getSunriseBasedOnElevationSetting();
+    // ---------------------------------------------------------------------------------------- base level
+
+    /** The current date's base level: the listed and the hours' pairs, and the bases. Null = none (KosherJava's times). */
+    private BaseLevelDay baseLevelDay;
+    /** What {@link #baseLevelDay} was computed for (the date, the place and the data). */
+    private String baseLevelDayKey;
+    /** The marker for "computed: no base level". */
+    private static final BaseLevelDay NO_BASE_LEVEL = new BaseLevelDay(null, null, null, null, Double.NaN, Double.NaN, false);
+
+    /**
+     * A day's sunrise and sunset over its base levels (heights in metres above sea level).
+     * @param hoursFromSunset whether the seasonal hours use the sunset's base (the longer day) rather than the sunrise's
+     */
+    public record BaseLevelDay(Instant listedSunrise, Instant listedSunset, Instant hoursSunrise, Instant hoursSunset,
+                               double sunriseBaseM, double sunsetBaseM, boolean hoursFromSunset) {}
+
+    /** The current date's base level, or null when there is none (no terrain horizon, or no candidates that day). */
+    public BaseLevelDay getBaseLevelDay() {
+        String key = getLocalDate() + "|" + getGeoLocation().getLatitude() + "|" + getGeoLocation().getLongitude() + "|"
+                + getGeoLocation().getElevation() + "|" + getGeoLocation().getZoneId() + "|" + isUseElevation() + "|"
+                + System.identityHashCode(refractionData);
+        if (!key.equals(baseLevelDayKey)) {
+            BaseLevelDay day = computeBaseLevelDay();
+            baseLevelDay = day == null ? NO_BASE_LEVEL : day;
+            baseLevelDayKey = key;
+        }
+        return baseLevelDay == NO_BASE_LEVEL ? null : baseLevelDay;
     }
 
+    /** Whether the place's terrain horizon carries base candidates (the base level may still be missing on a given day). */
+    public boolean isBaseLevelAvailable() {
+        return refractionData != null && refractionData.getHorizon() != null && hasBaseCandidates(refractionData.getHorizon());
+    }
+
+    private static boolean hasBaseCandidates(com.ej.rovadiahyosefcalendar.classes.royzmanim.HorizonSet set) {
+        for (com.ej.rovadiahyosefcalendar.classes.royzmanim.HorizonSetPoint p : set.getPoints()) {
+            for (com.ej.rovadiahyosefcalendar.classes.royzmanim.HorizonProfile profile : new com.ej.rovadiahyosefcalendar.classes.royzmanim.HorizonProfile[]{p.getSunrise(), p.getSunset()}) {
+                if (profile == null) continue;
+                for (com.ej.rovadiahyosefcalendar.classes.royzmanim.HorizonPoint q : profile.getPoints()) {
+                    if (q instanceof com.ej.rovadiahyosefcalendar.classes.royzmanim.DemHorizonPoint d && d.getBaseCandidates() != null) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The listed pair over each event's own base, and the hours' pair with one base at both ends (the longer day). Null without
+     * a base level: elevation off (no terrain horizon), a calculator other than ROYSPACalculator, or no candidates in the
+     * directions of the day's sunrise or sunset.
+     */
+    private BaseLevelDay computeBaseLevelDay() {
+        ROYSPACalculator calc = getROYCalculator();
+        if (!isUseElevation() || calc == null || refractionData == null || refractionData.getHorizon() == null) {
+            return null;
+        }
+        com.ej.rovadiahyosefcalendar.classes.royzmanim.HorizonSet set = refractionData.getHorizon();
+        GeoLocation geo = getGeoLocation();
+        LocalDate date = getLocalDate();
+        ROYSPACalculator.SetBaseLevel rise = calc.baseLevel(date, geo, set, com.ej.rovadiahyosefcalendar.classes.royzmanim.SolarEvent.SUNRISE, getSeaLevelSunrise());
+        ROYSPACalculator.SetBaseLevel set_ = calc.baseLevel(date, geo, set, com.ej.rovadiahyosefcalendar.classes.royzmanim.SolarEvent.SUNSET, getSeaLevelSunset());
+        if (rise == null || set_ == null) {
+            return null;
+        }
+        Instant listedSunrise = elevatedAt(true, rise.getEyeM(), rise.getBaseM());
+        Instant listedSunset = elevatedAt(false, set_.getEyeM(), set_.getBaseM());
+        if (listedSunrise == null || listedSunset == null) {
+            return null;
+        }
+        Instant riseBaseSunset = elevatedAt(false, rise.getEyeM(), rise.getBaseM());
+        Instant setBaseSunrise = elevatedAt(true, set_.getEyeM(), set_.getBaseM());
+        boolean fromSunset = dayLength(setBaseSunrise, listedSunset) > dayLength(listedSunrise, riseBaseSunset);
+        return new BaseLevelDay(listedSunrise, listedSunset,
+                fromSunset ? setBaseSunrise : listedSunrise, fromSunset ? listedSunset : riseBaseSunset,
+                rise.getBaseM(), set_.getBaseM(), fromSunset);
+    }
+
+    /**
+     * The elevated sunrise or sunset for an eye at eyeM over a base at baseM (metres above sea level). KosherJava takes no
+     * negative heights but uses only their difference, so an eye or base below sea level raises both by the same amount.
+     */
+    private Instant elevatedAt(boolean sunrise, double eyeM, double baseM) {
+        GeoLocation g = getGeoLocation();
+        double lift = Math.max(0, -Math.min(eyeM, baseM));
+        GeoLocation raised = new GeoLocation(g.getLocationName(), g.getLatitude(), g.getLongitude(), eyeM + lift, g.getZoneId());
+        raised.setHorizonElevationAtSunrise(Math.min(baseM, eyeM) + lift);
+        raised.setHorizonElevationAtSunset(Math.min(baseM, eyeM) + lift);
+        ZmanimCalendar zc = new ZmanimCalendar(raised);
+        zc.setAstronomicalCalculator(getAstronomicalCalculator());
+        zc.setUseElevation(true);
+        zc.setLocalDate(getLocalDate());
+        return sunrise ? zc.getSunrise() : zc.getSunset();
+    }
+
+    private static long dayLength(Instant from, Instant to) {
+        return from == null || to == null ? Long.MIN_VALUE : to.toEpochMilli() - from.toEpochMilli();
+    }
+
+    /** The elevated sunrise: over its own base level when the day has one, else KosherJava's. */
+    @Override
+    public Instant getSunrise() {
+        BaseLevelDay day = getBaseLevelDay();
+        return day != null ? day.listedSunrise() : super.getSunrise();
+    }
+
+    /** The elevated sunset: over its own base level when the day has one, else KosherJava's. */
+    @Override
+    public Instant getSunset() {
+        BaseLevelDay day = getBaseLevelDay();
+        return day != null ? day.listedSunset() : super.getSunset();
+    }
+
+    /** The sunrise the seasonal hours start from: the base level's hours pair, else by the elevation setting. */
+    @Override
+    public Instant getSunriseBasedOnElevationSetting() {
+        BaseLevelDay day = getBaseLevelDay();
+        return day != null ? day.hoursSunrise() : super.getSunriseBasedOnElevationSetting();
+    }
+
+    /** The sunset the seasonal hours end at: the base level's hours pair, else by the elevation setting. */
     @Override
     public Instant getSunsetBasedOnElevationSetting() {
-        return super.getSunsetBasedOnElevationSetting();
+        BaseLevelDay day = getBaseLevelDay();
+        return day != null ? day.hoursSunset() : super.getSunsetBasedOnElevationSetting();
+    }
+
+    /** The sunrise to show: over its base level when the day has one, else by the elevation setting. */
+    public Instant getListedSunrise() {
+        BaseLevelDay day = getBaseLevelDay();
+        return day != null ? day.listedSunrise() : super.getSunriseBasedOnElevationSetting();
+    }
+
+    /**
+     * The sunset to show, and the one candle lighting and the fixed-minute times after sunset count from: over its base level
+     * when the day has one, else by the elevation setting.
+     */
+    public Instant getListedSunset() {
+        BaseLevelDay day = getBaseLevelDay();
+        return day != null ? day.listedSunset() : super.getSunsetBasedOnElevationSetting();
+    }
+
+    /** The sunrise shown when there is no visible sunrise: the later of the sea-level and the listed sunrise. */
+    public Instant getHaNetzFallback() {
+        Instant seaLevel = getSeaLevelSunrise();
+        Instant listed = getListedSunrise();
+        if (seaLevel == null || listed == null) {
+            return seaLevel != null ? seaLevel : listed;
+        }
+        return listed.isAfter(seaLevel) ? listed : seaLevel;
     }
 
     /**
      * The Ohr Hachaim calendar uses elevation adjusted sunrise and sunset for all of its zmanim. This method reimplements the getCandleLighting method
-     * to use the elevation adjusted sunset instead of sea level sunset.
+     * to use the {@link #getListedSunset() listed sunset} instead of sea level sunset.
      * @return the time for candle lighting as calculated by the Ohr HaChaim calendar.
      */
     @Override
     public Instant getCandleLighting() {
         long totalNanos = (long) (-getCandleLightingOffset() * MINUTE_NANOS);
-        return getTimeOffset(getSunsetBasedOnElevationSetting(), Duration.ofNanos(totalNanos));
+        return getTimeOffset(getListedSunset(), Duration.ofNanos(totalNanos));
     }
 
     /**
@@ -583,7 +738,7 @@ public class ROZmanimCalendar extends ZmanimCalendar {
      */
     public Instant getTzaisAteretTorah() {
         long totalNanos = (long) (getAteretTorahSunsetOffset() * MINUTE_NANOS);
-        return getTimeOffset(getSunsetBasedOnElevationSetting(), Duration.ofNanos(totalNanos));
+        return getTimeOffset(getListedSunset(), Duration.ofNanos(totalNanos));
     }
 
     /**
@@ -737,7 +892,7 @@ public class ROZmanimCalendar extends ZmanimCalendar {
     public Instant getTzeitShabbatAmudeiHoraah() {
         Instant tzait = getDegreeTzetWithHaze(7.165);
         if (tzait != null) {
-            Instant tzait20 = getTimeOffset(getSunsetBasedOnElevationSetting(), Duration.of(20, ChronoUnit.MINUTES));
+            Instant tzait20 = getTimeOffset(getListedSunset(), Duration.of(20, ChronoUnit.MINUTES));
             if (tzait20 != null && tzait20.isAfter(tzait)) { // if shabbat ends before 20 minutes after sunset, use 20 minutes
                 return tzait20;
             }

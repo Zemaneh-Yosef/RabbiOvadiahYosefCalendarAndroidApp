@@ -7,6 +7,8 @@ sealed interface HorizonPoint { val azimuthDeg: Double }
  * A horizon point from a DEM: the highest-angle terrain point at this azimuth, its distance along the surface and its height
  * above sea level. Its apparent elevation is found by tracing the ray to it. alternates: (distanceKm, heightM) of other points
  * that would be the highest in other air. floorM: the lowest surface the line of sight crosses (rays come down no lower).
+ * baseCandidates: (distanceKm, heightM) of the mountain-free surface's points in this direction, for the base level
+ * ([ROYSPACalculator.getBaseLevel]); null when the server sent none.
  */
 class DemHorizonPoint(
     override val azimuthDeg: Double,
@@ -14,6 +16,7 @@ class DemHorizonPoint(
     val heightM: Double,
     val alternates: List<DoubleArray> = emptyList(),
     val floorM: Double? = null,
+    val baseCandidates: List<DoubleArray>? = null,
 ) : HorizonPoint
 
 /** A measured (theodolite / photo) apparent elevation angle; used as-is (refraction already included). */
