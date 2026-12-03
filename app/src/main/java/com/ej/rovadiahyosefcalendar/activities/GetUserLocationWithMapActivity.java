@@ -1,5 +1,6 @@
 package com.ej.rovadiahyosefcalendar.activities;
 
+import com.ej.rovadiahyosefcalendar.classes.ElevationSetting;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.SHARED_PREF;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sCurrentLocationName;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sCurrentTimeZoneID;
@@ -263,7 +264,7 @@ public class GetUserLocationWithMapActivity extends AppCompatActivity implements
                         finish();
                     }
                 };
-                if (mSharedPreferences.getBoolean("useElevation", true)) {
+                if (ElevationSetting.isEnabled(GetUserLocationWithMapActivity.this)) {
                     if (mSharedPreferences.contains("elevation" + sCurrentLocationName)) {
                         finish.run();
                     } else {
@@ -362,14 +363,12 @@ public class GetUserLocationWithMapActivity extends AppCompatActivity implements
                 startActivity(new Intent(this, InIsraelActivity.class));
             }
         } else if (!Utils.isLocaleHebrew(this)) {
-            mSharedPreferences.edit().putBoolean("useElevation", false).apply();
             PreferenceManager.getDefaultSharedPreferences(this).edit().putBoolean("LuachAmudeiHoraah", true).apply();
             if (!getIntent().getBooleanExtra("loneActivity", false)) {
                 mSharedPreferences.edit().putBoolean("inIsrael", false).apply();
                 startActivity(new Intent(this, ZmanimLanguageActivity.class));
             }
         } else {// user is outside of Israel and device is in hebrew
-            mSharedPreferences.edit().putBoolean("useElevation", false).apply();
             if (!getIntent().getBooleanExtra("loneActivity", false)) {
                 mSharedPreferences.edit().putBoolean("inIsrael", false).apply();
             }
@@ -613,7 +612,7 @@ public class GetUserLocationWithMapActivity extends AppCompatActivity implements
                             configureSettingsBasedOnLocation();
                             finish();
                         };
-                        if (mSharedPreferences.getBoolean("useElevation", true)) {
+                        if (ElevationSetting.isEnabled(GetUserLocationWithMapActivity.this)) {
                             if (mSharedPreferences.contains("elevation" + sCurrentLocationName)) {
                                 finish.run();
                             } else {
@@ -638,7 +637,7 @@ public class GetUserLocationWithMapActivity extends AppCompatActivity implements
                             configureSettingsBasedOnLocation();
                             finish();
                         };
-                        if (mSharedPreferences.getBoolean("useElevation", true)) {
+                        if (ElevationSetting.isEnabled(GetUserLocationWithMapActivity.this)) {
                             if (mSharedPreferences.contains("elevation" + sCurrentLocationName)) {
                                 finish.run();
                             } else {
@@ -907,7 +906,7 @@ public class GetUserLocationWithMapActivity extends AppCompatActivity implements
                             .show();
 
                 };
-                if (mSharedPreferences.getBoolean("useElevation", true)) {
+                if (ElevationSetting.isEnabled(GetUserLocationWithMapActivity.this)) {
                     if (mSharedPreferences.contains("elevation" + sCurrentLocationName)) {// we already have the elevation data
                         finish.run();
                     } else {

@@ -1,5 +1,6 @@
 package com.ej.rovadiahyosefcalendar.activities;
 
+import com.ej.rovadiahyosefcalendar.classes.ElevationSetting;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.SHARED_PREF;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sCurrentLocationName;
 
@@ -79,9 +80,9 @@ public class SetupElevationActivity extends AppCompatActivity {
 
         mMishorButton.setOnClickListener(v -> {
             mSharedPreferences.edit()
-                    .putString("elevation" + sCurrentLocationName, "0")// some readers (the widget, the watch) don't check useElevation
-                    .putBoolean("useElevation", false)
+                    .putString("elevation" + sCurrentLocationName, "0")// some readers (the widget, the watch) don't check the setting
                     .putBoolean("isSetup", true).apply();
+            ElevationSetting.set(this, false);// mishor: neither the ground elevation nor the terrain horizon
             finish();
         });
 
@@ -91,8 +92,8 @@ public class SetupElevationActivity extends AppCompatActivity {
             disableButtons();
             mProgressBar.setVisibility(View.VISIBLE);
             mSharedPreferences.edit()
-                    .putBoolean("useElevation", true)
                     .putBoolean("isSetup", true).apply();
+            ElevationSetting.set(this, true);
             LocationResolver locationResolver = new LocationResolver(this, this);
             new Thread(() -> locationResolver.getElevationFromWebService(new Handler(getMainLooper()), null, this::finish)).start();
         });
@@ -109,7 +110,7 @@ public class SetupElevationActivity extends AppCompatActivity {
     /** "Elevation: 23 meters" (or Mishor) for the current location, so the user knows what is set before changing it. */
     private void showCurrentElevation() {
         TextView current = findViewById(R.id.current_elevation);
-        String value = mSharedPreferences.getBoolean("useElevation", true)
+        String value = ElevationSetting.isEnabled(this)
                 ? mSharedPreferences.getString("elevation" + sCurrentLocationName, "0") + " " + getString(R.string.meters)
                 : getString(R.string.mishor_sea_level);
         current.setText(sCurrentLocationName + "\n" + getString(R.string.elevation) + " " + value);
@@ -133,8 +134,8 @@ public class SetupElevationActivity extends AppCompatActivity {
                     }
                     mSharedPreferences.edit()
                             .putString("elevation" + sCurrentLocationName, elevation)
-                            .putBoolean("useElevation", true)
                             .putBoolean("isSetup", true).apply();
+                    ElevationSetting.set(this, true);
                     finish();
                 })
                 .setNegativeButton(R.string.cancel, null)

@@ -98,7 +98,7 @@ public class ZmanimNotifications extends BroadcastReceiver {
 
     private double getLastKnownElevation() {
         double elevation;
-        if (!mSharedPreferences.getBoolean("useElevation", true)) {//if the user has disabled the elevation setting, set the elevation to 0
+        if (!mSharedPreferences.getBoolean("useGroundAndHorizonElevation", true)) {//if the user has disabled the elevation setting, set the elevation to 0
             elevation = 0;
         } else {
             elevation = Double.parseDouble(mSharedPreferences.getString("elevation" + mSharedPreferences.getString("currentLN", ""), "0"));//lastKnownLocation

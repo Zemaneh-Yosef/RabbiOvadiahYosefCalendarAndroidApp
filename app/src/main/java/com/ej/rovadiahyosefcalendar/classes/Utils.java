@@ -359,7 +359,7 @@ public class Utils {
                             List<Node> nodes = Tasks.await(nodeListTask);
                             for (Node node : nodes) {
                                 // Build the message
-                                JSONObject jsonPreferences = getJSONPreferencesObject();
+                                JSONObject jsonPreferences = getJSONPreferencesObject(context);
                                 String message = jsonPreferences.toString();
                                 byte[] payload = message.getBytes(StandardCharsets.UTF_8); // use UTF-8 since each ASCII character will be 1 byte
 
@@ -388,9 +388,9 @@ public class Utils {
             });
         }
 
-        private static JSONObject getJSONPreferencesObject() throws JSONException {
+        private static JSONObject getJSONPreferencesObject(Context context) throws JSONException {
             // We need to be careful to remember where the preferences are in either Settings Preferences or Shared Preferences
-            JSONObject jsonObject = new JSONObject().put("useElevation", sSharedPreferences.getBoolean("useElevation", false))
+            JSONObject jsonObject = new JSONObject().put(ElevationSetting.KEY, ElevationSetting.isEnabled(context))// what is in use, the default included
                     .put("ShowSeconds", sSettingsPreferences.getBoolean("ShowSeconds", false))
                     .put("ShowElevation", sSettingsPreferences.getBoolean("ShowElevation", false))
                     .put("ShowElevatedSunrise", sSettingsPreferences.getBoolean("ShowElevatedSunrise", false))

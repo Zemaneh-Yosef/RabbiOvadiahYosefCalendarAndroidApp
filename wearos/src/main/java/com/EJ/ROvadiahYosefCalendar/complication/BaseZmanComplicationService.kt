@@ -55,12 +55,12 @@ abstract class BaseZmanComplicationService : SuspendingComplicationDataSourceSer
             elevation = sharedPref.getString("elevation${mROZmanimCalendar.geoLocation.locationName}", "0")
                 ?.toDouble() ?: 0.0
         }
-        if (!sUserIsOffline && sharedPref.getBoolean("useElevation", true) &&
+        if (!sUserIsOffline && sharedPref.getBoolean("useGroundAndHorizonElevation", true) &&
             !sharedPref.getBoolean("LuachAmudeiHoraah", false)) {
             elevation = sharedPref.getString("elevation${mROZmanimCalendar.geoLocation.locationName}", "0")
                 ?.toDouble() ?: 0.0
         }
-        if (!sharedPref.getBoolean("useElevation", true)) elevation = 0.0
+        if (!sharedPref.getBoolean("useGroundAndHorizonElevation", true)) elevation = 0.0
         mROZmanimCalendar.geoLocation.elevation = elevation.coerceAtLeast(0.0) //GeoLocation.setElevation rejects negative values
 
         mJewishDateInfo.resetLocale(baseContext)

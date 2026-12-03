@@ -1,5 +1,6 @@
 package com.ej.rovadiahyosefcalendar.activities.ui;
 
+import com.ej.rovadiahyosefcalendar.classes.ElevationSetting;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sCurrentLocationName;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sCurrentTimeZoneID;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sElevation;
@@ -412,7 +413,7 @@ public class DailySummaryController {
                 mContext.getString(R.string.latitude) + " " + sROZmanimCalendar.getGeoLocation().getLatitude() + "\n" +
                 mContext.getString(R.string.longitude) + " " + sROZmanimCalendar.getGeoLocation().getLongitude() + "\n" +
                 mContext.getString(R.string.elevation) + " " +
-                (sSharedPreferences.getBoolean("useElevation", true) ?
+                (ElevationSetting.isEnabled(mContext) ?
                     sSharedPreferences.getString("elevation" + sROZmanimCalendar.getGeoLocation().getLocationName(), "0") : "0")
                 + " " + mContext.getString(R.string.meters) + "\n" +
                 mContext.getString(R.string.time_zone) + sROZmanimCalendar.getGeoLocation().getZoneId().getId())

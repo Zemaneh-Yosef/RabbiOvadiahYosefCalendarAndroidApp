@@ -1,5 +1,6 @@
 package com.ej.rovadiahyosefcalendar.activities;
 
+import com.ej.rovadiahyosefcalendar.classes.ElevationSetting;
 import static android.Manifest.permission.ACCESS_COARSE_LOCATION;
 import static android.Manifest.permission.ACCESS_FINE_LOCATION;
 import static android.Manifest.permission.FOREGROUND_SERVICE_LOCATION;
@@ -186,7 +187,6 @@ public class MainFragmentManagerActivity extends AppCompatActivity {
         if (sSharedPreferences.getBoolean("massUpdateCheck", true)) {// since version 23.3, we need to move everyone to AH mode if they are outside of Israel. This should eventually be removed, but far into the future
             if (!sSharedPreferences.getBoolean("inIsrael", false)) {
                 sSettingsPreferences.edit().putBoolean("LuachAmudeiHoraah", true).apply();
-                sSharedPreferences.edit().putBoolean("useElevation", false).apply();
             }
             sSharedPreferences.edit().putBoolean("massUpdateCheck", false).apply();// do not check again
         }
@@ -368,7 +368,8 @@ public class MainFragmentManagerActivity extends AppCompatActivity {
                 new ActivityResultContracts.StartActivityForResult(),
                 result -> {
                     sJewishDateInfo.getJewishCalendar().setInIsrael(sSharedPreferences.getBoolean("inIsrael", false));
-                    sElevation = Utils.parseDoubleOrDefault(sSharedPreferences.getString("elevation" + sCurrentLocationName, "0"), 0);
+                    sElevation = ElevationSetting.isEnabled(this)
+                            ? Utils.parseDoubleOrDefault(sSharedPreferences.getString("elevation" + sCurrentLocationName, "0"), 0) : 0;
                 }
         );
     }

@@ -10,6 +10,8 @@ import androidx.preference.PreferenceManager
 import java.time.LocalDate
 import com.google.android.material.color.DynamicColors
 import com.ej.rovadiahyosefcalendar.classes.DpadSupport
+import com.ej.rovadiahyosefcalendar.classes.ElevationSetting
+import com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity
 import com.ej.rovadiahyosefcalendar.activities.ZmanimAppWidget
 import com.ej.rovadiahyosefcalendar.activities.ZmanimDetailedWidget
 import com.ej.rovadiahyosefcalendar.classes.WatchZmanimSync
@@ -43,9 +45,13 @@ class ZemanehYosefApplication : Application() {
         }
         val settings = PreferenceManager.getDefaultSharedPreferences(this)
         RefractionSupport.weather = settings.getBoolean(PREF_REFRACTION, true)
-        RefractionSupport.terrain = settings.getBoolean(PREF_TERRAIN, true)
+        ElevationSetting.removeRetiredKeys(this)// the old elevation and terrain switches are reset: not read any more
+        RefractionSupport.terrain = ElevationSetting.isEnabled(this)
         RefractionSupport.hazeTzet = settings.getBoolean(PREF_HAZE_TZET, true)
         settings.registerOnSharedPreferenceChangeListener(settingsListener)
+        // the elevation setting's default follows whether the user is in Israel, and whether the refraction server can be reached
+        getSharedPreferences(MainFragmentManagerActivity.SHARED_PREF, android.content.Context.MODE_PRIVATE).registerOnSharedPreferenceChangeListener(appPrefsListener)
+        ElevationSetting.addDefaultListener { handler.post { elevationSettingMayHaveChanged() } }
         registerActivityLifecycleCallbacks(foreground)
     }
 
@@ -90,22 +96,40 @@ class ZemanehYosefApplication : Application() {
     private val settingsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
         when (key) {
             PREF_REFRACTION -> RefractionSupport.weather = prefs.getBoolean(PREF_REFRACTION, true)
-            PREF_TERRAIN -> RefractionSupport.terrain = prefs.getBoolean(PREF_TERRAIN, true)
             PREF_HAZE_TZET -> RefractionSupport.hazeTzet = prefs.getBoolean(PREF_HAZE_TZET, true)
         }
-        if (key == PREF_REFRACTION || key == PREF_TERRAIN || key == PREF_HAZE_TZET) RefractionRepository.settingsChanged()
-        if (key == PREF_REFRACTION || key == PREF_TERRAIN || key == PREF_HAZE_TZET) {
-            WatchZmanimSync.requestSync(this, false)
-            handler.removeCallbacks(updateNotificationsAndWidget)
-            updateNotificationsAndWidget.run()// the switches change the times the notifications and the widget show
+        if (key == ElevationSetting.KEY) {
+            elevationSettingMayHaveChanged()
+        } else if (key == PREF_REFRACTION || key == PREF_HAZE_TZET) {
+            RefractionRepository.settingsChanged()
+            settingsChangedTimes()
         }
+    }
+
+    /** Kept as a field: SharedPreferences holds its listeners weakly. In Israel or not decides the elevation setting's fallback. */
+    private val appPrefsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "inIsrael") elevationSettingMayHaveChanged()
+    }
+
+    /** The elevation setting (or its default) may have changed: the terrain horizon follows it, and the times shown with it. */
+    private fun elevationSettingMayHaveChanged() {
+        val enabled = ElevationSetting.isEnabled(this)
+        if (RefractionSupport.terrain == enabled) return
+        RefractionSupport.terrain = enabled
+        RefractionRepository.settingsChanged()
+        settingsChangedTimes()
+    }
+
+    /** A switch changed the times: the watch, the notifications and the widget get them. */
+    private fun settingsChangedTimes() {
+        WatchZmanimSync.requestSync(this, false)
+        handler.removeCallbacks(updateNotificationsAndWidget)
+        updateNotificationsAndWidget.run()// the switches change the times the notifications and the widget show
     }
 
     companion object {
         /** Settings: use the weather for the zmanim (the website's refraction data). */
         const val PREF_REFRACTION = "useRefractionData"
-        /** Settings: use the terrain horizon for the visible sunrise. */
-        const val PREF_TERRAIN = "useTerrainData"
         /** Settings: move Tzet by degrees by the evening's haze (its haze data are downloaded only while on). */
         const val PREF_HAZE_TZET = "useHazeTzet"
     }

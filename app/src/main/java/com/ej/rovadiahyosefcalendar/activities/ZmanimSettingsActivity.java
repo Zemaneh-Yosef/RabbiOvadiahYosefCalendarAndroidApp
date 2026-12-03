@@ -1,5 +1,7 @@
 package com.ej.rovadiahyosefcalendar.activities;
 
+import com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference;
+import com.ej.rovadiahyosefcalendar.classes.ElevationSetting;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.ViewGroup;
@@ -61,6 +63,15 @@ public class ZmanimSettingsActivity extends AppCompatActivity {
         @Override
         public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
             setPreferencesFromResource(R.xml.zmanim_preferences, rootKey);
+            // the elevation switch shows what is in use (the default included) and stores only what the user chooses
+            MaterialSwitchPreference elevationSwitch = findPreference(ElevationSetting.KEY);
+            if (elevationSwitch != null) {
+                elevationSwitch.setChecked(ElevationSetting.isEnabled(requireContext()));
+                elevationSwitch.setOnPreferenceChangeListener((preference, newValue) -> {
+                    ElevationSetting.set(requireContext(), (Boolean) newValue);
+                    return true;
+                });
+            }
             Preference overrideAHEndShabbatTime = findPreference("overrideAHEndShabbatTime");
             Preference endOfShabbatOpinion = findPreference("EndOfShabbatOpinion");
             Preference endOfShabbatOffset = findPreference("EndOfShabbatOffset");

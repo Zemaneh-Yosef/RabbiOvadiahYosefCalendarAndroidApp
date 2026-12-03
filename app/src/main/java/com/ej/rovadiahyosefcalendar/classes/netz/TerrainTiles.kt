@@ -93,6 +93,10 @@ class TerrainTiles @JvmOverloads constructor(
 
     private fun <T> await(f: Future<T?>): T? = try { f.get() } catch (e: Exception) { null }
 
+    /** Whether the refraction server answered the last tile request made to it (null: none was made, e.g. the tile was on disk). */
+    @Volatile var serverReached: Boolean? = null
+        private set
+
     /**
      * The ground height (m above sea level, the sea at 0) at a point, from the refraction server's terrain tiles (the heights its
      * horizons are computed from), else the AWS Terrain Tiles: one zoom-14 tile (~10 m pixels at 30 deg), kept on disk. Null when
@@ -130,6 +134,7 @@ class TerrainTiles @JvmOverloads constructor(
             if (!never && serverFails.get() < MAX_FAILS) {
                 val v = terrainKey?.let { "?v=$it" } ?: ""
                 val r = fetch("$server/v1/terrain-tiles/$z/$x/$y.png$v", 5000, SERVER_READ_TIMEOUT_MS, serverFails)
+                serverReached = r.status in 200..499
                 val h = r.bytes?.let { decodeDem(it, false) }
                 if (h != null) {
                     write(file(demServer, z, x, y, "png"), r.bytes)

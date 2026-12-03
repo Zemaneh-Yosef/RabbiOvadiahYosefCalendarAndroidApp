@@ -133,7 +133,7 @@ class MainTileService : TileService() {
                     ?: 0.0 //get the last value of the current location or 0 if it doesn't exist
         }
         if (!sUserIsOffline && sharedPref.getBoolean(
-                "useElevation",
+                "useGroundAndHorizonElevation",
                 true
             ) && !sharedPref.getBoolean("LuachAmudeiHoraah", false)
         ) { //update if the user is online and the elevation setting is enabled
@@ -142,7 +142,7 @@ class MainTileService : TileService() {
                     ?.toDouble() ?: 0.0
         }
         if (!sharedPref.getBoolean(
-                "useElevation",
+                "useGroundAndHorizonElevation",
                 true
             )
         ) { //if the user has disabled the elevation setting, set the elevation to 0

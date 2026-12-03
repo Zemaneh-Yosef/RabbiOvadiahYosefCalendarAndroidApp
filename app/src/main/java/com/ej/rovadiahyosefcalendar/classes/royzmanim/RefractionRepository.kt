@@ -5,6 +5,7 @@ import android.util.Log
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.StarNightfall.HazeData
 import com.kosherjava.zmanim.util.GeoLocation
 import org.json.JSONArray
+import com.ej.rovadiahyosefcalendar.classes.ElevationSetting
 import org.json.JSONObject
 import java.io.File
 import java.time.Instant
@@ -528,6 +529,16 @@ object RefractionRepository {
     private fun forecastState(fcLat: Double, fcLon: Double, fetchedAt: Long, network: Boolean): ModelRuns.State =
         ModelRuns.runState(ModelRuns.forecastDomains(fcLat, fcLon), fetchedAt, FORECAST_TTL_MS, network)
 
+    /** Whether a failed request to the refraction server still got an answer from it (it can be reached). */
+    private fun serverAnswered(e: java.io.IOException) = when (e) {
+        is HorizonClient.HorizonPendingException, is HorizonRefusedException -> true
+        is WeatherHttpException -> e.status in 200..499
+        else -> false
+    }
+
+    /** The server answered with a horizon that can't be this location's terrain ([guardHorizon]). */
+    private class HorizonRefusedException : java.io.IOException("refused (not this place's terrain)")
+
     /** The horizon if it can be this location's terrain ([AtmosphereGuard.horizonProblem]), else null, reported once. */
     private fun guardHorizon(horizon: JSONObject?, lat: Double, lon: Double, source: String): JSONObject? {
         if (horizon == null) return null
@@ -695,7 +706,7 @@ object RefractionRepository {
         // a damaged stored horizon, or another place's (AtmosphereGuard), is not used: downloaded again
         val storedHorizon = guardHorizon(stat?.optJSONObject("horizon"), rawLat, rawLon, "stored horizon")
         /** a horizon that can't be this place's terrain: refused (the stored one is kept, else none) */
-        fun guarded(h: JSONObject): JSONObject = guardHorizon(h, rawLat, rawLon, "server horizon") ?: throw java.io.IOException("refused (not this place's terrain)")
+        fun guarded(h: JSONObject): JSONObject = guardHorizon(h, rawLat, rawLon, "server horizon") ?: throw HorizonRefusedException()
         var terrainCheckedAt = stat?.optLong("terrainCheckedAt", 0)?.takeIf { it > 0 }
         var horizonRetryS: Int? = null
         val horizonJson: JSONObject? = if (!useTerrain) storedHorizon else try {
@@ -711,10 +722,13 @@ object RefractionRepository {
                         guarded(HorizonClient.fetchHorizonForArea(REFRACTION_SERVER, hLat, hLon, version = "$TERRAIN_VERSION.${current.layers ?: "-"}.${current.fine ?: "-"}.${current.algo}").json).also { terrainCheckedAt = now }
                     }
                 }
-            }
+            }.also { if (it !== storedHorizon || terrainCheckedAt == now) ElevationSetting.reportServerReachable(true) }
         } catch (e: Exception) {
             notes.add("horizon: ${e.message}")
             if (e is HorizonClient.HorizonPendingException) horizonRetryS = e.retryAfterS
+            // the elevation setting's default falls back to the old one (on in Israel only) while the server can't be reached:
+            // no connection, or no answer from it (a server error). An answer that something is missing or still building is one.
+            if (e is java.io.IOException) ElevationSetting.reportServerReachable(serverAnswered(e))
             storedHorizon
         }
         val horizon = horizonJson?.let { try { HorizonClient.ServerHorizon(it) } catch (e: Exception) { notes.add("horizon: ${e.message}"); null } }
