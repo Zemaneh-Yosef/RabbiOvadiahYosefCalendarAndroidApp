@@ -1372,12 +1372,20 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
             hebrewYear = hebrewDateFormatter.formatHebrewNumber(sJewishDateInfo.getJewishCalendar().getJewishYear());
         }
 
+        int weeklyDayTextColor = sSharedPreferences.getBoolean("customTextColor", false)
+                ? sSharedPreferences.getInt("tColor", 0xFFFFFFFF)
+                : MaterialColors.getColor(mContext, android.R.attr.textColorPrimary, mContext.getColor(R.color.black));
+        int todayTextColor = MaterialColors.getColor(mContext, R.attr.colorOnPrimary, mContext.getColor(R.color.white));
+
         for (int i = 0; i < 7; i++) {
+            TextView englishDay = weeklyInfo.get(i)[4];
             if (sROZmanimCalendar.getLocalDate().equals(LocalDate.now())) {
-                weeklyInfo.get(i)[4].setBackgroundColor(MaterialColors.getColor(mContext, R.attr.colorPrimary,
+                englishDay.setBackgroundColor(MaterialColors.getColor(mContext, R.attr.colorPrimary,
                         mContext.getColor(R.color.light_blue)));
+                englishDay.setTextColor(todayTextColor);
             } else {
-                weeklyInfo.get(i)[4].setBackground(null);
+                englishDay.setBackground(null);
+                englishDay.setTextColor(weeklyDayTextColor);
             }
             StringBuilder announcements = new StringBuilder();
             mZmanimForAnnouncements = new ArrayList<>();//clear the list, it will be filled again in the getShortZmanim method

@@ -539,6 +539,8 @@
     <string name="setup_battery_description">Stops Android from delaying the reminders to save battery.</string>
     <string name="setup_background_location">Location all the time (optional)</string>
     <string name="setup_background_location_description">Only needed if you want the zemanim in the reminders to follow your location when you travel.</string>
+    <string name="birkat_halevana_notifications">Birkat Halevana reminders</string>
+    <string name="birkat_halevana_notifications_summary">Get a reminder to say Birkat Halevana.</string>
     <string name="turn_on">Turn on</string>
     <string name="done">Done</string>
     <string name="continue_text">Continue</string>

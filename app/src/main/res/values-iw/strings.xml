@@ -739,6 +739,8 @@
     <string name="notification_setup_intro">האפליקציה יכולה להזכיר לכם לפני כל זמן. כדי שהתזכורות יגיעו בזמן, אנדרואיד צריך את ההגדרות שלמטה. אפשר לחזור לדף הזה בכל עת דרך הגדרות ההתראות.</string>
     <string name="setup_allow_notifications">אישור התראות</string>
     <string name="setup_allow_notifications_description">נדרש כדי להציג תזכורות.</string>
+    <string name="birkat_halevana_notifications">תזכורות לברכת הלבנה</string>
+    <string name="birkat_halevana_notifications_summary">קבלת תזכורת לומר ברכת הלבנה.</string>
     <string name="setup_exact_alarms">התראות ותזכורות</string>
     <string name="setup_exact_alarms_description">מאפשר לתזכורות להגיע בדקה המדויקת.</string>
     <string name="setup_battery">שימוש בסוללה ללא הגבלה</string>

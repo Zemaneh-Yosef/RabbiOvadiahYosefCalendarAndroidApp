@@ -96,8 +96,8 @@
         <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
             android:defaultValue="false"
             android:key="birkat_halevana_notifications"
-            android:summary="Get notifications to remind you to say Birkat Halevana"
-            android:title="Birkat Halevana notifications"
+            android:summary="@string/birkat_halevana_notifications_summary"
+            android:title="@string/birkat_halevana_notifications"
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 

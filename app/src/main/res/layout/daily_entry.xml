@@ -82,8 +82,7 @@
         android:textSize="22sp"
         android:fontFamily="sans-serif-light"
         app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintBottom_toTopOf="@id/zmanRightTextViewSmall" />
+        app:layout_constraintTop_toTopOf="parent" />
 
     <TextView
         android:id="@+id/zmanRightTextViewSmall"
