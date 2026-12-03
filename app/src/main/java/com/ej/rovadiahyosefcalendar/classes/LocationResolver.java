@@ -676,11 +676,13 @@ public class LocationResolver {
                 ex1.printStackTrace();
             }
         }
-        int size = elevations.size();
-        if (size == 0) {
-            size = 1;//edge case if no elevation data is available
+        if (elevations.isEmpty()) {
+            // Do not cache a failed lookup as zero. resolveElevation checks for this key before
+            // fetching, so leaving it absent lets a later location resolution retry the lookup.
+            runAfterElevation(handler, codeToRunInBackground, codeToRunOnMainThread);
+            return;
         }
-        mSharedPreferences.edit().putString("elevation" + locationName, String.valueOf(sum / size)).apply();
+        mSharedPreferences.edit().putString("elevation" + locationName, String.valueOf(sum / elevations.size())).apply();
         runAfterElevation(handler, codeToRunInBackground, codeToRunOnMainThread);
     }
 
