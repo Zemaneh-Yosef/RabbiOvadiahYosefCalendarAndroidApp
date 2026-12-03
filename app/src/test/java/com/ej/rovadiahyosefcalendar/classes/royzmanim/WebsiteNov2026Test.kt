@@ -56,8 +56,9 @@ class WebsiteNov2026Test {
     fun realHeightsChangeNothingWithoutAHorizonElevation() {
         val geo = GeoLocation("Denver", 39.74, -104.99, 1600.0, ZoneId.of("America/Denver"))
         val date = LocalDate.of(2026, 6, 21)
-        val off = ROYSPACalculator().apply { configureForLocation(geo) }
-        val on = ROYSPACalculator().apply { configureForLocation(geo); setRefractionAtRealHeights(true) }
+        val off = ROYSPACalculator().apply { configureForLocation(geo); setRefractionAtRealHeights(false) }
+        val on = ROYSPACalculator().apply { configureForLocation(geo) }
+        assertTrue("real heights are on by default, as on the website", on.isRefractionAtRealHeights())
         assertEquals(off.getUTCSunset(date, geo, 90.0, true), on.getUTCSunset(date, geo, 90.0, true), 1e-12)
         // with the base at 1600 m too (the eye 0 m above it) the real-heights trace moves the elevated sunset
         val raised = GeoLocation("Denver", 39.74, -104.99, 1600.0, ZoneId.of("America/Denver")).apply { horizonElevationAtSunset = 1590.0 }
