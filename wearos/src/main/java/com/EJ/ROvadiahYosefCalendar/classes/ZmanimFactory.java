@@ -80,8 +80,9 @@ public class ZmanimFactory {
                     HANETZ_ZMAN,
                     "HaNetz"));
         } else {
+            // no visible sunrise: the later of the sea-level and the listed sunrise
             zmanim.add(new ZmanListEntry(zmanimNames.getHaNetzString() + " (" + zmanimNames.getMishorString() + ")",
-                    mROZmanimCalendar.getSeaLevelSunrise(),
+                    mROZmanimCalendar.getHaNetzFallback(),
                     ROUND_LATER,
                     HANETZ_ZMAN,
                     "HaNetz"));
@@ -200,13 +201,13 @@ public class ZmanimFactory {
         }
         if (mJewishDateInfo.tomorrow().getJewishCalendar().isTishaBav()) {
             zmanim.add(new ZmanListEntry(zmanimNames.getTaanitString() + zmanimNames.getStartsString(),
-                    mROZmanimCalendar.getSunsetBasedOnElevationSetting(),
+                    mROZmanimCalendar.getListedSunset(),
                     ROUND_EARLIER,
                     FAST_STARTS_TISHA_BAV_ZMAN,
                     "Shkia"));
         }
         zmanim.add(new ZmanListEntry(zmanimNames.getSunsetString(),
-                mROZmanimCalendar.getSunsetBasedOnElevationSetting(),
+                mROZmanimCalendar.getListedSunset(),
                 ROUND_EARLIER,
                 SUNSET_ZMAN,
                 "Shkia"));

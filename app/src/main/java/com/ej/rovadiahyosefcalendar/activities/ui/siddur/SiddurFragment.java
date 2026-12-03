@@ -213,7 +213,7 @@ public class SiddurFragment extends Fragment {
             currentZmanimCalendar.setAmudehHoraah(PreferenceManager.getDefaultSharedPreferences(mContext).getBoolean("LuachAmudeiHoraah", false));
             currentJewishDateInfo = new JewishDateInfo(sJewishDateInfo.getJewishCalendar().getInIsrael());
             currentJewishDateInfo.resetLocale(mContext);
-            isAfterSunset = currentZmanimCalendar.getSunsetBasedOnElevationSetting() != null && Instant.now().isAfter(currentZmanimCalendar.getSunsetBasedOnElevationSetting());
+            isAfterSunset = currentZmanimCalendar.getListedSunset() != null && Instant.now().isAfter(currentZmanimCalendar.getListedSunset());
             Preference seeMoreTitle = findPreference("siddur_see_more_title");
             Preference seeMore = findPreference("siddur_see_more");
             if (seeMore != null) {

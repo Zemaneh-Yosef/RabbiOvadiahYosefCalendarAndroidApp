@@ -237,7 +237,7 @@ public class DailySummaryController {
 
             engDate = mContext.getString(R.string.today) + " — " + engDate;
             String hebDate;
-            if (sROZmanimCalendar.getSunsetBasedOnElevationSetting() != null && Instant.now().isAfter(sROZmanimCalendar.getSunsetBasedOnElevationSetting())) {
+            if (sROZmanimCalendar.getListedSunset() != null && Instant.now().isAfter(sROZmanimCalendar.getListedSunset())) {
                 hebDate = mContext.getString(R.string.post_sunset_date);
             } else {
                 hebDate = mContext.getString(R.string.pre_sunset_date);

@@ -53,7 +53,7 @@ public class JewishCalendarWithExtraMethods extends JewishCalendar {
         JewishCalendarWithExtraMethods jewishCalendar = new JewishCalendarWithExtraMethods();
         jewishCalendar.mContext = this.mContext;
         jewishCalendar.setGregorianDate(zmanimCalendar.getLocalDate());// set the date to the date of the zmanim calendar, because we are going based on that sunset
-        if (zmanimCalendar.getSunset() != null && Instant.now().isAfter(zmanimCalendar.getSunsetBasedOnElevationSetting())) {
+        if (zmanimCalendar.getSunset() != null && Instant.now().isAfter(zmanimCalendar.getListedSunset())) {
             jewishCalendar.setGregorianDate(jewishCalendar.getLocalDate().plusDays(1));
         }
         return jewishCalendar.toString();

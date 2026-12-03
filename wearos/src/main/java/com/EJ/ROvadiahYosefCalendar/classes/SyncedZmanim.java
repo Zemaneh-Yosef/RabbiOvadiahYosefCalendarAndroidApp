@@ -16,8 +16,10 @@ import java.util.Map;
  * data of its own, so it shows these instead of computing them; the phone shows the same table while a watch that has it is out
  * of reach (the phone app's WatchZmanimSync), so both always show the same times. The same class is in the phone app.
  * <p>
- * Format: {"v":1, "lat", "lon", "elev", "tz", "days": {"yyyy-MM-dd": {"srS", "sr", "ssS", "ss", "netz", "tz7165", "r85", "s85"}},
- * "equinox": {"year|degrees|sunset": percent}}. Times are ISO-8601 instants (exact, as computed), null where there is none.
+ * Format: {"v":1, "lat", "lon", "elev", "tz", "days": {"yyyy-MM-dd": {"srS", "sr", "ssS", "ss", "hsr", "hss", "netz", "tz7165",
+ * "r85", "s85"}}, "equinox": {"year|degrees|sunset": percent}}. Times are ISO-8601 instants (exact, as computed), null where there
+ * is none. "sr" / "ss" are the listed (elevated) sunrise and sunset, "hsr" / "hss" the pair the seasonal hours use (they differ
+ * with a base level; see ROZmanimCalendar).
  */
 public final class SyncedZmanim {
     public static final int VERSION = 1;
@@ -31,6 +33,12 @@ public final class SyncedZmanim {
          */
         public final Instant sunriseAt85, sunsetAt85;
         public final boolean has85;
+        /**
+         * The sunrise and sunset the seasonal hours use (with a base level, one base at both ends). Only when {@link #hasHours}
+         * (tables sent before they were added lack them: then the hours use sunrise and sunset).
+         */
+        public final Instant hoursSunrise, hoursSunset;
+        public final boolean hasHours;
 
         Day(JSONObject j) {
             seaLevelSunrise = instant(j, "srS");
@@ -42,10 +50,13 @@ public final class SyncedZmanim {
             has85 = j.has("r85") && j.has("s85");
             sunriseAt85 = instant(j, "r85");
             sunsetAt85 = instant(j, "s85");
+            hasHours = j.has("hsr") && j.has("hss");
+            hoursSunrise = instant(j, "hsr");
+            hoursSunset = instant(j, "hss");
         }
 
         private static Instant instant(JSONObject j, String key) {
-            return j.isNull(key) ? null : Instant.parse(j.optString(key));
+            return !j.has(key) || j.isNull(key) ? null : Instant.parse(j.optString(key));
         }
     }
 
