@@ -58,6 +58,7 @@ import com.ej.rovadiahyosefcalendar.databinding.ActivityMainFragmentManagerBindi
 import com.ej.rovadiahyosefcalendar.notifications.NextZmanCountdownNotification;
 import com.google.android.material.appbar.AppBarLayout;
 import com.google.android.material.appbar.MaterialToolbar;
+import com.google.android.material.color.DynamicColors;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 import com.google.android.material.navigation.NavigationBarView;
 import com.google.android.material.navigationrail.NavigationRailView;
@@ -159,9 +160,11 @@ public class MainFragmentManagerActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        Thread.setDefaultUncaughtExceptionHandler(new ExceptionHandler(this));
         SplashScreen splashScreen = SplashScreen.installSplashScreen(this);
+        super.onCreate(savedInstanceState);
+        // The splash theme switches to AppTheme, so reapply the dynamic palette used by other activities.
+        DynamicColors.applyToActivityIfAvailable(this);
+        Thread.setDefaultUncaughtExceptionHandler(new ExceptionHandler(this));
         EdgeToEdge.enable(this);
 
         ActivityMainFragmentManagerBinding binding = ActivityMainFragmentManagerBinding.inflate(getLayoutInflater());

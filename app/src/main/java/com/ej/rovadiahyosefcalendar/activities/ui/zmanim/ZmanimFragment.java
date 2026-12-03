@@ -219,6 +219,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
             Log.w("ZmanimFragment", "Warming up the week failed", e);
         }
     }
+
     /** The weather / terrain / visible sunrise for the place started or finished loading: show or hide the banner. */
     private final Runnable mRefractionStatusListener = () -> {
         Handler handler = mHandler;
@@ -1374,7 +1375,8 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
 
         for (int i = 0; i < 7; i++) {
             if (sROZmanimCalendar.getLocalDate().equals(LocalDate.now())) {
-                weeklyInfo.get(i)[4].setBackgroundColor(MaterialColors.getColor(mContext, com.google.android.material.R.attr.colorTertiaryContainer, mContext.getColor(R.color.dark_gold)));
+                weeklyInfo.get(i)[4].setBackgroundColor(MaterialColors.getColor(mContext, R.attr.colorPrimary,
+                        mContext.getColor(R.color.light_blue)));
             } else {
                 weeklyInfo.get(i)[4].setBackground(null);
             }
@@ -1796,7 +1798,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                 mShabbatModeBanner.setText(sb.toString());
                 mShabbatModeBanner.setBackgroundColor(mContext.getColor(R.color.lightYellow));
                 mShabbatModeBanner.setTextColor(mContext.getColor(R.color.black));
-                mCalendarButton.setBackgroundColor(mContext.getColor(R.color.lightYellow));
+                setCalendarButtonBackgroundColor(mContext.getColor(R.color.lightYellow));
                 mCalendarButton.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, getCurrentCalendarDrawableDark(sCurrentDateShown));
                 break;
             case JewishCalendar.SHAVUOS:
@@ -1810,7 +1812,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                 mShabbatModeBanner.setText(sb.toString());
                 mShabbatModeBanner.setBackgroundColor(mContext.getColor(R.color.light_blue));
                 mShabbatModeBanner.setTextColor(mContext.getColor(R.color.white));
-                mCalendarButton.setBackgroundColor(mContext.getColor(R.color.light_blue));
+                setCalendarButtonBackgroundColor(mContext.getColor(R.color.light_blue));
                 mCalendarButton.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, getCurrentCalendarDrawableLight(sCurrentDateShown));
                 break;
             case JewishCalendar.SUCCOS:
@@ -1824,7 +1826,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                 mShabbatModeBanner.setText(sb.toString());
                 mShabbatModeBanner.setBackgroundColor(mContext.getColor(R.color.light_green));
                 mShabbatModeBanner.setTextColor(mContext.getColor(R.color.black));
-                mCalendarButton.setBackgroundColor(mContext.getColor(R.color.light_green));
+                setCalendarButtonBackgroundColor(mContext.getColor(R.color.light_green));
                 mCalendarButton.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, getCurrentCalendarDrawableDark(sCurrentDateShown));
                 break;
             case JewishCalendar.SHEMINI_ATZERES:
@@ -1838,7 +1840,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                 mShabbatModeBanner.setText(sb.toString());
                 mShabbatModeBanner.setBackgroundColor(mContext.getColor(R.color.light_green));
                 mShabbatModeBanner.setTextColor(mContext.getColor(R.color.black));
-                mCalendarButton.setBackgroundColor(mContext.getColor(R.color.light_green));
+                setCalendarButtonBackgroundColor(mContext.getColor(R.color.light_green));
                 mCalendarButton.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, getCurrentCalendarDrawableDark(sCurrentDateShown));
                 break;
             case JewishCalendar.SIMCHAS_TORAH:
@@ -1852,7 +1854,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                 mShabbatModeBanner.setText(sb.toString());
                 mShabbatModeBanner.setBackgroundColor(mContext.getColor(R.color.green));
                 mShabbatModeBanner.setTextColor(mContext.getColor(R.color.black));
-                mCalendarButton.setBackgroundColor(mContext.getColor(R.color.green));
+                setCalendarButtonBackgroundColor(mContext.getColor(R.color.green));
                 mCalendarButton.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, getCurrentCalendarDrawableDark(sCurrentDateShown));
                 break;
             case JewishCalendar.ROSH_HASHANA:
@@ -1866,7 +1868,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                 mShabbatModeBanner.setText(sb.toString());
                 mShabbatModeBanner.setBackgroundColor(mContext.getColor(R.color.dark_red));
                 mShabbatModeBanner.setTextColor(mContext.getColor(R.color.white));
-                mCalendarButton.setBackgroundColor(mContext.getColor(R.color.dark_red));
+                setCalendarButtonBackgroundColor(mContext.getColor(R.color.dark_red));
                 mCalendarButton.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, getCurrentCalendarDrawableLight(sCurrentDateShown));
                 break;
             case JewishCalendar.YOM_KIPPUR:
@@ -1880,7 +1882,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                 mShabbatModeBanner.setText(sb.toString());
                 mShabbatModeBanner.setBackgroundColor(mContext.getColor(R.color.white));
                 mShabbatModeBanner.setTextColor(mContext.getColor(R.color.black));
-                mCalendarButton.setBackgroundColor(mContext.getColor(R.color.white));
+                setCalendarButtonBackgroundColor(mContext.getColor(R.color.white));
                 mCalendarButton.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, getCurrentCalendarDrawableDark(sCurrentDateShown));
                 break;
             default:
@@ -1896,7 +1898,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                 mShabbatModeBanner.setText(def);
                 mShabbatModeBanner.setBackgroundColor(mContext.getColor(R.color.dark_blue));
                 mShabbatModeBanner.setTextColor(mContext.getColor(R.color.white));
-                mCalendarButton.setBackgroundColor(mContext.getColor(R.color.dark_blue));
+                setCalendarButtonBackgroundColor(mContext.getColor(R.color.dark_blue));
                 mCalendarButton.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, getCurrentCalendarDrawableLight(sCurrentDateShown));
         }
 
@@ -2125,13 +2127,19 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
 
     private void applyCalendarButtonColors() {
         if (sSharedPreferences.getBoolean("useDefaultCalButtonColor", true)) {
-            mCalendarButton.setBackgroundColor(MaterialColors.getColor(mContext, R.attr.colorPrimary, mContext.getColor(R.color.dark_blue)));
-            TextViewCompat.setCompoundDrawableTintList(mCalendarButton, ColorStateList.valueOf(MaterialColors.getColor(mContext, R.attr.colorOnPrimary, 0xFFFFFFFF)));
+            setCalendarButtonBackgroundColor(MaterialColors.getColor(mContext, R.attr.colorPrimary,
+                    mContext.getColor(R.color.light_blue)));
+            // The selected drawable already reflects useDarkCalendarIcon; tinting it with colorOnPrimary can make it dark.
+            TextViewCompat.setCompoundDrawableTintList(mCalendarButton, null);
         } else {
             // A custom button color keeps the user's own light/dark icon choice
-            mCalendarButton.setBackgroundColor(sSharedPreferences.getInt("CalButtonColor", 0x18267C));
+            setCalendarButtonBackgroundColor(sSharedPreferences.getInt("CalButtonColor", 0x18267C));
             TextViewCompat.setCompoundDrawableTintList(mCalendarButton, null);
         }
+    }
+
+    private void setCalendarButtonBackgroundColor(int color) {
+        mCalendarButton.setBackgroundTintList(ColorStateList.valueOf(color));
     }
 
     /**

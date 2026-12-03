@@ -4,4 +4,6 @@
     <color name="buttonColor">#141218</color>
     <color name="cardview_background">#26222E</color>
     <color name="cardview_border">#424242</color>
+    <color name="shimmer_card_base">#FFE0E0E0</color>
+    <color name="shimmer_line_base">#FFFFFFFF</color>
 </resources>

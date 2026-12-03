@@ -128,7 +128,6 @@
             android:layout_width="0dp"
             android:layout_weight="1"
             android:layout_height="44dp"
-            android:backgroundTint="?attr/colorPrimary"
             android:drawableTint="?attr/colorOnPrimary"
             android:contentDescription="@string/change_date"
             style="?android:attr/button" />

@@ -33,4 +33,6 @@
     <color name="goldenrod">#DAA520</color>
     <color name="mainly_BLUE">#CCE6FF</color>
     <color name="sunset_orange">#FF9800</color>
+    <color name="shimmer_card_base">#FFE0E0E0</color>
+    <color name="shimmer_line_base">#FFFFFFFF</color>
 </resources>

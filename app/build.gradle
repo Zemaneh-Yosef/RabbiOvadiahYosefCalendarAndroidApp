@@ -10,6 +10,7 @@ android {
         applicationId "com.EJ.ROvadiahYosefCalendar"
         minSdk 26
         compileSdk 37
+        compileSdkMinor 1
         targetSdk 37
         versionCode 267
         versionName "28.3"
@@ -56,7 +57,7 @@ android {
 
 dependencies {
     // This manages the versions of your Compose libraries.
-    implementation platform('androidx.compose:compose-bom:2026.09.00')
+    implementation platform('androidx.compose:compose-bom:2026.12.00')
 
     // The BOM now controls these versions.
     implementation 'androidx.activity:activity-compose'
@@ -71,7 +72,7 @@ dependencies {
     // 1. ADD this dependency for Java-friendly state functions like remember() and mutableStateOf()
     implementation "androidx.compose.runtime:runtime-livedata"
     implementation "androidx.compose.foundation:foundation-layout"
-    implementation "androidx.compose.material3:material3:1.4.0"
+    implementation "androidx.compose.material3:material3:1.5.0"
     implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0"
 
     // Your other app dependencies...
@@ -90,7 +91,7 @@ dependencies {
     implementation('net.iakovlev:timeshape:2025b.28') {
         exclude group: 'com.github.luben', module: 'zstd-jni'
     }
-    implementation 'com.github.luben:zstd-jni:1.5.7-26@aar'
+    implementation 'com.github.luben:zstd-jni:1.6.0-1@aar'
     implementation 'org.jsoup:jsoup:1.24.1'
     implementation 'com.facebook.shimmer:shimmer:0.5.0'
     implementation 'androidx.preference:preference-ktx:1.2.1'
@@ -101,7 +102,7 @@ dependencies {
     implementation 'com.google.android.gms:play-services-wearable:20.0.1'
     implementation 'com.google.code.gson:gson:2.15.0'
     implementation 'com.google.android.gms:play-services-maps:20.1.0'
-    implementation 'com.google.maps.android:android-maps-utils:7.0.0'
+    implementation 'com.google.maps.android:android-maps-utils:7.0.1'
     implementation 'com.google.android.material:material:1.14.0'
     implementation 'androidx.activity:activity-ktx:1.13.0'
     implementation 'com.google.android.play:app-update:2.1.0'
@@ -109,9 +110,9 @@ dependencies {
     implementation 'com.github.deano2390:MaterialShowcaseView:1.3.7'
     implementation "com.github.Elyahu41:Material-You-Preferences:v1.2"
     implementation 'androidx.core:core-i18n:1.0.0'
-    implementation 'androidx.compose.ui:ui-unit:1.12.1'
+    implementation 'androidx.compose.ui:ui-unit:1.13.1'
     testImplementation 'junit:junit:4.13.2'
-    testImplementation 'org.json:json:20250517'
+    testImplementation 'org.json:json:20260814'
     androidTestImplementation 'androidx.test.ext:junit:1.3.0'
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.7.0'
 }

@@ -230,7 +230,8 @@ public class DailySummaryController {
                 sROZmanimCalendar.getLocalDate().getYear();
 
         if (sROZmanimCalendar.getLocalDate().equals(LocalDate.now())) {
-            mBinding.dailyCard.setStrokeColor(MaterialColors.getColor(mContext, R.attr.colorPrimary, ContextCompat.getColor(mContext, R.color.sunset_orange)));
+            mBinding.dailyCard.setStrokeColor(MaterialColors.getColor(mContext, R.attr.colorPrimary,
+                    ContextCompat.getColor(mContext, R.color.light_blue)));
             mBinding.dailyCard.setStrokeWidth(6);
 
             engDate = mContext.getString(R.string.today) + " — " + engDate;
