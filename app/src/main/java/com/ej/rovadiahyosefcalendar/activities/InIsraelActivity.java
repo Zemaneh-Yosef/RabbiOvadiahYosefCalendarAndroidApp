@@ -91,8 +91,7 @@ public class InIsraelActivity extends AppCompatActivity {
 
     private void saveInfoAndStartActivity(boolean b) {
         mSharedPreferences.edit()
-                .putBoolean("inIsrael", b)
-                .putBoolean("useElevation", b).apply();
+                .putBoolean("inIsrael", b).apply();// the elevation setting's fallback default follows it
         PreferenceManager.getDefaultSharedPreferences(this).edit()
                 .putBoolean("LuachAmudeiHoraah", !b).apply();
         if (Utils.isLocaleHebrew(this)) {

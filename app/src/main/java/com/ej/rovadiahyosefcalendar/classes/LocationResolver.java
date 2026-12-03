@@ -617,8 +617,13 @@ public class LocationResolver {
         // as the website now does. GeoNames' average of three elevation sets only when neither answers.
         Double ground = null;
         try {
-            ground = new com.ej.rovadiahyosefcalendar.classes.netz.TerrainTiles(mContext.getCacheDir(),
-                    com.ej.rovadiahyosefcalendar.classes.royzmanim.RefractionRepository.REFRACTION_SERVER).groundHeight(latitude, longitude);
+            com.ej.rovadiahyosefcalendar.classes.netz.TerrainTiles tiles = new com.ej.rovadiahyosefcalendar.classes.netz.TerrainTiles(mContext.getCacheDir(),
+                    com.ej.rovadiahyosefcalendar.classes.royzmanim.RefractionRepository.REFRACTION_SERVER);
+            ground = tiles.groundHeight(latitude, longitude);
+            Boolean reached = tiles.getServerReached();
+            if (reached != null) {// while the server can't be reached, the elevation setting falls back to its old default
+                ElevationSetting.reportServerReachable(reached);
+            }
         } catch (Exception e) {
             e.printStackTrace();
         }
@@ -857,7 +862,7 @@ public class LocationResolver {
     }
 
     public @NonNull GeoLocation getLastKnownGeoLocation() {
-        if (!mSharedPreferences.getBoolean("useElevation", true)) {//if the user has disabled the elevation setting, set the elevation to 0
+        if (!ElevationSetting.isEnabled(mContext)) {//if the elevation setting is off, set the elevation to 0
             mElevation = 0;
         } else {
             mElevation = Utils.parseDoubleOrDefault(mSharedPreferences.getString("elevation" + mSharedPreferences.getString("name", ""), "0"), 0);//lastKnownLocation
@@ -881,11 +886,12 @@ public class LocationResolver {
             mElevation = Utils.parseDoubleOrDefault(mSharedPreferences.getString("elevation" + mLocationName, "0"), 0);//get the last value of the current location or 0 if it doesn't exist
         }
 
-        if (!sUserIsOffline && mSharedPreferences.getBoolean("useElevation", true)
+        if (!sUserIsOffline && ElevationSetting.isEnabled(mContext)
                 && !PreferenceManager.getDefaultSharedPreferences(mContext).getBoolean("LuachAmudeiHoraah", false)) {//update if the user is online and the elevation setting is enabled
             if (!mSharedPreferences.contains("elevation" + mLocationName)) {//if the elevation for this location has never been set
                 Thread thread = new Thread(() -> getElevationFromWebService(new Handler(Looper.getMainLooper()),
-                        () -> mElevation = Utils.parseDoubleOrDefault(mSharedPreferences.getString("elevation" + mLocationName, "0"), 0),
+                        // the setting is checked again: its default is off outside Israel when the server couldn't be reached
+                        () -> mElevation = ElevationSetting.isEnabled(mContext) ? Utils.parseDoubleOrDefault(mSharedPreferences.getString("elevation" + mLocationName, "0"), 0) : 0,
                         codeToRunAfter));
                 thread.start();
             } else {// use elevation that was set before
@@ -995,7 +1001,7 @@ public class LocationResolver {
     }
 
     private void setElevationFromSP() {
-        if (!mSharedPreferences.getBoolean("useElevation", true)) {//if the user has disabled the elevation setting, set the elevation to 0
+        if (!ElevationSetting.isEnabled(mContext)) {//if the elevation setting is off, set the elevation to 0
             mElevation = 0;
         } else {
             mElevation = Utils.parseDoubleOrDefault(mSharedPreferences.getString("elevation" + mLocationName, "0"), 0);//lastKnownLocation

@@ -17,11 +17,12 @@
             android:summary="@string/use_refraction_data_summary"
             android:title="@string/use_refraction_data" />
 
+        <!-- Not persisted by the screen: its default depends on whether the server can be reached (ElevationSetting) -->
         <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
-            android:defaultValue="true"
-            android:key="useTerrainData"
-            android:summary="@string/use_terrain_data_summary"
-            android:title="@string/use_terrain_data" />
+            android:key="useGroundAndHorizonElevation"
+            android:persistent="false"
+            android:summary="@string/use_ground_and_horizon_elevation_summary"
+            android:title="@string/use_ground_and_horizon_elevation" />
 
         <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
             android:defaultValue="true"

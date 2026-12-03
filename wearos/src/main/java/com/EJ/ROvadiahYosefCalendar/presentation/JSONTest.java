@@ -11,7 +11,7 @@ public class JSONTest {
 
     public static JSONObject getJSONPreferencesObject(SharedPreferences sSharedPreferences, SharedPreferences sSettingsPreferences) throws JSONException {
         // We need to be careful to remember where the preferences are in either Settings Preferences or Shared Preferences
-        JSONObject jsonObject = new JSONObject().put("useElevation", sSharedPreferences.getBoolean("useElevation", false))
+        JSONObject jsonObject = new JSONObject().put("useGroundAndHorizonElevation", sSharedPreferences.getBoolean("useGroundAndHorizonElevation", true))
                 .put("ShowSeconds", sSettingsPreferences.getBoolean("ShowSeconds", false))
                 .put("ShowElevation", sSettingsPreferences.getBoolean("ShowElevation", false))
                 .put("ShowElevatedSunrise", sSettingsPreferences.getBoolean("ShowElevatedSunrise", false))

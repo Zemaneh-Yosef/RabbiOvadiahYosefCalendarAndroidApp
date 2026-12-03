@@ -41,8 +41,8 @@ import kotlin.math.tan
  *     precession and sidereal time, Delta-T from IERS measurements and the Earth's rotation from UT1. Computed once per day
  *     and interpolated between the five nearest days (Meeus 3.8).
  * 12. A result cache, keyed also by the air the provider gives for the date and event; every setter clears it.
- * 13. Elevated sunrise and sunset over a raised base (OFF by default until it is confirmed - the website has it on;
- *     [setRefractionAtRealHeights]). The GeoLocation's horizon
+ * 13. Elevated sunrise and sunset over a raised base (ON by default, as on the website; [setRefractionAtRealHeights] (false)
+ *     for the old behaviour). The GeoLocation's horizon
  *     elevations (setHorizonElevationAtSunrise / AtSunset) give the height of the land the horizon lies on, and KosherJava passes
  *     only the observer's height above it. Treating that land as if it were at sea level, in sea-level air, bends the Sun's light
  *     by its sea-level amount however high the land is (on a plain at 1600 m the elevated sunset came ~25 s after the visible
@@ -72,8 +72,8 @@ class ROYSPACalculator @JvmOverloads constructor(
     private var deltaTOverride: Double? = null
     private var pressure = 1013.25
     private var temperature = 10.0
-    /** Trace the elevated sunrise at the real heights of the eye and the base (header, item 13); off until it is confirmed. */
-    private var realHeights = false
+    /** Trace the elevated sunrise at the real heights of the eye and the base (header, item 13); on by default. */
+    private var realHeights = true
 
     private val horizonCache = lru<String, DoubleArray>(256)
     private val refrTableCache = lru<String, RefractionTable>(64)
@@ -105,7 +105,7 @@ class ROYSPACalculator @JvmOverloads constructor(
     fun getDeltaTOverride() = deltaTOverride
     /**
      * Trace the elevated sunrise and sunset at the real heights of the eye and of the horizon elevation set on the GeoLocation
-     * (header, item 13; default false here until it is confirmed, true on the website). false: as if that land were at sea level, in sea-level air.
+     * (header, item 13; default true, as on the website). false: as if that land were at sea level, in sea-level air.
      */
     fun setRefractionAtRealHeights(on: Boolean) { realHeights = on; clearResultCache() }
     fun isRefractionAtRealHeights() = realHeights

@@ -256,7 +256,9 @@ class MainActivity : ComponentActivity() {
         val editor = sharedPref.edit()
 
         try {
-            editor.putBoolean("useElevation", jsonPreferences.optBoolean("useElevation", false))
+            // the phone's one elevation switch (ground elevation and terrain horizon), as in use there; the old key is not used
+            editor.remove("useElevation")
+                .putBoolean("useGroundAndHorizonElevation", jsonPreferences.optBoolean("useGroundAndHorizonElevation", true))
                 .putBoolean("ShowSeconds", jsonPreferences.optBoolean("ShowSeconds", false))
                 .putBoolean("inIsrael", jsonPreferences.optBoolean("inIsrael", false))
                 .putBoolean("ShowElevation", jsonPreferences.optBoolean("ShowElevation", false))
@@ -565,10 +567,10 @@ class MainActivity : ComponentActivity() {
             sElevation =
                 sharedPref.getString("elevation$sCurrentLocationName", "0")?.toDouble() ?: 0.0 //get the last value of the current location or 0 if it doesn't exist
         }
-        if (!sUserIsOffline && sharedPref.getBoolean("useElevation", true) && !sharedPref.getBoolean("LuachAmudeiHoraah", false)) { //update if the user is online and the elevation setting is enabled
+        if (!sUserIsOffline && sharedPref.getBoolean("useGroundAndHorizonElevation", true) && !sharedPref.getBoolean("LuachAmudeiHoraah", false)) { //update if the user is online and the elevation setting is enabled
             sElevation = sharedPref.getString("elevation$sCurrentLocationName", "0")?.toDouble() ?: 0.0
         }
-        if (!sharedPref.getBoolean("useElevation", true)) { //if the user has disabled the elevation setting, set the elevation to 0
+        if (!sharedPref.getBoolean("useGroundAndHorizonElevation", true)) { //if the user has disabled the elevation setting, set the elevation to 0
             sElevation = 0.0
         }
         sElevation = sElevation.coerceAtLeast(0.0) //GeoLocation.setElevation rejects negative values

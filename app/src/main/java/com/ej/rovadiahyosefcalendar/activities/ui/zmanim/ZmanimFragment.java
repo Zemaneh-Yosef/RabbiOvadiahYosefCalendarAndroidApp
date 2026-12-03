@@ -1,5 +1,6 @@
 package com.ej.rovadiahyosefcalendar.activities.ui.zmanim;
 
+import com.ej.rovadiahyosefcalendar.classes.ElevationSetting;
 import static android.content.Context.ALARM_SERVICE;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.materialToolbar;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sCurrentDateShown;
@@ -682,8 +683,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                         .setMessage(R.string.if_you_are_in_israel_now_please_confirm_below)
                         .setPositiveButton(R.string.yes_i_am_in_israel, (dialog, which) -> {
                             sJewishDateInfo.getJewishCalendar().setInIsrael(true);
-                            sSharedPreferences.edit().putBoolean("inIsrael", true).apply();
-                            sSharedPreferences.edit().putBoolean("useElevation", true).apply();
+                            sSharedPreferences.edit().putBoolean("inIsrael", true).apply();// the elevation setting's fallback default follows it
                             sSettingsPreferences.edit().putBoolean("LuachAmudeiHoraah", false).apply();
                             Toast.makeText(mContext, R.string.settings_updated, Toast.LENGTH_SHORT).show();
                             mLocationResolver.getFullLocationName(true, locationName -> {
@@ -723,8 +723,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                         .setMessage(R.string.if_you_are_not_in_israel_now_please_confirm_below_otherwise_ignore_this_message)
                         .setPositiveButton(R.string.yes_i_have_left_israel, (dialog, which) -> {
                             sJewishDateInfo.getJewishCalendar().setInIsrael(false);
-                            sSharedPreferences.edit().putBoolean("inIsrael", false).apply();
-                            sSharedPreferences.edit().putBoolean("useElevation", false).apply();
+                            sSharedPreferences.edit().putBoolean("inIsrael", false).apply();// the elevation setting's fallback default follows it
                             sSettingsPreferences.edit().putBoolean("LuachAmudeiHoraah", true).apply();
                             Toast.makeText(mContext, R.string.settings_updated, Toast.LENGTH_SHORT).show();
                             sElevation = 0;
@@ -1101,8 +1100,8 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                 }
                 return true;
             } else if (itemId == R.id.use_elevation) {
-                sSharedPreferences.edit().putBoolean("useElevation", !sSharedPreferences.getBoolean("useElevation", false)).apply();
-                item.setChecked(sSharedPreferences.getBoolean("useElevation", false));
+                ElevationSetting.set(mContext, !ElevationSetting.isEnabled(mContext));// the ground elevation and the terrain horizon
+                item.setChecked(ElevationSetting.isEnabled(mContext));
                 resolveElevation(() -> {
                     instantiateZmanimCalendar();
                     setNextUpcomingZman();
@@ -1140,7 +1139,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
         MenuCompat.setGroupDividerEnabled(menu, true);
         menu.findItem(R.id.shabbat_mode).setChecked(sShabbatMode);
         menu.findItem(R.id.weekly_mode).setChecked(sSharedPreferences.getBoolean("weeklyMode", false));
-        menu.findItem(R.id.use_elevation).setChecked(sSharedPreferences.getBoolean("useElevation", true));
+        menu.findItem(R.id.use_elevation).setChecked(ElevationSetting.isEnabled(mContext));
     }
 
     /**
@@ -1571,10 +1570,11 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
             }
         }
 
-        if (!sUserIsOffline && sSharedPreferences.getBoolean("useElevation", true)) {//update if the user is online and the elevation setting is enabled
+        if (!sUserIsOffline && ElevationSetting.isEnabled(mContext)) {//update if the user is online and the elevation setting is enabled
             if (!sSharedPreferences.contains("elevation" + sCurrentLocationName)) {//if the elevation for this location has never been set
                 Thread thread = new Thread(() -> mLocationResolver.getElevationFromWebService(mHandler,
-                        () -> sElevation = Utils.parseDoubleOrDefault(sSharedPreferences.getString("elevation" + sCurrentLocationName, "0"), 0),
+                        // the setting is checked again: its default is off outside Israel when the server couldn't be reached
+                        () -> sElevation = ElevationSetting.isEnabled(mContext) ? Utils.parseDoubleOrDefault(sSharedPreferences.getString("elevation" + sCurrentLocationName, "0"), 0) : 0,
                         codeToRunOnMainThread));
                 thread.start();
             } else {// use elevation that was set before
