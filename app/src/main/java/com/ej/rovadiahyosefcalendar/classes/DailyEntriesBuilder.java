@@ -42,10 +42,10 @@ import com.ej.rovadiahyosefcalendar.R;
 import com.kosherjava.zmanim.hebrewcalendar.HebrewDateFormatter;
 import com.kosherjava.zmanim.hebrewcalendar.JewishCalendar;
 import com.kosherjava.zmanim.hebrewcalendar.TefilaRules;
-import com.kosherjava.zmanim.util.ZmanimFormatter;
 
 
 import java.time.Duration;
+import java.util.Locale;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -65,12 +65,6 @@ import java.util.TimeZone;
  * ({@link #timesOnly(List)}).
  */
 public class DailyEntriesBuilder {
-
-    private static final ZmanimFormatter ZMANIM_FORMATTER = new ZmanimFormatter(ZoneId.systemDefault());
-
-    static {
-        ZMANIM_FORMATTER.setTimeFormat(ZmanimFormatter.SEXAGESIMAL_SECONDS_FORMAT);
-    }
 
     private DailyEntriesBuilder() {}
 
@@ -189,10 +183,10 @@ public class DailyEntriesBuilder {
 
         zmanim.add(new ZmanListEntry(getSeasonalPrayerChanges(), SEASONAL_PRAYER_CHANGES));
 
-        zmanim.add(new ZmanListEntry(context.getString(R.string.shaah_zmanit_gr_a) + " " + ZMANIM_FORMATTER.format(sROZmanimCalendar.getShaahZmanisGRA()), SHAAH_ZMANIT_GRA));
+        zmanim.add(new ZmanListEntry(context.getString(R.string.shaah_zmanit_gr_a) + " " + formatDuration(sROZmanimCalendar.getShaahZmanisGRA()), SHAAH_ZMANIT_GRA));
         zmanim.add(new ZmanListEntry(context.getString(R.string.mg_a)
                 + " (" + context.getString(sROZmanimCalendar.isUseAmudehHoraah() ? R.string.amudei_horaah : R.string.ohr_hachaim) + ") "
-                + ZMANIM_FORMATTER.format(sROZmanimCalendar.getShaahZmanis72MinutesZmanis()), SHAAH_ZMANIT_MGA));
+                + formatDuration(sROZmanimCalendar.getShaahZmanis72MinutesZmanis()), SHAAH_ZMANIT_MGA));
 
         if (sSettingsPreferences.getBoolean("ShowLeapYear", false)) {
             zmanim.add(new ZmanListEntry(sJewishDateInfo.isJewishLeapYear(), LEAP_YEAR));
@@ -434,5 +428,15 @@ public class DailyEntriesBuilder {
             if (isTekufaToday(zmanimCalendarCopy, tekufaDate)) return tekufaDate;
         }
         return null;
+    }
+
+    /**
+     * A duration as "H:MM:SS" (KosherJava's SEXAGESIMAL_SECONDS_FORMAT). Not ZmanimFormatter.format(Duration): it calls
+     * Duration.toSeconds(), which Android only has from 12 (API 31), and crashed the app on Android 8 to 11.
+     */
+    private static String formatDuration(Duration duration) {
+        Duration d = duration == null ? Duration.ZERO : duration;
+        long seconds = d.abs().getSeconds();
+        return String.format(Locale.getDefault(), "%s%d:%02d:%02d", d.isNegative() ? "-" : "", seconds / 3600, seconds / 60 % 60, seconds % 60);
     }
 }

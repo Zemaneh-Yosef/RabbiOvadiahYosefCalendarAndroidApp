@@ -179,7 +179,6 @@ class MainActivity : ComponentActivity() {
     private var mJewishDateInfo = JewishDateInfo(false)
     private var mLastTimeUserWasInApp: Date = Date()
     private val mHebrewDateFormatter = HebrewDateFormatter()
-    private val mZmanimFormatter = ZmanimFormatter(ZoneId.systemDefault())
     private val mHandler: Handler = Handler(Looper.getMainLooper())
     private var mNextZmanUpdater: Runnable? = null
     private val refreshExecutor = Executors.newSingleThreadExecutor()
@@ -195,7 +194,6 @@ class MainActivity : ComponentActivity() {
         sNotificationLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { setNotifications() }
         mJewishDateInfo.resetLocale(this)
         mHebrewDateFormatter.isUseGershGershayim = false
-        mZmanimFormatter.setTimeFormat(ZmanimFormatter.SEXAGESIMAL_FORMAT)
         sharedPref = getSharedPreferences(SHARED_PREF, MODE_PRIVATE)
         locationResolver = LocationResolver(this, this)
         messageListener = MessageClient.OnMessageReceivedListener { messageEvent ->
@@ -753,14 +751,14 @@ class MainActivity : ComponentActivity() {
         if (!sharedPref.getBoolean("LuachAmudeiHoraah", false)) {
             zmanim.add(
                 ZmanListEntry(
-                    getString(R.string.shaah_zmanit_gr_a) + " " + mZmanimFormatter.format(
+                    getString(R.string.shaah_zmanit_gr_a) + " " + formatDuration(
                         mROZmanimCalendar.shaahZmanisGRA
                     )
                 )
             )
             zmanim.add(
                 ZmanListEntry(
-                    getString(R.string.mg_a) + " (" + getString(R.string.ohr_hachaim) + ") " + mZmanimFormatter.format(
+                    getString(R.string.mg_a) + " (" + getString(R.string.ohr_hachaim) + ") " + formatDuration(
                        mROZmanimCalendar.shaahZmanis72MinutesZmanis
                     )
                 )
@@ -772,14 +770,14 @@ class MainActivity : ComponentActivity() {
             )
             zmanim.add(
                 ZmanListEntry(
-                    getString(R.string.shaah_zmanit_gr_a) + " " + mZmanimFormatter.format(
+                    getString(R.string.shaah_zmanit_gr_a) + " " + formatDuration(
                        mROZmanimCalendar.shaahZmanisGRA
                     )
                 )
             )
             zmanim.add(
                 ZmanListEntry(
-                    getString(R.string.mg_a) + " (" + getString(R.string.amudei_horaah) + ") " + mZmanimFormatter.format(
+                    getString(R.string.mg_a) + " (" + getString(R.string.amudei_horaah) + ") " + formatDuration(
                         shaahZmanitMGA
                     )
                 )
@@ -1387,5 +1385,15 @@ class MainActivity : ComponentActivity() {
             ZmanListEntry("Test"),
             ZmanListEntry("Test"),
         ))
+    }
+
+    /**
+     * A duration as "H:MM" (KosherJava's SEXAGESIMAL_FORMAT). Not ZmanimFormatter.format(Duration): it calls
+     * Duration.toSeconds(), which Android only has from 12 (API 31), and crashes on older watches.
+     */
+    private fun formatDuration(duration: Duration?): String {
+        val d = duration ?: Duration.ZERO
+        val seconds = d.abs().seconds
+        return String.format(Locale.getDefault(), "%s%d:%02d", if (d.isNegative) "-" else "", seconds / 3600, seconds / 60 % 60)
     }
 }
