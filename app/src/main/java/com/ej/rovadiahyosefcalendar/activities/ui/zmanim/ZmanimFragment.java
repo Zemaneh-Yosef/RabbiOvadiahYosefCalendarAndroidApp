@@ -1,5 +1,6 @@
 package com.ej.rovadiahyosefcalendar.activities.ui.zmanim;
 
+import com.ej.rovadiahyosefcalendar.classes.SharedPlace;
 import com.ej.rovadiahyosefcalendar.classes.ElevationSetting;
 import static android.content.Context.ALARM_SERVICE;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.materialToolbar;
@@ -125,6 +126,7 @@ import java.time.ZonedDateTime;
 import java.time.format.TextStyle;
 import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
+import java.util.Locale;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
@@ -379,36 +381,67 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
             if (type.equals("text/plain")) {
                 String sharedText = intent.getStringExtra(Intent.EXTRA_TEXT);
                 if (sharedText != null) {
-                    // Update UI to reflect text being shared
-                    // We set the zipcode location to what was sent to us
-                    sSharedPreferences.edit().putBoolean("useLocation1", false)
-                            .putBoolean("useLocation2", false)
-                            .putBoolean("useLocation3", false)
-                            .putBoolean("useLocation4", false)
-                            .putBoolean("useLocation5", false)
-                            .apply();
-                    SharedPreferences.Editor editor = sSharedPreferences.edit();
-                    editor.putBoolean("useAdvanced", false).apply();
-                    editor.putBoolean("useZipcode", true).apply();
-                    editor.putString("Zipcode", sharedText).apply();
-                    mLocationResolver.getLatitudeAndLongitudeFromSearchQuery();// even though the location name is updated here, it will be updated later as well and then the UI will be updated
-                    mLocationResolver.setTimeZoneID();
-                    resolveElevation(() -> {
-                        instantiateZmanimCalendar();
-                        setNextUpcomingZman();
-                        if (sSharedPreferences.getBoolean("weeklyMode", false)) {
-                            updateWeeklyZmanim();
-                        } else {
-                            updateDailyZmanim();
-                        }
-                        checkIfUserIsInIsraelOrNot();
-                        setNotifications();
-                    });
+                    // Find the place in what was shared (coordinates in a maps link, a short link followed to the full one,
+                    // or the words that aren't links) off the main thread, then use it as a search location
+                    new Thread(() -> {
+                        SharedPlace.Found found = SharedPlace.find(sharedText);
+                        new Handler(Looper.getMainLooper()).post(() -> {
+                            if (isAdded()) {
+                                useSharedPlace(found);
+                            }
+                        });
+                    }).start();
                 }
             }
         }
 
         return root;
+    }
+
+    /**
+     * Uses a place shared into the app as the search location. With coordinates, they are stored as the search's last result so
+     * the Geocoder isn't asked to find a link; otherwise the shared words are looked up as if they were typed into the search.
+     */
+    private void useSharedPlace(SharedPlace.Found found) {
+        String query = found.getQuery();
+        if (found.getHasCoordinates()) {
+            query = String.format(Locale.ROOT, "%.6f,%.6f", found.getLatitude(), found.getLongitude());
+            sSharedPreferences.edit()
+                    .putString("oldZipcode", query)
+                    .putString("oldLocationName", found.getName() != null ? found.getName() : "")
+                    .putLong("oldLat", Double.doubleToRawLongBits(found.getLatitude()))
+                    .putLong("oldLong", Double.doubleToRawLongBits(found.getLongitude()))
+                    .remove("savedZipcodeTimezone" + query)
+                    .apply();
+        }
+        if (query.isEmpty()) {
+            Toast.makeText(mContext, R.string.error, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        // We set the zipcode location to what was sent to us
+        sSharedPreferences.edit()
+                .putBoolean("useLocation1", false)
+                .putBoolean("useLocation2", false)
+                .putBoolean("useLocation3", false)
+                .putBoolean("useLocation4", false)
+                .putBoolean("useLocation5", false)
+                .putBoolean("useAdvanced", false)
+                .putBoolean("useZipcode", true)
+                .putString("Zipcode", query)
+                .apply();
+        mLocationResolver.getLatitudeAndLongitudeFromSearchQuery();// even though the location name is updated here, it will be updated later as well and then the UI will be updated
+        mLocationResolver.setTimeZoneID();
+        resolveElevation(() -> {
+            instantiateZmanimCalendar();
+            setNextUpcomingZman();
+            if (sSharedPreferences.getBoolean("weeklyMode", false)) {
+                updateWeeklyZmanim();
+            } else {
+                updateDailyZmanim();
+            }
+            checkIfUserIsInIsraelOrNot();
+            setNotifications();
+        });
     }
 
     @Override
