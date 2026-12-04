@@ -16,6 +16,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.ui.res.painterResource
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -496,6 +499,26 @@ class NetzActivity : AppCompatActivity() {
                     color = Color.White,
                     fontSize = 18.sp,
                     modifier = Modifier.padding(top = 14.dp),
+                )
+            }
+
+            // the sunrise counted to, as on iOS: a round button that opens the picker (tapping the ground does too)
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(12.dp)
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.25f))
+                    .clickable(role = Role.Button, onClickLabel = stringResource(R.string.netz_pick_sunrise)) { showPicker = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painterResource(if (kind == SunriseKind.FULL_REVEAL) R.drawable.baseline_wb_sunny_24 else R.drawable.baseline_wb_twilight_24),
+                    contentDescription = stringResource(R.string.netz_pick_sunrise),
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
                 )
             }
 

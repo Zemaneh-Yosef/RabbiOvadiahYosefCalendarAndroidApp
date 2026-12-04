@@ -904,11 +904,14 @@ public class SiddurFragment extends Fragment {
                         Instant.now().isAfter(currentZmanimCalendar.getMinchaGedolaGreaterThan30()) && Instant.now().isBefore(currentZmanimCalendar.getTzeit());
                 case "siddur_arvit" ->
                         Instant.now().isAfter(currentZmanimCalendar.getPlagHaminchaGRA()) || Instant.now().isBefore(currentZmanimCalendar.getAlotHashachar());
+                // a night of Chanukah (after sunset, or before dawn), or erev Shabbat of Chanukah from plag hamincha (the candles
+                // are lit before Shabbat); not the night before that Friday
                 case "siddur_hadlakat_neirot_chanuka" ->
-                        Instant.now().isAfter(currentZmanimCalendar.getSunset()) || Instant.now().isBefore(currentZmanimCalendar.getAlotHashachar())
+                        ((Instant.now().isAfter(currentZmanimCalendar.getSunset()) || Instant.now().isBefore(currentZmanimCalendar.getAlotHashachar()))
+                                && getSunsetBasedJewishDateInfo().getJewishCalendar().isChanukah())
                                 || (getSunsetBasedJewishDateInfo(false).getJewishCalendar().getDayOfWeek() == Calendar.FRIDAY
                                 && Instant.now().isAfter(currentZmanimCalendar.getPlagHaminchaGRA())
-                                && getSunsetBasedJewishDateInfo(false).tomorrow().getJewishCalendar().isChanukah());// candles are lit before sunset on erev Shabbat
+                                && getSunsetBasedJewishDateInfo(false).tomorrow().getJewishCalendar().isChanukah());
                 case "siddur_sefirat_haomer",
                      "siddur_havdala",
                      "siddur_kriatShema" ->
