@@ -59,7 +59,10 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -422,7 +425,6 @@ class NetzActivity : AppCompatActivity() {
                 val b = 1f - sky.dark
                 ColorFilter.colorMatrix(ColorMatrix().apply { setToScale(b, b, b, 1f) })
             }
-            val sunPx = with(density) { 8.dp.toPx() }
             // The system bars are hidden here, so safeDrawing has nothing at the bottom: keep clear of where the navigation bar
             // (or the gesture handle) would be, and of a display cutout
             val bottomEdge = WindowInsets.navigationBarsIgnoringVisibility.union(WindowInsets.displayCutout)
@@ -462,15 +464,18 @@ class NetzActivity : AppCompatActivity() {
                         dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
                         colorFilter = darken, filterQuality = FilterQuality.Medium,
                     )
-                    // where the counted sunrise comes up over the ridge
-                    if (riseAltAz != null) pano.project(riseAltAz[1], SkyColors.apparentAltitude(riseAltAz[0]))?.let { p ->
-                        val x = p.x * scale
-                        if (x in 0f..size.width) {
-                            val y = pano.skylineAt(p.x) * scale
-                            drawCircle(Color(0xFFF5B400), radius = sunPx, center = Offset(x, y))
-                            drawCircle(Color(0xFF7C2D12), radius = sunPx, center = Offset(x, y), style = Stroke(2.dp.toPx()))
-                        }
+                    // the horizon the Sun comes up over: a gold line along the drawn ridge (where no terrain was hit, the level
+                    // horizon), with a thin dark edge for the sky and the ground
+                    val ridge = Path()
+                    var x = 0f
+                    while (x <= size.width) {
+                        val top = pano.skylineAt(x / scale)
+                        val y = if (top >= pano.view.height - 0.5f) horizonY else top * scale
+                        if (x == 0f) ridge.moveTo(x, y) else ridge.lineTo(x, y)
+                        x += 2.dp.toPx()
                     }
+                    drawPath(ridge, Color(0xCC7C2D12), style = Stroke(4.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    drawPath(ridge, Color(0xFFF5B400), style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
                 }
             }
 
