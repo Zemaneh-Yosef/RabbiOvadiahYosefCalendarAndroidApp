@@ -106,7 +106,8 @@ public class MainFragmentManagerActivity extends AppCompatActivity {
     public static SharedPreferences sSharedPreferences;
     public static SharedPreferences sSettingsPreferences;
     public static final String SHARED_PREF = "MyPrefsFile";
-    public static ActivityResultLauncher<Intent> sSetupLauncher;
+    /** Opens the setup; this activity's own launcher (a static one could belong to an activity already destroyed). */
+    private ActivityResultLauncher<Intent> mSetupLauncher;
     public static MaterialToolbar materialToolbar;
 
     /**
@@ -210,7 +211,7 @@ public class MainFragmentManagerActivity extends AppCompatActivity {
         initSetupResult();
         if (!sSharedPreferences.getBoolean("isSetup", false)
                 && savedInstanceState == null) {// it should only run if the user has not set up the app
-            sSetupLauncher.launch(new Intent(this, WelcomeScreenActivity.class));
+            launchSetup();
             initZmanimNotificationDefaults();
         }
 
@@ -363,8 +364,13 @@ public class MainFragmentManagerActivity extends AppCompatActivity {
      * data and set the SharedPreferences to indicate that the user has set up the app.
      * It will also reinitialize the main view with the updated settings.
      */
+    /** Opens the setup (the welcome screens); when it finishes, the settings it chose are applied here. */
+    public void launchSetup() {
+        mSetupLauncher.launch(new Intent(this, WelcomeScreenActivity.class));
+    }
+
     private void initSetupResult() {
-        sSetupLauncher = registerForActivityResult(
+        mSetupLauncher = registerForActivityResult(
                 new ActivityResultContracts.StartActivityForResult(),
                 result -> {
                     sJewishDateInfo.getJewishCalendar().setInIsrael(sSharedPreferences.getBoolean("inIsrael", false));
@@ -477,7 +483,6 @@ public class MainFragmentManagerActivity extends AppCompatActivity {
             sNavView = null;
             sViewPager = null;
             sSidebar = null;
-            sSetupLauncher = null;
         }
         if (mWeeklyModeListener != null) {
             sSharedPreferences.unregisterOnSharedPreferenceChangeListener(mWeeklyModeListener);

@@ -16,7 +16,6 @@ import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivit
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sNavView;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sROZmanimCalendar;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sSettingsPreferences;
-import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sSetupLauncher;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sSharedPreferences;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sViewPager;
 import static com.ej.rovadiahyosefcalendar.classes.Utils.calculateInSampleSize;
@@ -1155,7 +1154,11 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                 startActivity(new Intent(mContext, MoladActivity.class));
                 return true;
             } else if (itemId == R.id.fullSetup) {
-                sSetupLauncher.launch(new Intent(mContext, WelcomeScreenActivity.class));
+                if (requireActivity() instanceof MainFragmentManagerActivity) {// its host's launcher, registered while it lives
+                    ((MainFragmentManagerActivity) requireActivity()).launchSetup();
+                } else {
+                    startActivity(new Intent(mContext, WelcomeScreenActivity.class));
+                }
                 return true;
             } else if (itemId == R.id.settings) {
                 startActivity(new Intent(mContext, SettingsActivity.class));
