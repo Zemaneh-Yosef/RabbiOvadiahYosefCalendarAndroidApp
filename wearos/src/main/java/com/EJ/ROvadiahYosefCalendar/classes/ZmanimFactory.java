@@ -333,7 +333,16 @@ public class ZmanimFactory {
     }
 
     public static ZmanListEntry getNextUpcomingZman(LocalDate mCurrentDateShown, ROZmanimCalendar roZmanimCalendar, JewishDateInfo mJewishDateInfo, SharedPreferences mSharedPreferences) {
+        return getPreviousAndNextZman(mCurrentDateShown, roZmanimCalendar, mJewishDateInfo, mSharedPreferences)[1];
+    }
+
+    /**
+     * The last zman that passed and the next one to come (from yesterday's to tomorrow's), either null when there is none.
+     * @return {previous, next}
+     */
+    public static ZmanListEntry[] getPreviousAndNextZman(LocalDate mCurrentDateShown, ROZmanimCalendar roZmanimCalendar, JewishDateInfo mJewishDateInfo, SharedPreferences mSharedPreferences) {
         ZmanListEntry theZman = null;
+        ZmanListEntry previous = null;
         List<ZmanListEntry> zmanim = new ArrayList<>();
         LocalDate today = LocalDate.now();
         ROZmanimCalendar mROZmanimCalendar = roZmanimCalendar.getCopy();
@@ -357,11 +366,15 @@ public class ZmanimFactory {
         mROZmanimCalendar.setLocalDate(mCurrentDateShown);
         mJewishDateInfo.setLocalDate(mCurrentDateShown);//reset
         //find the next upcoming zman that is after the current time and before all the other zmanim
+        Instant now = Instant.now();
         for (ZmanListEntry zmanListEntry: zmanim) {
-            if (zmanListEntry.getZman() != null && zmanListEntry.getZman().isAfter(Instant.now()) && (theZman == null || zmanListEntry.getZman().isBefore(theZman.getZman()))) {
+            if (zmanListEntry.getZman() != null && zmanListEntry.getZman().isAfter(now) && (theZman == null || zmanListEntry.getZman().isBefore(theZman.getZman()))) {
                 theZman = zmanListEntry;
             }
+            if (zmanListEntry.getZman() != null && !zmanListEntry.getZman().isAfter(now) && (previous == null || zmanListEntry.getZman().isAfter(previous.getZman()))) {
+                previous = zmanListEntry;
+            }
         }
-        return theZman;
+        return new ZmanListEntry[]{previous, theZman};
     }
 }
