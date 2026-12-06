@@ -391,6 +391,7 @@ public class Utils {
         private static JSONObject getJSONPreferencesObject(Context context) throws JSONException {
             // We need to be careful to remember where the preferences are in either Settings Preferences or Shared Preferences
             JSONObject jsonObject = new JSONObject().put(ElevationSetting.KEY, ElevationSetting.isEnabled(context))// what is in use, the default included
+                    .put("useElevation", ElevationSetting.isEnabled(context))// the key watch apps before the one switch read (27.7 and older)
                     .put("ShowSeconds", sSettingsPreferences.getBoolean("ShowSeconds", false))
                     .put("ShowElevation", sSettingsPreferences.getBoolean("ShowElevation", false))
                     .put("ShowElevatedSunrise", sSettingsPreferences.getBoolean("ShowElevatedSunrise", false))

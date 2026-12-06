@@ -82,6 +82,17 @@ public class ZmanListEntry {
         return mSettingsPreferences.getInt(this.notificationKey, -1);
     }
 
+    /** The row's text (title and time), made when the list is built; null: made when the row is drawn. */
+    private String displayText;
+
+    public String getDisplayText() {
+        return displayText;
+    }
+
+    public void setDisplayText(String displayText) {
+        this.displayText = displayText;
+    }
+
     public String getNotificationKey() {
         return this.notificationKey;
     }

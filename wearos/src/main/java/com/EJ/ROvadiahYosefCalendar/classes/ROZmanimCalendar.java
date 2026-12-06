@@ -396,8 +396,8 @@ public class ROZmanimCalendar extends ZmanimCalendar {
      * that the watch shows the same times; null when the phone sent none for this place and date (then computed here).
      */
     private SyncedZmanim.Day getSyncedDay() {
-        SyncedZmanim synced = SyncedZmanim.from(sharedPreferences);
-        return synced != null && synced.matches(getGeoLocation()) ? synced.day(getLocalDate()) : null;
+        SyncedZmanim synced = SyncedZmanim.forPlace(sharedPreferences, getGeoLocation());
+        return synced != null ? synced.day(getLocalDate()) : null;
     }
 
     @Override
@@ -795,8 +795,8 @@ public class ROZmanimCalendar extends ZmanimCalendar {
      * @return the percentage, or null if it can't be computed
      */
     private Double getEquinoxPercentOfShaahZmanis(double degrees, boolean sunset) {
-        SyncedZmanim synced = SyncedZmanim.from(sharedPreferences);
-        if (synced != null && synced.matches(getGeoLocation())) {
+        SyncedZmanim synced = SyncedZmanim.forPlace(sharedPreferences, getGeoLocation());
+        if (synced != null) {
             Double percent = synced.equinox(getLocalDate().getYear(), degrees, sunset);
             if (percent != null) {
                 return percent;

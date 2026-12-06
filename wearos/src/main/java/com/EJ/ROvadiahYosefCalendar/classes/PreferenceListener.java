@@ -6,6 +6,9 @@ import android.content.SharedPreferences;
 
 import androidx.annotation.NonNull;
 
+import androidx.wear.tiles.TileService;
+
+import com.EJ.ROvadiahYosefCalendar.tile.MainTileService;
 import com.google.android.gms.wearable.MessageEvent;
 import com.google.android.gms.wearable.WearableListenerService;
 
@@ -34,6 +37,8 @@ public class PreferenceListener extends WearableListenerService {
             prefs.edit()
                     .putString(SyncedZmanim.PREF, message)
                     .apply();
+        } else if (DeviceLocation.PATH_TABLE.equals(messageEvent.getPath())) {// the phone's times for the watch's own place
+            DeviceLocation.saveTable(this, message);
         } else if ("chaiTable/".equals(messageEvent.getPath())) {
             String locationName = prefs.getString("locationName", "");
             try {
@@ -45,6 +50,8 @@ public class PreferenceListener extends WearableListenerService {
                     .putString("chaiTable" + Utils.removePostalCode(locationName), message)
                     .apply();
         }
+        // the tile otherwise keeps the old times until its next zman (the complications refresh every minute)
+        TileService.getUpdater(getApplicationContext()).requestUpdate(MainTileService.class);
     }
 }
 

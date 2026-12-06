@@ -88,6 +88,12 @@ public class LocationResolver {
             sLatitude = Double.parseDouble(mSharedPreferences.getString("currentLat", "0.0"));
             sLongitude = Double.parseDouble(mSharedPreferences.getString("currentLong", "0.0"));
             sCurrentTimeZoneID = mSharedPreferences.getString("currentTimezone", TimeZone.getDefault().getID());
+            if (DeviceLocation.inUse(mSharedPreferences)) {// the watch is a few km from the phone: its own place
+                sCurrentLocationName = DeviceLocation.name(mSharedPreferences);
+                sLatitude = DeviceLocation.latitude(mSharedPreferences);
+                sLongitude = DeviceLocation.longitude(mSharedPreferences);
+                sCurrentTimeZoneID = DeviceLocation.timeZone(mSharedPreferences);
+            }
         }
         setTimeZoneID();
         resolveCurrentLocationName();
@@ -312,6 +318,12 @@ public class LocationResolver {
             lat = Double.parseDouble(mSharedPreferences.getString("currentLat", "0"));
             longitude = Double.parseDouble(mSharedPreferences.getString("currentLong", "0"));
             timeZone = mSharedPreferences.getString("currentTimezone", TimeZone.getDefault().getID());
+            if (DeviceLocation.inUse(mSharedPreferences)) {// the watch is a few km from the phone: its own place
+                locationName = DeviceLocation.name(mSharedPreferences);
+                lat = DeviceLocation.latitude(mSharedPreferences);
+                longitude = DeviceLocation.longitude(mSharedPreferences);
+                timeZone = DeviceLocation.timeZone(mSharedPreferences);
+            }
         }
         return new GeoLocation(locationName, lat, longitude, ZoneId.of(timeZone
                 .replace("Asia/Gaza", "Asia/Jerusalem")

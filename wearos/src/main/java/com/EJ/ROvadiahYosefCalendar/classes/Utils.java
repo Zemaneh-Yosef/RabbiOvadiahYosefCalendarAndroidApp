@@ -70,7 +70,9 @@ public class Utils {
             zmanTime = yesSecondDateFormat.format(zman);
         } else {
             Instant zmanInstant = zman;
-            if ((zman.getEpochSecond() > 40) || (zman.getEpochSecond() > 20 && secondTreatment == SecondTreatment.ROUND_LATER)) {
+            // the seconds within the minute, as on the phone (the epoch second is always over 40, so every zman was a minute late)
+            int second = zman.atZone(timezone).getSecond();
+            if (second > 40 || (second > 20 && secondTreatment == SecondTreatment.ROUND_LATER)) {
                 zmanInstant = Utils.addMinuteToZman(zman);
             }
 
