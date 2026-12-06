@@ -60,17 +60,31 @@ object RefractionSupport {
     }
 
     private val calculators = ROYSPACalculator.lru<String, ROYSPACalculator>(16)
+    /** The order the data were first seen in (newer data have higher numbers), and each calculator's; guarded by calculators. */
+    private val dataSeq = java.util.WeakHashMap<RefractionData, Long>()
+    private var lastSeq = 0L
+    private val calculatorSeq = HashMap<String, Long>()
 
     /** One calculator per data and latitude, shared by every calendar for the place (as the website's calculatorFor). */
     @JvmStatic
     fun calculatorFor(data: RefractionData?, geo: GeoLocation): ROYSPACalculator {
-        val key = dataKey(data) + "|" + String.format(java.util.Locale.ROOT, "%.6f", geo.latitude)
+        val latitude = "|" + String.format(java.util.Locale.ROOT, "%.6f", geo.latitude)
+        val key = dataKey(data) + latitude
         synchronized(calculators) {
             calculators[key]?.let { return it }
+            // the calculators of the place's older data aren't used again, and keep that data's forecast and tables in memory (a phone
+            // left on for days ran out of it). Only newer data replaces them, so a calendar still on the older data can't make the
+            // two replace each other over and over.
+            val seq = if (data == null) 0L else dataSeq.getOrPut(data) { ++lastSeq }
+            if (data != null) calculatorSeq.entries.removeAll { (k, s) ->
+                (k.endsWith(latitude) && s in 1 until seq).also { if (it) calculators.remove(k) }
+            }
             val calc = ROYSPACalculator()
             calc.setAtmosphereProvider(data?.provider)
             calc.configureForLocation(geo)
             calculators[key] = calc
+            calculatorSeq[key] = seq
+            calculatorSeq.keys.retainAll(calculators.keys)
             return calc
         }
     }

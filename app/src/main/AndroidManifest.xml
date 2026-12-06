@@ -187,6 +187,19 @@
             android:exported="false"
             android:foregroundServiceType="location" />
 
+        <!-- a watch a few km from the phone asks for the times at its own place (WatchZmanimSync.answerWatch) -->
+        <service
+            android:name=".classes.WatchLocationListener"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/"
+                    android:scheme="wear" />
+            </intent-filter>
+        </service>
+
         <service
             android:name=".notifications.RefractionRefreshJob"
             android:exported="false"

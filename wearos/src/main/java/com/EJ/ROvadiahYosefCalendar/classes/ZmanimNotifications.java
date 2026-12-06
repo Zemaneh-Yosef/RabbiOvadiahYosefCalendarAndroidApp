@@ -88,20 +88,25 @@ public class ZmanimNotifications extends BroadcastReceiver {
     }
 
     private ROZmanimCalendar getROZmanimCalendar() {
+        if (DeviceLocation.inUse(mSharedPreferences)) {// the watch is a few km from the phone: its own place
+            GeoLocation here = LocationResolver.getLastGeoLocation(mSharedPreferences);
+            here.setElevation(getLastKnownElevation(here.getLocationName()));
+            return new ROZmanimCalendar(here, mSharedPreferences);
+        }
         return new ROZmanimCalendar(new GeoLocation(
                 mSharedPreferences.getString("currentLN", ""),
                 Double.parseDouble(mSharedPreferences.getString("currentLat", "0")),
                 Double.parseDouble(mSharedPreferences.getString("currentLong", "0")),
-                getLastKnownElevation(),
+                getLastKnownElevation(mSharedPreferences.getString("currentLN", "")),
                 ZoneId.of(mSharedPreferences.getString("currentTimezone", ZoneId.systemDefault().getId()))), mSharedPreferences);
     }
 
-    private double getLastKnownElevation() {
+    private double getLastKnownElevation(String locationName) {
         double elevation;
         if (!mSharedPreferences.getBoolean("useGroundAndHorizonElevation", true)) {//if the user has disabled the elevation setting, set the elevation to 0
             elevation = 0;
         } else {
-            elevation = Double.parseDouble(mSharedPreferences.getString("elevation" + mSharedPreferences.getString("currentLN", ""), "0"));//lastKnownLocation
+            elevation = Double.parseDouble(mSharedPreferences.getString("elevation" + locationName, "0"));//lastKnownLocation
         }
         return Math.max(elevation, 0);//GeoLocation.setElevation rejects negative values
     }

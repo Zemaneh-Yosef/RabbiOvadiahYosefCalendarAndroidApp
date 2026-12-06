@@ -82,7 +82,7 @@ import androidx.core.net.toUri
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.wear.compose.foundation.lazy.AutoCenteringParams
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
-import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.foundation.lazy.ScalingLazyListState
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.PositionIndicator
 import androidx.wear.compose.material.Scaffold
@@ -102,6 +102,7 @@ import com.EJ.ROvadiahYosefCalendar.classes.JewishDateInfo
 import com.EJ.ROvadiahYosefCalendar.classes.LocationResolver
 import com.EJ.ROvadiahYosefCalendar.classes.ROZmanimCalendar
 import com.EJ.ROvadiahYosefCalendar.classes.SyncedZmanim
+import com.EJ.ROvadiahYosefCalendar.classes.DeviceLocation
 import com.EJ.ROvadiahYosefCalendar.classes.Utils
 import com.EJ.ROvadiahYosefCalendar.classes.ZmanListEntry
 import com.EJ.ROvadiahYosefCalendar.classes.ZmanimFactory
@@ -149,6 +150,7 @@ import kotlin.time.Instant
 class MainActivity : ComponentActivity() {
 
     companion object {
+        private const val LOCATION_PERMISSION_REQUEST = 2
         @JvmField
         var SHARED_PREF: String = "MyWatchPrefsFile"
 
@@ -182,11 +184,33 @@ class MainActivity : ComponentActivity() {
     private val mHandler: Handler = Handler(Looper.getMainLooper())
     private var mNextZmanUpdater: Runnable? = null
     private val refreshExecutor = Executors.newSingleThreadExecutor()
+    /** Gets the watch's own fix (it can take seconds), apart from the refreshes. */
+    private val locationExecutor = Executors.newSingleThreadExecutor()
     private val dafYomiStartDate: LocalDate = LocalDate.of(1923, Month.SEPTEMBER, 11)
     private val dafYomiYerushalmiStartDate: LocalDate = LocalDate.of(1980, Month.FEBRUARY, 2)
     private lateinit var messageListener: MessageClient.OnMessageReceivedListener
     private var sNotificationLauncher: ActivityResultLauncher<Intent>? = null
     private var nextUpcomingZmanIndex = 0
+    /**
+     * What the screen shows: the list and a number that goes up with each new list. The screen is set once and these are
+     * updated; setting it again for every new list (each day swiped to, each zman that passed) rebuilt the whole screen and froze
+     * it for a frame or more.
+     */
+    private val shownZmanim = mutableStateOf<List<ZmanListEntry>>(listOf(ZmanListEntry("")))
+    private val shownVersion = mutableIntStateOf(0)
+    private var contentSet = false
+
+    /** Shows the current list (call on the main thread). */
+    private fun showZmanim() {
+        val list = ArrayList<ZmanListEntry>(zmanim)
+        if (list.isEmpty()) list.add(ZmanListEntry(""))
+        shownZmanim.value = list
+        shownVersion.intValue++
+        if (!contentSet) {
+            contentSet = true
+            setContent { WearApp(shownZmanim.value, shownVersion.intValue) }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -206,6 +230,9 @@ class MainActivity : ComponentActivity() {
             }
             if (messageEvent.path == "zmanim/") { // the phone's weather-dependent times (SyncedZmanim)
                 sharedPref.edit { putString(SyncedZmanim.PREF, String(messageEvent.data, StandardCharsets.UTF_8)) }
+            }
+            if (messageEvent.path == DeviceLocation.PATH_TABLE) { // the phone's times for the watch's own place
+                DeviceLocation.saveTable(this, String(messageEvent.data, StandardCharsets.UTF_8))
             }
             if (messageEvent.path == "chaiTable/") {
                 val message = String(messageEvent.data, StandardCharsets.UTF_8) // convert bytes to String
@@ -437,6 +464,27 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         Wearable.getMessageClient(this).addListener(messageListener)
+        refreshDeviceLocation()
+    }
+
+    /**
+     * In current location mode, gets the watch's own place (DeviceLocation): when the watch is a few km from the phone, its
+     * place is shown and the phone is asked for the times there. Redraws when the place shown changed.
+     */
+    private fun refreshDeviceLocation() {
+        if (!DeviceLocation.currentLocationMode(sharedPref) || !DeviceLocation.hasPermission(this) || locationExecutor.isShutdown) return
+        locationExecutor.execute {
+            if (DeviceLocation.refresh(this) && !refreshExecutor.isShutdown) updateAppContents()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == LOCATION_PERMISSION_REQUEST) {
+            refreshDeviceLocation()
+            setNotifications() // it waited for this answer: one permission prompt at a time
+        }
     }
 
     override fun onStop() {
@@ -447,6 +495,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         mHandler.removeCallbacksAndMessages(null)
         refreshExecutor.shutdown()
+        locationExecutor.shutdown()
         super.onDestroy()
     }
 
@@ -478,15 +527,21 @@ class MainActivity : ComponentActivity() {
             // Both UI operations MUST run on the main thread.
             // setNotifications() can show an AlertDialog which requires the UI thread.
             runOnUiThread {
-                setContent {
-                    WearApp(zmanim)
-                }
+                showZmanim()
                 setNotifications()
             }
         }
     }
 
     private fun setNotifications() {
+        // asked once, in current location mode only: the watch then uses its own place when it is a few km from the phone
+        if (DeviceLocation.currentLocationMode(sharedPref) && !DeviceLocation.hasPermission(this)
+            && !sharedPref.getBoolean("hasAskedForLocation", false)) {
+            sharedPref.edit { putBoolean("hasAskedForLocation", true) }
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                LOCATION_PERMISSION_REQUEST)
+            return // called again with the answer (onRequestPermissionsResult)
+        }
         if (sharedPref.getBoolean("zmanim_notifications", false)) { //if the user wants notifications
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) { // ask for permission to send notifications for newer versions of android ughhhh...
                 if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -496,13 +551,19 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !(getSystemService(ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms()) { // more annoying android permission garbage
+            // Asked once, like the notification permission: without it the notifications are still set, only less exactly
+            // (Utils.setExactAndAllowWhileIdle). Asking every time trapped the user in a loop when the switch didn't take.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !(getSystemService(ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms()
+                && !sharedPref.getBoolean("hasAskedForExactAlarms", false)) { // more annoying android permission garbage
+                sharedPref.edit { putBoolean("hasAskedForExactAlarms", true) }
                 val builder = AlertDialog.Builder(this)
                 builder.setTitle(R.string.zmanim_notifications_will_not_work)
                 builder.setMessage(R.string.if_you_would_like_to_receive_zmanim_notifications)
                 builder.setCancelable(false)
                 builder.setPositiveButton(getString(R.string.yes)) { _: DialogInterface?, _: Int ->
-                    sNotificationLauncher?.launch(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, "package:$packageName".toUri()))
+                    // no history: left with a swipe instead of back, the settings page stayed on top of the app and came back on every launch
+                    sNotificationLauncher?.launch(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, "package:$packageName".toUri())
+                        .addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY))
                 }
                 builder.setNegativeButton(getString(R.string.no)) { dialog: DialogInterface, _: Int -> dialog.dismiss() }
                 if (!isFinishing && !isDestroyed) {
@@ -813,6 +874,14 @@ class MainActivity : ComponentActivity() {
                 )
             )
         }
+        // each row's text is made here, on the refresh thread: made while the list was drawn, it slowed each new list's first frame
+        val hebrew = sharedPref.getBoolean("isZmanimInHebrew", false)
+        for (entry in zmanim) {
+            if (entry.isZman) {
+                val zmanTime = Utils.formatZmanTime(this, entry)
+                entry.displayText = if (hebrew) zmanTime + " :" + entry.title else entry.title + ": " + zmanTime
+            }
+        }
     }
 
     private fun getSeasonalPrayerChanges(): String {
@@ -1064,9 +1133,18 @@ class MainActivity : ComponentActivity() {
         setNextUpcomingZmanIndex()
     }
 
+    /**
+     * Whether the entry is the next upcoming zman. The entries hold java.time Instants and sNextUpcomingZman is a kotlin.time
+     * Instant, which are never equal to each other, so the seconds are compared (sNextUpcomingZman is kept to the second).
+     */
+    private fun isNextUpcomingZman(entry: ZmanListEntry): Boolean {
+        val next = sNextUpcomingZman ?: return false
+        return entry.zman?.epochSecond == next.epochSeconds
+    }
+
     private fun setNextUpcomingZmanIndex() {
         for ((index, entry) in zmanim.asSequence().withIndex()) {
-            if (entry.zman == sNextUpcomingZman) {
+            if (isNextUpcomingZman(entry)) {
                 nextUpcomingZmanIndex = index
             }
         }
@@ -1080,9 +1158,7 @@ class MainActivity : ComponentActivity() {
                 updateZmanimList()
                 setNextUpcomingZman()
                 runOnUiThread {
-                    setContent {
-                        WearApp(zmanim)
-                    }
+                    showZmanim()
                 }
                 createBackgroundThreadForNextUpcomingZman() //start a new thread to update the next upcoming zman
             }
@@ -1115,10 +1191,7 @@ class MainActivity : ComponentActivity() {
 
     @OptIn(ExperimentalMaterialApi::class)
     @Composable
-    fun WearApp(zmanimList: MutableList<ZmanListEntry>) {
-        if (zmanimList.isEmpty()) {
-            zmanimList.add(ZmanListEntry(""))
-        }
+    fun WearApp(zmanimList: List<ZmanListEntry>, version: Int = 0) {
         val context = LocalContext.current
         val sharedPref = remember { getSharedPreferences(SHARED_PREF, MODE_PRIVATE) }
         var isAlarmMode by remember { mutableStateOf(sharedPref.getBoolean("zmanim_alarm_mode", false)) }
@@ -1140,18 +1213,20 @@ class MainActivity : ComponentActivity() {
             updateZmanimList()
             setNextUpcomingZman()
             createBackgroundThreadForNextUpcomingZman()
-            setContent {
-                WearApp(zmanim)
-            }
+            showZmanim()
             refreshing = false
         }
         val pullRefreshState = rememberPullRefreshState(refreshing, ::refresh)
-        val scalingLazyListState = rememberScalingLazyListState(initialCenterItemIndex = nextUpcomingZmanIndex)
-        val drag = remember { mutableFloatStateOf(1.0f) }
+        // a new list starts centred on the upcoming zman, drawn large, as when the screen was rebuilt for each list
+        val scalingLazyListState = remember { ScalingLazyListState(initialCenterItemIndex = nextUpcomingZmanIndex) }
+        LaunchedEffect(version) { if (version > 1) scalingLazyListState.scrollToItem(nextUpcomingZmanIndex) }
+        val drag = remember(version) { mutableFloatStateOf(1.0f) }
         val height = remember { mutableIntStateOf(1) }
         val focusRequester = remember { FocusRequester() }
         val coroutineScope = rememberCoroutineScope()
-        val nestedScrollConnection = remember {
+        // made again with each list's drag (each new list starts large): kept from the first list, scrolling shrank that one's
+        // upcoming zman, and the shown one stayed large
+        val nestedScrollConnection = remember(drag) {
             object : NestedScrollConnection {
                 override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                     if (drag.floatValue == 1.0f) {
@@ -1193,15 +1268,20 @@ class MainActivity : ComponentActivity() {
                     .pullRefresh(pullRefreshState)
                     .pointerInput(Unit) {
                         detectHorizontalDragGestures(onDragEnd = {
-                            mCurrentDateShown = if (swipedRight) {
-                                mCurrentDateShown.plusDays(1)
-                            } else {
-                                mCurrentDateShown.minusDays(1)
-                            }
-                            syncCalendars()
-                            updateZmanimList()
-                            setContent {
-                                WearApp(zmanim)
+                            val forward = swipedRight
+                            // the day's list is built on the refresh thread: on the main thread it froze the screen for each
+                            // swipe, and it could run at the same time as the next-zman update, which uses the same calendars
+                            if (!refreshExecutor.isShutdown) refreshExecutor.execute {
+                                mCurrentDateShown = if (forward) {
+                                    mCurrentDateShown.plusDays(1)
+                                } else {
+                                    mCurrentDateShown.minusDays(1)
+                                }
+                                syncCalendars()
+                                updateZmanimList()
+                                runOnUiThread {
+                                    showZmanim()
+                                }
                             }
                         }) { _, dragAmount ->
                             swipedRight = dragAmount <= 0 // do not delete
@@ -1231,16 +1311,17 @@ class MainActivity : ComponentActivity() {
                         items(zmanimList.size) { index ->
                             if (refreshing.not()) {
                                 if (zmanimList[index].isZman) {
-                                    val zmanTime = Utils.formatZmanTime(context, zmanimList[index])
-                                    val zmanTitleAndTime: String =
+                                    val zmanTitleAndTime: String = zmanimList[index].displayText ?: run {
+                                        val zmanTime = Utils.formatZmanTime(context, zmanimList[index])
                                         if (sharedPref.getBoolean("isZmanimInHebrew", false)) {
                                             zmanTime + " :" + zmanimList[index].title
                                         } else {
                                             zmanimList[index].title + ": " + zmanTime
                                         }
+                                    }
                                     DarkChip(
                                         text = zmanTitleAndTime,
-                                        upcoming = sNextUpcomingZman == zmanimList[index].zman,
+                                        upcoming = isNextUpcomingZman(zmanimList[index]),
                                         drag = drag.floatValue
                                     )
                                 } else {

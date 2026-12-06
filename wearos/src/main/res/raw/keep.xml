@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Resources the release build's resource shrinker must keep although no code refers to them. The Wear OS system reads
+     android_wear_capabilities: without it the phone app sees no watch that shows the times it sends (WatchZmanimSync), and the
+     watch calculates them itself, without the phone's weather, terrain and haze data. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@array/android_wear_capabilities" />

@@ -87,17 +87,32 @@ public final class SyncedZmanim {
     /** The preference the watch keeps the last table in. */
     public static final String PREF = "syncedZmanim";
 
-    private static String lastJson;
-    private static SyncedZmanim lastParsed;
+    private static final Map<String, String> lastJson = new HashMap<>();
+    private static final Map<String, SyncedZmanim> lastParsed = new HashMap<>();
 
-    /** The table kept in the preferences (parsed once per message), or null. */
-    public static synchronized SyncedZmanim from(android.content.SharedPreferences prefs) {
-        String json = prefs == null ? null : prefs.getString(PREF, null);
-        if (json == null || !json.equals(lastJson)) {
-            lastJson = json;
-            lastParsed = parse(json);
+    /** The table kept in the preferences for the phone's place (parsed once per message), or null. */
+    public static SyncedZmanim from(android.content.SharedPreferences prefs) {
+        return from(prefs, PREF);
+    }
+
+    /**
+     * The table kept for this place: the phone's, or the one the phone sent for the watch's own place
+     * ({@link DeviceLocation#PREF_TABLE}); null when neither is for it.
+     */
+    public static SyncedZmanim forPlace(android.content.SharedPreferences prefs, GeoLocation g) {
+        SyncedZmanim s = from(prefs, PREF);
+        if (s != null && s.matches(g)) return s;
+        s = from(prefs, DeviceLocation.PREF_TABLE);
+        return s != null && s.matches(g) ? s : null;
+    }
+
+    private static synchronized SyncedZmanim from(android.content.SharedPreferences prefs, String key) {
+        String json = prefs == null ? null : prefs.getString(key, null);
+        if (json == null || !json.equals(lastJson.get(key))) {
+            lastJson.put(key, json);
+            lastParsed.put(key, parse(json));
         }
-        return lastParsed;
+        return lastParsed.get(key);
     }
 
     /** The table in a message, or null when it is missing, unreadable or of another version. */
@@ -117,6 +132,16 @@ public final class SyncedZmanim {
     public boolean matches(GeoLocation g) {
         return g != null && Math.abs(g.getLatitude() - lat) < 1e-6 && Math.abs(g.getLongitude() - lon) < 1e-6
                 && Math.abs(g.getElevation() - elev) < 0.5 && g.getZoneId() != null && zone.equals(g.getZoneId().getId());
+    }
+
+    /** Whether the table was computed for these coordinates. */
+    public boolean isAt(double latitude, double longitude) {
+        return Math.abs(latitude - lat) < 1e-6 && Math.abs(longitude - lon) < 1e-6;
+    }
+
+    /** The elevation the table was computed with (m). */
+    public double elevation() {
+        return elev;
     }
 
     /** The date's times, or null when the table doesn't cover it. */

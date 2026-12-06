@@ -74,6 +74,7 @@ object WatchZmanimSync {
                 val geo = MainFragmentManagerActivity.sROZmanimCalendar?.geoLocation
                 val name = MainFragmentManagerActivity.sCurrentLocationName
                 if (geo != null && !name.isNullOrEmpty()) executor.execute { sync(app, geo.clone() as GeoLocation, name, f) }
+                else Log.d(TAG, "No place yet, nothing sent")
             }, this, android.os.SystemClock.uptimeMillis() + DEBOUNCE_MS)
         }
     }
@@ -99,15 +100,72 @@ object WatchZmanimSync {
             if (chai != null) connected.forEach { send(context, it, PATH_CHAI_TABLE, chai) }
         }
         val delivered = p.getString(KEY_DELIVERED, null)
+        Log.d(TAG, "${connected.size} watch(es) connected, ${capable.size} with the synced times")
         if (capable.isEmpty()) {
             return// no watch in reach: it gets the newest table when it's back (the next sync)
         }
         val table = try { buildTable(geo).toString() } catch (e: Exception) { Log.e(TAG, "Building the table failed", e); return }
         if (table == delivered && !forceSend) {
+            Log.d(TAG, "The watch already has this table")
             return
         }
         val allReceived = capable.all { send(context, it, PATH_ZMANIM, table) }
+        Log.d(TAG, "Table sent, all received: $allReceived")
         if (allReceived) p.edit().putString(KEY_DELIVERED, table).apply()
+    }
+
+    /** A watch in current location mode, a few km from the phone's place, asks for the table of its own place (lat, lon, tz). */
+    const val PATH_WATCH_LOCATION = "watchLocation/"
+    /** The answer: the table for the watch's place, kept on the watch apart from the one for the phone's place. */
+    private const val PATH_ZMANIM_HERE = "zmanimHere/"
+    /** The ground heights looked up for watches' places, by place. */
+    private val groundHeights = HashMap<String, Double>()
+
+    /**
+     * Sends a watch the table for its own place (it asked with [PATH_WATCH_LOCATION]): right away from what is stored for the
+     * place, and again once the place's weather is loaded, when it wasn't (the phone may never have been there).
+     */
+    @JvmStatic
+    fun answerWatch(context: Context, nodeId: String, request: String) {
+        val app = context.applicationContext
+        executor.execute {
+            try {
+                val j = JSONObject(request)
+                val lat = j.getDouble("lat")
+                val lon = j.getDouble("lon")
+                val zone = java.time.ZoneId.of(j.optString("tz", java.time.ZoneId.systemDefault().id))
+                val elevation = if (ElevationSetting.isEnabled(app)) groundHeight(app, lat, lon) else 0.0
+                val geo = GeoLocation("", lat, lon, elevation, zone)
+                val loading = RefractionRepository.refreshIfStale(lat, lon) { executor.execute { sendHere(app, nodeId, geo) } }
+                Log.d(TAG, "The watch asked for its place, weather loading: $loading")
+                sendHere(app, nodeId, geo)
+            } catch (e: Exception) {
+                Log.e(TAG, "Answering the watch failed", e)
+            }
+        }
+    }
+
+    private fun sendHere(context: Context, nodeId: String, geo: GeoLocation) {
+        val table = try { buildTable(geo).toString() } catch (e: Exception) { Log.e(TAG, "Building the table failed", e); return }
+        try {
+            Tasks.await(Wearable.getMessageClient(context).sendMessage(nodeId, PATH_ZMANIM_HERE, table.toByteArray(StandardCharsets.UTF_8)), 10, TimeUnit.SECONDS)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to send the watch's table: $e")
+        }
+    }
+
+    /** The ground height at a place (as the phone's own places get it), 0 when it can't be had. Blocking. */
+    private fun groundHeight(context: Context, lat: Double, lon: Double): Double {
+        val key = String.format(java.util.Locale.ROOT, "%.5f,%.5f", lat, lon)
+        groundHeights[key]?.let { return it }
+        val h = try {
+            com.ej.rovadiahyosefcalendar.classes.netz.TerrainTiles(context.cacheDir, RefractionRepository.REFRACTION_SERVER).groundHeight(lat, lon)
+        } catch (e: Exception) {
+            Log.w(TAG, "No ground height: $e")
+            null
+        }
+        if (h == null || !h.isFinite()) return 0.0
+        return maxOf(0.0, Math.round(h * 100) / 100.0).also { groundHeights[key] = it }
     }
 
     private fun send(context: Context, node: Node, path: String, text: String): Boolean = try {

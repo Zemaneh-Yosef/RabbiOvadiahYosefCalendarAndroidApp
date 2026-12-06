@@ -64,7 +64,12 @@ class PathAir(val path: List<PathProfile>, override val key: String? = null, val
     internal val identityKey get() = key ?: "path#$id"
     private var problemChecked = false
     private var problem: String? = null
-    internal val media = HashMap<String, Medium>()
+    /**
+     * The built media, soft referenced: each holds about a megabyte of tables, and the calculators of older data (kept by
+     * RefractionSupport.calculatorFor) keep their PathAirs alive, so a phone left on for days ran out of memory. The GC drops
+     * them when memory runs low; they are built again if needed.
+     */
+    internal val media = HashMap<String, java.lang.ref.SoftReference<Medium>>()
 
     @Synchronized
     internal fun checkedProblem(): String? {
@@ -881,7 +886,8 @@ object Refraction {
             null -> mediumOf(createAtmosphere(ISA_T0 - 273.15, 1013.25, 0.0))
             is PathAir -> synchronized(spec) {
                 val cacheKey = "$surfaceLayer|$humidity|$latitudeDeg"
-                spec.media.getOrPut(cacheKey) { createPathAtmosphere(spec.path, spec.key, surfaceLayer, humidity, latitudeDeg) }
+                spec.media[cacheKey]?.get() ?: createPathAtmosphere(spec.path, spec.key, surfaceLayer, humidity, latitudeDeg)
+                    .also { spec.media[cacheKey] = java.lang.ref.SoftReference(it) }
             }
             is SurfaceAir -> {
                 val h = spec.heightM ?: heightM

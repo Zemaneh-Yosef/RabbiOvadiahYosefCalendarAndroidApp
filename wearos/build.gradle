@@ -60,6 +60,7 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.11.0'
     implementation 'androidx.activity:activity-compose:1.13.0'
     implementation 'com.google.android.gms:play-services-wearable:20.0.1'
+    implementation 'com.google.android.gms:play-services-location:21.3.0'
     implementation "androidx.wear:wear-remote-interactions:1.2.0"
     implementation "org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.11.0"
     implementation "androidx.wear.tiles:tiles:$wear_tiles_version"
