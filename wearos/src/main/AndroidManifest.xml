@@ -79,7 +79,25 @@
             android:exported="true"
             android:label="@string/tile_label"
             android:description="@string/tile_description"
-            android:icon="@drawable/splash_screen"
+            android:icon="@drawable/ic_tile_zmanim"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter>
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+            </intent-filter>
+
+            <meta-data
+                android:name="androidx.wear.tiles.PREVIEW"
+                android:resource="@drawable/tile_preview" />
+        </service>
+
+        <!-- a second tile: the Earth above the user's place, lit by the Sun as it is now -->
+        <service
+            android:name=".tile.EarthTileService"
+            android:exported="true"
+            android:label="@string/earth_tile_label"
+            android:description="@string/earth_tile_label"
+            android:icon="@drawable/ic_tile_earth"
             android:roundIcon="@mipmap/ic_launcher_round"
             android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
             <intent-filter>

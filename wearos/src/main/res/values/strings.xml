@@ -1,11 +1,12 @@
 <resources>
-    <string name="app_name">ROYC Wear OS</string>
+    <string name="app_name">Zemaneh Yosef</string>
     <!--
     This string is used for square devices and overridden by hello_world in
     values-round/strings.xml for round devices.
     -->
-    <string name="tile_label" translatable="false">ROYC Wear OS</string>
-   <string name="tile_description" translatable="false">ROYC</string>
+    <string name="tile_label">Zemaneh Yosef</string>
+    <string name="earth_tile_label">Zemaneh Yosef Earth</string>
+   <string name="tile_description">Zemaneh Yosef</string>
     <string name="locale">English</string>
     <string name="title_activity_presentation._main" translatable="false">presentation.MainActivity</string>
     <string name="title_activity_main" translatable="false">MainActivity</string>
@@ -292,7 +293,7 @@
     <string name="by_rav_elbaz">Haskama by Rabbi Elbaz</string>
     <string name="haskamot_message">Choose which haskama you would like to view below.</string>
     <string name="by_rav_dahan">Haskama by Rabbi Dahan</string>
-    <string name="short_app_name">ROYC</string>
+    <string name="short_app_name">Zemaneh Yosef</string>
     <string name="selichot">סליחות</string>
     <string name="purim_disclaimer">Purim prayers will show on the 14th (yesterday)</string>
     <string name="title_activity_netz">Netz Countdown</string>
