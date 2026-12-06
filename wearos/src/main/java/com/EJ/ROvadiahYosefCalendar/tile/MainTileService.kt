@@ -72,7 +72,10 @@ class MainTileService : TileService() {
             .setResourcesVersion(RESOURCES_VERSION)
             .setTileTimeline(Timeline.fromLayoutElement(layout))
         if (nextTime != null) {
-            tile.setFreshnessIntervalMillis((Duration.between(Instant.now(), nextTime).toMillis() + 100).coerceAtLeast(60_000))
+            // built again at the next zman, or at sunset if sooner (the Hebrew date on top changes then)
+            val sunset = todaysSunset()?.takeIf { it.isAfter(Instant.now()) }
+            val refresh = if (sunset != null && sunset.isBefore(nextTime)) sunset else nextTime
+            tile.setFreshnessIntervalMillis((Duration.between(Instant.now(), refresh).toMillis() + 100).coerceAtLeast(60_000))
         } else {
             tile.setFreshnessIntervalMillis(Duration.ofMinutes(30).toMillis())// no place yet: look again later
         }
@@ -92,8 +95,18 @@ class MainTileService : TileService() {
 
     private fun hebrew() = Utils.isLocaleHebrew(applicationContext)
 
-    /** Today's special day (Chanukah, Rosh Chodesh...), else the Hebrew date. */
+    /** Today's listed sunset, where the Hebrew date changes (null: none today). */
+    private fun todaysSunset(): Instant? {
+        val cal = mROZmanimCalendar.copy
+        cal.localDate = LocalDate.now()
+        return try { cal.listedSunset } catch (e: Exception) { null }
+    }
+
+    /** The day's special day (Chanukah, Rosh Chodesh...), else the Hebrew date; after sunset, the next day's. */
     private fun title(): String {
+        val sunset = todaysSunset()
+        val date = if (sunset != null && Instant.now().isAfter(sunset)) LocalDate.now().plusDays(1) else LocalDate.now()
+        mJewishDateInfo.setLocalDate(date)
         val day = try { mJewishDateInfo.getSpecialDay(false) } catch (e: Exception) { "" }
         return day.ifEmpty { mJewishDateInfo.jewishCalendar.toString() }
     }
