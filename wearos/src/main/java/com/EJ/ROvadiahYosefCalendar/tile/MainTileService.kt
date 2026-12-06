@@ -51,9 +51,9 @@ private val DEFAULT_RING_SPAN: Duration = Duration.ofHours(3)
  * The tile: the next zman (Material 3), its name and time, a countdown to it, and a ring around the edge that fills as it
  * approaches. The countdown and the ring move by themselves; the tile is built again at the zman. A tap anywhere opens the app.
  */
-class MainTileService : TileService() {
+open class MainTileService : TileService() {
 
-    private lateinit var sharedPref: SharedPreferences
+    protected lateinit var sharedPref: SharedPreferences
     private var mROZmanimCalendar = ROZmanimCalendar(GeoLocation(), null)
     private var mJewishDateInfo = JewishDateInfo(false)
 
@@ -82,7 +82,7 @@ class MainTileService : TileService() {
         return Futures.immediateFuture(tile.build())
     }
 
-    private fun openApp(): Clickable = Clickable.Builder()
+    protected fun openApp(): Clickable = Clickable.Builder()
         .setId("launchApp")
         .setOnClick(
             ActionBuilders.LaunchAction.Builder()
@@ -93,22 +93,36 @@ class MainTileService : TileService() {
         )
         .build()
 
-    private fun hebrew() = Utils.isLocaleHebrew(applicationContext)
+    protected fun hebrew() = Utils.isLocaleHebrew(applicationContext)
 
     /** Today's listed sunset, where the Hebrew date changes (null: none today). */
-    private fun todaysSunset(): Instant? {
+    protected fun todaysSunset(): Instant? {
         val cal = mROZmanimCalendar.copy
         cal.localDate = LocalDate.now()
         return try { cal.listedSunset } catch (e: Exception) { null }
     }
 
     /** The day's special day (Chanukah, Rosh Chodesh...), else the Hebrew date; after sunset, the next day's. */
-    private fun title(): String {
+    protected fun title(): String {
         val sunset = todaysSunset()
         val date = if (sunset != null && Instant.now().isAfter(sunset)) LocalDate.now().plusDays(1) else LocalDate.now()
         mJewishDateInfo.setLocalDate(date)
         val day = try { mJewishDateInfo.getSpecialDay(false) } catch (e: Exception) { "" }
         return day.ifEmpty { mJewishDateInfo.jewishCalendar.toString() }
+    }
+
+    /** "in 2 h 5 min" / "in 23 min" until a time, kept up to date by the watch. */
+    protected fun dynamicCountdown(time: Instant): DynamicString {
+        val untilZman = DynamicInstant.platformTimeWithSecondsPrecision().durationUntil(DynamicInstant.withSecondsPrecision(time))
+        val minutesLeft = untilZman.toIntMinutes().plus(1)// "in 1 min" for the last minute, not "in 0 min"
+        val hours = untilZman.toIntHours()
+        return DynamicString.onCondition(hours.gt(0))
+            .use(if (hebrew()) DynamicString.constant("בעוד ").concat(hours.format()).concat(DynamicString.constant(" שע׳ "))
+                .concat(untilZman.minutesPart.format()).concat(DynamicString.constant(" דק׳"))
+                else DynamicString.constant("in ").concat(hours.format()).concat(DynamicString.constant(" h "))
+                .concat(untilZman.minutesPart.format()).concat(DynamicString.constant(" min")))
+            .elseUse(if (hebrew()) DynamicString.constant("בעוד ").concat(minutesLeft.format()).concat(DynamicString.constant(" דק׳"))
+                else DynamicString.constant("in ").concat(minutesLeft.format()).concat(DynamicString.constant(" min")))
     }
 
     private fun MaterialScope.zmanLayout(next: ZmanListEntry, nextTime: Instant, previousTime: Instant?): LayoutElementBuilders.LayoutElement {
@@ -120,15 +134,7 @@ class MainTileService : TileService() {
         val untilZman = DynamicInstant.platformTimeWithSecondsPrecision().durationUntil(DynamicInstant.withSecondsPrecision(nextTime))
         val secondsLeft = untilZman.toIntSeconds().asFloat()
         val progress = DynamicFloat.constant(1f).minus(secondsLeft.div(span.seconds.toFloat()))
-        val minutesLeft = untilZman.toIntMinutes().plus(1)// "in 1 min" for the last minute, not "in 0 min"
-        val hours = untilZman.toIntHours()
-        val countdown = DynamicString.onCondition(hours.gt(0))
-            .use(if (hebrew()) DynamicString.constant("בעוד ").concat(hours.format()).concat(DynamicString.constant(" שע׳ "))
-                .concat(untilZman.minutesPart.format()).concat(DynamicString.constant(" דק׳"))
-                else DynamicString.constant("in ").concat(hours.format()).concat(DynamicString.constant(" h "))
-                .concat(untilZman.minutesPart.format()).concat(DynamicString.constant(" min")))
-            .elseUse(if (hebrew()) DynamicString.constant("בעוד ").concat(minutesLeft.format()).concat(DynamicString.constant(" דק׳"))
-                else DynamicString.constant("in ").concat(minutesLeft.format()).concat(DynamicString.constant(" min")))
+        val countdown = dynamicCountdown(nextTime)
         val staticCountdown = countdownText(left)
         val content = primaryLayout(
             titleSlot = { text(title().layoutString, maxLines = 1) },
@@ -169,7 +175,7 @@ class MainTileService : TileService() {
             .build()
     }
 
-    private fun countdownText(left: Duration): String {
+    protected fun countdownText(left: Duration): String {
         val h = left.toHours()
         val m = if (h > 0) left.toMinutes() % 60 else left.toMinutes() + 1
         return if (hebrew()) (if (h > 0) "בעוד $h שע׳ $m דק׳" else "בעוד $m דק׳")
@@ -193,7 +199,7 @@ class MainTileService : TileService() {
             .setVersion(RESOURCES_VERSION)
             .build())
 
-    private fun getPreviousAndNextZman(context: Context?): Array<ZmanListEntry?> {
+    protected fun getPreviousAndNextZman(context: Context?): Array<ZmanListEntry?> {
         if (context != null) {
             sharedPref = context.getSharedPreferences(MainActivity.SHARED_PREF, MODE_PRIVATE)
         }
