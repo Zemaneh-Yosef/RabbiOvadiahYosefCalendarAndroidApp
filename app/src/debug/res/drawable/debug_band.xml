@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 108 x 108 like an adaptive icon's layer; the band lies inside the part every launcher's mask shows (18-90) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group>
+        <clip-path android:pathData="M0,70 L108,70 L108,82 L0,82 Z" />
+        <path android:fillColor="#FFFFC107" android:pathData="M0,70 L108,70 L108,82 L0,82 Z" />
+        <path android:fillColor="#FF212121"
+            android:pathData="M10,82 L22,70 L28,70 L16,82 Z M28,82 L40,70 L46,70 L34,82 Z M46,82 L58,70 L64,70 L52,82 Z M64,82 L76,70 L82,70 L70,82 Z M82,82 L94,70 L100,70 L88,82 Z" />
+    </group>
+</vector>

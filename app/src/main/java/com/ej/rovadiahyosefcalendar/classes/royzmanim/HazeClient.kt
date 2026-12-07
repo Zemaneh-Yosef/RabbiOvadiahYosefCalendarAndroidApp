@@ -117,7 +117,8 @@ object HazeClient {
     }
 
     /**
-     * Light pollution at the spot (Blp, pi x cd/m^2, as calc_time.py's app passes it), from the server's World Atlas lookup.
+     * Light pollution at the spot (Blp, cd/m^2: the server's World Atlas zenith value brought to this year, times its
+     * skyAverageFactor for the whole sky's mean - not calc_time.py's pi), from the server's World Atlas lookup.
      * No answer is not a dark sky: do not substitute 0 on failure (a darker sky gives an earlier nightfall).
      */
     @JvmStatic

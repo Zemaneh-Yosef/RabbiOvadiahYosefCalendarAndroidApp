@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: their own name and a marked icon, so they are told apart from the Play Store's app beside them. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application
+        android:icon="@mipmap/ic_launcher_debug"
+        android:label="@string/debug_app_label"
+        android:roundIcon="@mipmap/ic_launcher_debug_round"
+        tools:replace="android:icon,android:label,android:roundIcon" />
+</manifest>

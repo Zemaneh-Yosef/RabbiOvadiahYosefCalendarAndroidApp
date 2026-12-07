@@ -24,12 +24,15 @@ object RefractionSupport {
     @JvmStatic @Volatile var terrain = true
     /** Apply the haze delay to Tzet by degrees (settings; the website's hazeTzet): its haze data are downloaded only while on. */
     @JvmStatic @Volatile var hazeTzet = true
+    /** Include water vapour in the refraction (settings; the website's refrHumidity): dew points are downloaded only while on. */
+    @JvmStatic @Volatile var humidity = false
     /** Whether any of the data are used. */
     @JvmStatic val enabled: Boolean get() = weather || terrain || hazeTzet
     /** Largest haze delay either way, minutes (null = none). */
     @JvmStatic @Volatile var hazeMaxDelayMinutes: Double? = 15.0
 
-    private fun dataKey(data: RefractionData?) = if (data == null) "none" else "d" + System.identityHashCode(data)
+    /** The data and the humidity setting (which changes every ray-traced time, so the caches keyed by this are kept apart). */
+    private fun dataKey(data: RefractionData?) = (if (data == null) "none" else "d" + System.identityHashCode(data)) + (if (humidity) "|h" else "")
     private fun placeKey(geo: GeoLocation) = "${geo.latitude}|${geo.longitude}|${geo.elevation}|${geo.zoneId}"
 
     /** The data for a place as stored, less what the settings turn off (null when all is off or nothing is stored yet). */
@@ -53,7 +56,7 @@ object RefractionSupport {
         val view = RefractionData(
             if (w) data.provider else null, if (t) data.horizon else null, if (t) data.horizonAreaName else null,
             if (w) data.normals else null, if (h) data.haze else null, if (w) data.forecastFetchedAt else null,
-            data.fromCache, data.notes, data.horizonRetryS,
+            data.fromCache, data.notes, data.horizonRetryS, data.forecastHasHumidity,
         )
         synchronized(views) { views[data] = flags to view }
         return view
@@ -81,6 +84,7 @@ object RefractionSupport {
             }
             val calc = ROYSPACalculator()
             calc.setAtmosphereProvider(data?.provider)
+            calc.setHumidity(humidity)
             calc.configureForLocation(geo)
             calculators[key] = calc
             calculatorSeq[key] = seq
@@ -235,7 +239,7 @@ object RefractionSupport {
 
     /**
      * What a visible sunrise depends on, in a form that survives a restart of the app (unlike [dataKey]): the forecast's download
-     * time, whether there are monthly normals, and the terrain horizon's contents.
+     * time, whether there are monthly normals, the terrain horizon's contents, the humidity setting, and the app's build.
      */
     private fun fingerprint(data: RefractionData): String {
         val k = dataKey(data)
@@ -256,7 +260,8 @@ object RefractionSupport {
         data.horizon?.let { set ->
             for (p in set.points) { mix(p.lat); mix(p.lon); mix(p.height); mixProfile(p.sunrise); mixProfile(p.sunset) }
         }
-        val f = "${data.forecastFetchedAt ?: "none"}|${data.normals != null}|${java.lang.Long.toHexString(h)}"
+        // the build too: a calculation changed by an update (or a new debug build) gives other times from the same data
+        val f = "${data.forecastFetchedAt ?: "none"}|${data.normals != null}|${java.lang.Long.toHexString(h)}${if (humidity) "|h" else ""}|${RefractionRepository.buildId}"
         synchronized(fingerprints) { fingerprints[k] = f }
         return f
     }

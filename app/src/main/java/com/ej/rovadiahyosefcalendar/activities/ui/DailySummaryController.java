@@ -1,6 +1,7 @@
 package com.ej.rovadiahyosefcalendar.activities.ui;
 
 import com.ej.rovadiahyosefcalendar.classes.ElevationSetting;
+import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sCurrentDateShown;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sCurrentLocationName;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sCurrentTimeZoneID;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sElevation;
@@ -24,9 +25,11 @@ import android.os.Build;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 import androidx.core.widget.TextViewCompat;
 import androidx.recyclerview.widget.DividerItemDecoration;
@@ -34,6 +37,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 
 import com.ej.rovadiahyosefcalendar.R;
 import com.ej.rovadiahyosefcalendar.activities.GetUserLocationWithMapActivity;
+import com.ej.rovadiahyosefcalendar.activities.HorizonViewActivity;
 import com.ej.rovadiahyosefcalendar.activities.SetupElevationActivity;
 import com.ej.rovadiahyosefcalendar.classes.MakamJCal;
 import com.ej.rovadiahyosefcalendar.classes.ROZmanimCalendar;
@@ -42,6 +46,7 @@ import com.ej.rovadiahyosefcalendar.classes.Utils;
 import com.ej.rovadiahyosefcalendar.classes.ZmanAdapter;
 import com.ej.rovadiahyosefcalendar.classes.ZmanListEntry;
 import com.ej.rovadiahyosefcalendar.databinding.DailySummaryBinding;
+import com.google.android.material.button.MaterialButton;
 import com.google.android.material.color.MaterialColors;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.kosherjava.zmanim.hebrewcalendar.JewishCalendar;
@@ -407,7 +412,15 @@ public class DailySummaryController {
     }
 
     private void setupClickListeners() {
-        mBinding.dailyLocationName.setOnClickListener(v -> new MaterialAlertDialogBuilder(mContext)
+        mBinding.dailyLocationName.setOnClickListener(v -> {
+            // a quiet button under the details, for checking the visible sunrise and sunset (the dialog's three buttons are taken)
+            MaterialButton horizon = new MaterialButton(mContext, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+            horizon.setText(R.string.horizon_view);
+            FrameLayout frame = new FrameLayout(mContext);
+            int pad = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 24, mContext.getResources().getDisplayMetrics());
+            frame.setPadding(pad, pad / 2, pad, 0);
+            frame.addView(horizon, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            AlertDialog dialog = new MaterialAlertDialogBuilder(mContext)
             .setTitle(mContext.getString(R.string.location_info_for) + " " + sROZmanimCalendar.getGeoLocation().getLocationName())
             .setMessage(mContext.getString(R.string.location_name) + " " + sROZmanimCalendar.getGeoLocation().getLocationName() + "\n" +
                 mContext.getString(R.string.latitude) + " " + sROZmanimCalendar.getGeoLocation().getLatitude() + "\n" +
@@ -417,15 +430,21 @@ public class DailySummaryController {
                     sSharedPreferences.getString("elevation" + sROZmanimCalendar.getGeoLocation().getLocationName(), "0") : "0")
                 + " " + mContext.getString(R.string.meters) + "\n" +
                 mContext.getString(R.string.time_zone) + sROZmanimCalendar.getGeoLocation().getZoneId().getId())
-            .setPositiveButton(R.string.share, ((dialog, which) -> {
+            .setPositiveButton(R.string.share, ((d, which) -> {
                 Intent sendIntent = new Intent(Intent.ACTION_SEND);
                 sendIntent.setType("text/plain");
                 sendIntent.putExtra(Intent.EXTRA_TEXT, "https://royzmanim.com/calendar?locationName=" + sCurrentLocationName.replace(" ", "+").replace(",", "%2C") + "&lat=" + sLatitude + "&long=" + sLongitude + "&elevation=" + sElevation + "&timeZone=" + sCurrentTimeZoneID);
                 Utils.startActivitySafely(mContext, Intent.createChooser(sendIntent, mContext.getString(R.string.share)));
             }))
-            .setNeutralButton(R.string.change_location, (dialog, which) -> mContext.startActivity(new Intent(mContext, GetUserLocationWithMapActivity.class).putExtra("loneActivity", true)))
-            .setNegativeButton(mContext.getString(R.string.setup_elevation), (dialog, which) -> mContext.startActivity(new Intent(mContext, SetupElevationActivity.class)))
-            .show());
+            .setNeutralButton(R.string.change_location, (d, which) -> mContext.startActivity(new Intent(mContext, GetUserLocationWithMapActivity.class).putExtra("loneActivity", true)))
+            .setNegativeButton(mContext.getString(R.string.setup_elevation), (d, which) -> mContext.startActivity(new Intent(mContext, SetupElevationActivity.class)))
+            .setView(frame)
+            .show();
+            horizon.setOnClickListener(b -> {
+                dialog.dismiss();
+                mContext.startActivity(HorizonViewActivity.intent(mContext, sCurrentDateShown));
+            });
+        });
         mBinding.parsha.setOnClickListener(l -> {
             String title = mBinding.parsha.getText().toString();
             if (!title.equals("No Weekly Parsha") && !title.equals("אין פרשת שבוע")) {

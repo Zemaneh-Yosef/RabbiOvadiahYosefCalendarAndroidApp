@@ -17,6 +17,13 @@
             android:summary="@string/use_refraction_data_summary"
             android:title="@string/use_refraction_data" />
 
+        <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
+            android:defaultValue="false"
+            android:dependency="useRefractionData"
+            android:key="refrHumidity"
+            android:summary="@string/use_humidity_summary"
+            android:title="@string/use_humidity" />
+
         <!-- Not persisted by the screen: its default depends on whether the server can be reached (ElevationSetting) -->
         <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
             android:key="useGroundAndHorizonElevation"

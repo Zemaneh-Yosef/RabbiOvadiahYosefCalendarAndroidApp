@@ -334,8 +334,11 @@ public class ROZmanimCalendar extends ZmanimCalendar {
         return getMisheyakir(5.0 / 6.0);// 5 / 6 == 60 / 72
     }
 
-    /** Options for the first glimpse of the Sun over the terrain horizon (any part of the disk). */
-    private static final VisibleOptions FIRST_GLIMPSE = new VisibleOptions();
+    /**
+     * Options for the first glimpse of the Sun over the terrain horizon (any part of the disk), with Keller & Hall's dawn-inversion
+     * correction (on by default, as on the website's getNetz since 2 December 2026).
+     */
+    private static final VisibleOptions FIRST_GLIMPSE = new VisibleOptions(24, 10.0, null, true, Limb.ANY, null);
     /** Options for the whole disk over the terrain horizon (Halacha Berura). */
     private static final VisibleOptions FULL_DISK = new VisibleOptions(24, 10.0, null, false, Limb.FULL, null);
 
@@ -429,7 +432,9 @@ public class ROZmanimCalendar extends ZmanimCalendar {
             return null;
         }
         kotlin.Pair<Double, Boolean> r = RefractionSupport.visibleSunrise(refractionData, getGeoLocation(), getLocalDate(), options, defer, "");
-        return RefractionSupport.checkedInstant(r.getFirst(), getSunriseBasedOnElevationSetting());
+        // checkedInstant no longer compares with the sunrise (see it), and working that out traces it through the day's air: up to
+        // seconds the first time for a place and elevation, which the Netz countdown waited for before it could show anything
+        return RefractionSupport.checkedInstant(r.getFirst(), null);
     }
 
     /**

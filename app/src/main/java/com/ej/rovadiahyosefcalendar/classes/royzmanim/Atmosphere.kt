@@ -555,31 +555,49 @@ object Refraction {
     private val COL_N1 = (COL_Z1 / COL_D1).toInt()
     private val COL_N2 = ceil((PATH_TOP_M + 2000 - COL_Z1) / COL_D2).toInt()
 
-    /** A column's lazily filled table of N and dN/dz, plus the exact model for what the table doesn't cover. */
+    /** Heights per page of a column table (a power of two): N and dN/dz side by side, allocated when first written. */
+    private const val COL_PAGE_BITS = 6
+    private const val COL_PAGE = 1 shl COL_PAGE_BITS
+
+    /**
+     * A column's lazily filled table of N and dN/dz, plus the exact model for what the table doesn't cover. The rays touch
+     * about a tenth of its ~4,500 heights, so its memory is taken a page of [COL_PAGE] heights at a time as they reach them
+     * (the website's ColumnTable since 1 December 2026): a whole table was ~70 KB per column, 9 columns per sunrise or
+     * sunset, mostly never written. Height i is at pages[i >> COL_PAGE_BITS][2k] (N) and [2k + 1] (dN/dz), k = i % COL_PAGE.
+     * Used under its path medium's lock (its methods are @Synchronized), so tmp and scratch are not shared between threads.
+     */
     internal class ColumnTable(val exact: (Double, DoubleArray) -> Unit) {
         val size = COL_N1 + COL_N2 + 2
-        val tN = DoubleArray(size)
-        val tD = DoubleArray(size)
+        private val pages = arrayOfNulls<DoubleArray>((size + COL_PAGE - 1) / COL_PAGE)
         val filled = BooleanArray(size)
         private val tmp = DoubleArray(2)
+        /** for the exact model's answers outside the table (no allocation in the ray tracer's inner loop) */
+        val scratch = DoubleArray(2)
         fun fill(i: Int) {
             val z = if (i <= COL_N1) i * COL_D1 else COL_Z1 + (i - COL_N1) * COL_D2
             exact(z, tmp)
-            tN[i] = tmp[0]; tD[i] = tmp[1]; filled[i] = true
+            val page = pages[i shr COL_PAGE_BITS] ?: DoubleArray(2 * COL_PAGE).also { pages[i shr COL_PAGE_BITS] = it }
+            val k = (i and (COL_PAGE - 1)) shl 1
+            page[k] = tmp[0]; page[k + 1] = tmp[1]; filled[i] = true
         }
+        /** N at a filled height */
+        fun n(i: Int) = pages[i shr COL_PAGE_BITS]!![(i and (COL_PAGE - 1)) shl 1]
+        /** dN/dz at a filled height */
+        fun d(i: Int) = pages[i shr COL_PAGE_BITS]!![((i and (COL_PAGE - 1)) shl 1) + 1]
     }
 
     /** N and dN/dz at z written to out[o], out[o + 1] (the ray tracer's inner loop). */
     internal fun columnInto(t: ColumnTable, z: Double, out: DoubleArray, o: Int) {
-        if (z < COL_ZEXACT) { val v = DoubleArray(2); t.exact(z, v); out[o] = v[0]; out[o + 1] = v[1]; return }
+        if (z < COL_ZEXACT) { val v = t.scratch; t.exact(z, v); out[o] = v[0]; out[o + 1] = v[1]; return }
         val x = if (z < COL_Z1) z / COL_D1 else COL_N1 + (z - COL_Z1) / COL_D2
         val i = floor(x).toInt()
-        if (i >= COL_N1 + COL_N2 + 1) { val v = DoubleArray(2); t.exact(z, v); out[o] = v[0]; out[o + 1] = v[1]; return }
+        if (i >= COL_N1 + COL_N2 + 1) { val v = t.scratch; t.exact(z, v); out[o] = v[0]; out[o + 1] = v[1]; return }
         if (!t.filled[i]) t.fill(i)
         if (!t.filled[i + 1]) t.fill(i + 1)
         val f = x - i
-        out[o] = t.tN[i] + (t.tN[i + 1] - t.tN[i]) * f
-        out[o + 1] = t.tD[i] + (t.tD[i + 1] - t.tD[i]) * f
+        val n0 = t.n(i); val d0 = t.d(i)
+        out[o] = n0 + (t.n(i + 1) - n0) * f
+        out[o + 1] = d0 + (t.d(i + 1) - d0) * f
     }
 
     private class Pt(val z: Double, val T: Double, val lp: Double, var le: Double = Double.NaN)
@@ -724,7 +742,7 @@ object Refraction {
             var i = COL_N1 + COL_N2 + 1
             while (i >= 0) {
                 if (!t.filled[i]) t.fill(i)
-                if (!(1 + t.tN[i] + rMax * t.tD[i] >= 0)) break
+                if (!(1 + t.n(i) + rMax * t.d(i) >= 0)) break
                 i--
             }
             val lowest = i + 1

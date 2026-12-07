@@ -56,6 +56,8 @@ object RefractionRepository {
         val fromCache: Boolean,
         val notes: List<String>,
         val horizonRetryS: Int? = null,
+        /** the forecast was fetched with dew points / relative humidity (the humidity setting) */
+        val forecastHasHumidity: Boolean = false,
     )
 
     @Volatile private var dir: File? = null
@@ -64,11 +66,23 @@ object RefractionRepository {
     private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "refraction-loader").apply { isDaemon = true } }
     private val listeners = java.util.concurrent.CopyOnWriteArrayList<(Double, Double) -> Unit>()
 
+    /**
+     * The installed app: its version and when it was installed or updated. Results computed by another build (whose calculation
+     * may differ, also between two debug builds of the same version) are not reused (see RefractionSupport's fingerprint).
+     */
+    @Volatile
+    internal var buildId: String = "unknown"
+        private set
+
     /** Call once with any context (the files live in the app's private storage). */
     @JvmStatic
     fun init(context: Context) {
         if (dir != null) return
         val files = context.applicationContext.filesDir
+        buildId = try {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            "${androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)}@${info.lastUpdateTime}"
+        } catch (e: Exception) { "unknown" }
         // earlier layouts are not read: drop them
         for (v in 1 until CACHE_VERSION) File(files, "refraction-v$v").takeIf { it.exists() }?.deleteRecursively()
         dir = File(files, "refraction-v$CACHE_VERSION").apply { mkdirs() }
@@ -612,7 +626,8 @@ object RefractionRepository {
         // a damaged stored horizon, or another place's (AtmosphereGuard), is not used: downloaded again
         val horizon = guardHorizon(stat?.optJSONObject("horizon"), rawLat, rawLon, "stored horizon")?.let { try { HorizonClient.ServerHorizon(it) } catch (e: Exception) { null } }
         val provider = Refraction.chainProviders(fc?.optJSONObject("table")?.let { providerFromSnapshot(it) }, normals?.provider())
-        val data = RefractionData(provider, horizon?.set, horizon?.areaName, normals, haze, fc?.optLong("fetchedAt"), true, emptyList())
+        val data = RefractionData(provider, horizon?.set, horizon?.areaName, normals, haze, fc?.optLong("fetchedAt"), true, emptyList(),
+            forecastHasHumidity = fc?.optBoolean("humidity") == true)
         memory[p.key] = data
         return data
     }
@@ -688,12 +703,15 @@ object RefractionRepository {
         val useWeather = RefractionSupport.weather
         val useTerrain = RefractionSupport.terrain
         val useHaze = RefractionSupport.hazeTzet
+        val useHumidity = RefractionSupport.humidity
         val stat = readJson(fileFor(p.horizon.id, Kind.HORIZON.file))
         val storedForecast = readJson(fileFor(p.forecast.id, Kind.FORECAST.file))
         val fcLat = p.forecast.lat
         val fcLon = p.forecast.lon
         // current: no model behind it has published a newer run since it was fetched (ModelRuns)
-        val fresh = !force && storedForecast != null && forecastState(fcLat, fcLon, storedForecast.optLong("fetchedAt"), network = true).current
+        // a forecast stored without humidity is fetched again when humidity is wanted
+        val fresh = !force && storedForecast != null && (!useHumidity || storedForecast.optBoolean("humidity"))
+            && forecastState(fcLat, fcLon, storedForecast.optLong("fetchedAt"), network = true).current
         // in place before the provider is used (the guardrails read it then)
         if (useWeather) loadClimateEnvelope(rawLat, rawLon)?.let { notes.add(it) }
         val geo = GeoLocation(p.forecast.id, fcLat, fcLon, 0.0, java.time.ZoneOffset.UTC)
@@ -741,13 +759,16 @@ object RefractionRepository {
             remember(Kind.HORIZON, p.horizon)
         }
 
-        var normals = readNormals(p.normals.id)
+        val storedNormals = readNormals(p.normals.id)
+        // normals stored without dew points are fetched again when humidity is wanted (and kept if that fails)
+        var normals = if (useHumidity && storedNormals != null && storedNormals.sunriseDewC == null) null else storedNormals
         if (normals == null && useWeather) {
             val nLat = p.normals.lat
             val nLon = p.normals.lon
-            normals = try { OpenMeteo.fetchNormals(nLat, nLon) } catch (e: Exception) { notes.add("Open-Meteo normals: ${e.message}"); null }
+            normals = try { OpenMeteo.fetchNormals(nLat, nLon, humidity = useHumidity) } catch (e: Exception) { notes.add("Open-Meteo normals: ${e.message}"); null }
             if (normals == null) normals = try { Nws.fetchNearestNormals(nLat, nLon) } catch (e: Exception) { null }
-            if (normals != null) {
+            if (normals == null) normals = storedNormals
+            if (normals != null && normals !== storedNormals) {
                 writeJson(p.normals.id, fileFor(p.normals.id, Kind.NORMALS.file), normals.toJson())
                 normals.cell?.let { setCell(p.normals.id, "normals", cellOf(it[0], it[1])) }
                 remember(Kind.NORMALS, p.normals)
@@ -764,16 +785,17 @@ object RefractionRepository {
             result = RefractionData(
                 Refraction.chainProviders(providerFromSnapshot(storedForecast.getJSONObject("table")), normals?.provider()),
                 horizon?.set, horizon?.areaName, normals, haze, storedForecast.optLong("fetchedAt"), true, notes, horizonRetryS,
+                storedForecast.optBoolean("humidity"),
             )
         } else {
             // ── fetch: path profiles (else one temperature), the server's profiles ──
             val path = try {
-                OpenMeteoPath.create(fcLat, fcLon).also { o -> o.lastError?.let { notes.add("Open-Meteo path profiles (partly): ${it.message}") } }
+                OpenMeteoPath.create(fcLat, fcLon, humidity = useHumidity).also { o -> o.lastError?.let { notes.add("Open-Meteo path profiles (partly): ${it.message}") } }
             } catch (e: Exception) { notes.add("Open-Meteo path profiles: ${e.message}"); null }
             val single: FetchedProvider? = if (path != null) null else {
                 try { Nws.createAtmosphere(fcLat, fcLon) } catch (e: Exception) {
                     if (!(e.message ?: "").let { it.contains("(404)") || it.contains("US only") }) notes.add("NWS: ${e.message}")
-                    try { OpenMeteo.createAtmosphere(fcLat, fcLon) } catch (e2: Exception) { notes.add("Open-Meteo forecast: ${e2.message}"); null }
+                    try { OpenMeteo.createAtmosphere(fcLat, fcLon, humidity = useHumidity) } catch (e2: Exception) { notes.add("Open-Meteo forecast: ${e2.message}"); null }
                 }
             }
             val serverPaths = try {
@@ -787,16 +809,18 @@ object RefractionRepository {
             if (gotForecast) {
                 writeJson(p.forecast.id, fileFor(p.forecast.id, Kind.FORECAST.file), JSONObject().apply {
                     put("fetchedAt", now)
+                    if (useHumidity) put("humidity", true)
                     put("table", snapshotProvider(provider, geo, yesterdayAt(fcLon), FORECAST_DAYS))
                 })
                 path?.cell?.let { setCell(p.forecast.id, "forecast", cellOf(it[0], it[1])) }
                 remember(Kind.FORECAST, p.forecast)
-                result = RefractionData(provider, horizon?.set, horizon?.areaName, normals, haze, now, false, notes, horizonRetryS)
+                result = RefractionData(provider, horizon?.set, horizon?.areaName, normals, haze, now, false, notes, horizonRetryS, useHumidity)
             } else if (storedForecast != null && now - storedForecast.optLong("fetchedAt") <= FORECAST_MAX_AGE_MS) {
                 // offline / every source failed: a stored forecast (even past its TTL) beats the normals
                 notes.add("forecast download failed; using the stored one")
                 result = RefractionData(Refraction.chainProviders(providerFromSnapshot(storedForecast.getJSONObject("table")), normals?.provider()),
-                    horizon?.set, horizon?.areaName, normals, haze, storedForecast.optLong("fetchedAt"), true, notes, horizonRetryS)
+                    horizon?.set, horizon?.areaName, normals, haze, storedForecast.optLong("fetchedAt"), true, notes, horizonRetryS,
+                    storedForecast.optBoolean("humidity"))
             } else {
                 result = RefractionData(normals?.provider(), horizon?.set, horizon?.areaName, normals, haze, null, false, notes, horizonRetryS)
             }
@@ -844,8 +868,10 @@ object RefractionRepository {
         if (RefractionSupport.weather) {
             // a fresh forecast is enough, unless the haze was just turned on and isn't loaded yet
             val hazeOk = !RefractionSupport.hazeTzet || cached(rawLat, rawLon)?.haze != null
-            if (memory[key]?.fromCache == false && forecastStaleIn(rawLat, rawLon) > 0 && hazeOk) return false
-            if (cached(rawLat, rawLon) != null && forecastStaleIn(rawLat, rawLon) > 0 && hazeOk && (memory[key]?.horizon != null || !RefractionSupport.terrain)) return false
+            // and unless humidity was just turned on and the forecast was fetched without it
+            val humidityOk = !RefractionSupport.humidity || cached(rawLat, rawLon)?.forecastHasHumidity == true
+            if (memory[key]?.fromCache == false && forecastStaleIn(rawLat, rawLon) > 0 && hazeOk && humidityOk) return false
+            if (cached(rawLat, rawLon) != null && forecastStaleIn(rawLat, rawLon) > 0 && hazeOk && humidityOk && (memory[key]?.horizon != null || !RefractionSupport.terrain)) return false
         } else {
             // no weather: the stored horizon is enough, and the haze forecast while fresh
             val stored = cached(rawLat, rawLon)
@@ -862,7 +888,7 @@ object RefractionRepository {
     }
 
     /**
-     * The weather, terrain or haze switch changed: what is in memory was loaded for the old settings. Forget it (it is read again from
+     * The weather, terrain, haze or humidity switch changed: what is in memory was loaded for the old settings. Forget it (it is read again from
      * storage) and the last attempts, so that the place shown is loaded at once with the new settings.
      */
     @JvmStatic

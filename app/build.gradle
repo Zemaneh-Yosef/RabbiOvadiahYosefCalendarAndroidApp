@@ -34,6 +34,10 @@ android {
         }
         debug {
             pseudoLocalesEnabled true
+            // its own app beside the Play Store's (signed with a different key, it could not replace it), with its own name
+            // and a marked icon (src/debug)
+            applicationIdSuffix ".debug"
+            versionNameSuffix "-debug"
         }
     }
 

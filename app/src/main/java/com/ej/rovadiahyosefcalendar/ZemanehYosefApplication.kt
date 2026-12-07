@@ -48,6 +48,7 @@ class ZemanehYosefApplication : Application() {
         ElevationSetting.removeRetiredKeys(this)// the old elevation and terrain switches are reset: not read any more
         RefractionSupport.terrain = ElevationSetting.isEnabled(this)
         RefractionSupport.hazeTzet = settings.getBoolean(PREF_HAZE_TZET, true)
+        RefractionSupport.humidity = settings.getBoolean(PREF_HUMIDITY, false)
         settings.registerOnSharedPreferenceChangeListener(settingsListener)
         // the elevation setting's default follows whether the user is in Israel, and whether the refraction server can be reached
         getSharedPreferences(MainFragmentManagerActivity.SHARED_PREF, android.content.Context.MODE_PRIVATE).registerOnSharedPreferenceChangeListener(appPrefsListener)
@@ -97,10 +98,11 @@ class ZemanehYosefApplication : Application() {
         when (key) {
             PREF_REFRACTION -> RefractionSupport.weather = prefs.getBoolean(PREF_REFRACTION, true)
             PREF_HAZE_TZET -> RefractionSupport.hazeTzet = prefs.getBoolean(PREF_HAZE_TZET, true)
+            PREF_HUMIDITY -> RefractionSupport.humidity = prefs.getBoolean(PREF_HUMIDITY, false)
         }
         if (key == ElevationSetting.KEY) {
             elevationSettingMayHaveChanged()
-        } else if (key == PREF_REFRACTION || key == PREF_HAZE_TZET) {
+        } else if (key == PREF_REFRACTION || key == PREF_HAZE_TZET || key == PREF_HUMIDITY) {
             RefractionRepository.settingsChanged()
             settingsChangedTimes()
         }
@@ -132,5 +134,7 @@ class ZemanehYosefApplication : Application() {
         const val PREF_REFRACTION = "useRefractionData"
         /** Settings: move Tzet by degrees by the evening's haze (its haze data are downloaded only while on). */
         const val PREF_HAZE_TZET = "useHazeTzet"
+        /** Settings: water vapour in the refraction (the website's refrHumidity; its dew points are downloaded only while on). */
+        const val PREF_HUMIDITY = "refrHumidity"
     }
 }

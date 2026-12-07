@@ -109,6 +109,12 @@
             android:name=".activities.OmerActivity"
             android:exported="false" />
         <activity
+            android:name=".activities.HorizonViewActivity"
+            android:configChanges="orientation|keyboardHidden|screenSize"
+            android:exported="false"
+            android:label="@string/title_activity_horizon_view"
+            android:theme="@style/AppTheme.Fullscreen" />
+        <activity
             android:name=".activities.NetzActivity"
             android:configChanges="orientation|keyboardHidden|screenSize"
             android:exported="false"

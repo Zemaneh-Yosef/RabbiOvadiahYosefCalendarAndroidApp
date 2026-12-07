@@ -32,6 +32,8 @@ data class PanoramaView(
     val width: Int, val height: Int,
     val horizon: HorizonProfile? = null,
     val terrainKey: String? = null,
+    /** The air at the sunrise: sets how far off the haze hides the terrain, how much and in what colour (see [SkyAir]). */
+    val air: SkyAir = SkyAir.TYPICAL,
 )
 
 /**
@@ -99,14 +101,9 @@ object PanoramaRenderer {
     private const val MIN_D = 5.0
     private const val MAX_D = 150_000.0
     private const val EQ = 40075016.686
-    private const val HAZE_SCALE_M = 45_000.0
-    private const val HAZE_MAX = 0.75
     private const val EARTH_R = 0xa8
     private const val EARTH_G = 0x9a
     private const val EARTH_B = 0x80
-    private const val HAZE_R = 0xc4
-    private const val HAZE_G = 0xcc
-    private const val HAZE_B = 0xd6
     private const val LN2 = 0.6931471805599453
     private const val TWO_PI = 2 * Math.PI
     /** The finest height zoom of a preview render. */
@@ -142,6 +139,10 @@ object PanoramaRenderer {
         val cosD = DoubleArray(n)
         val curv = DoubleArray(n)
         val hazeI = IntArray(n)
+        // the haze over the terrain follows the visibility of the day's air (typical: 63% of 0.75 at 45 km, blue-grey)
+        val hazeScaleM = view.air.hazeScaleM
+        val hazeMax = view.air.hazeMax
+        val hazeColour = view.air.hazeColour
         val zH = IntArray(n)
         val zRidge = IntArray(n) // the zoom at the server's ridge (see ridgeFrom)
         val zI = IntArray(n)
@@ -153,7 +154,7 @@ object PanoramaRenderer {
                 sinD[i] = sin(dl)
                 cosD[i] = cos(dl)
                 curv[i] = d * d * (1 - K) / (2 * R)
-                hazeI[i] = (min(HAZE_MAX, 1 - exp(-d / HAZE_SCALE_M)) * 256).toInt()
+                hazeI[i] = (min(hazeMax, 1 - exp(-d / hazeScaleM)) * 256).toInt()
                 val footprint = d * hFovRad / w
                 val z = floor(ln(EQ * cosLat / (256 * footprint)) / LN2 + 0.5).toInt()
                 zH[i] = z.coerceIn(8, if (preview) PREVIEW_ZOOM else 14)
@@ -257,7 +258,7 @@ object PanoramaRenderer {
                 if (y < yTopF) {
                     val top = if (y <= 0.0) 0 else ceil(y).toInt()
                     if (top < yTopI) {
-                        val c = colour(field, ray.xf, ray.yf, zh, zI[i], hazeI[i], cosLat)
+                        val c = colour(field, ray.xf, ray.yf, zh, zI[i], hazeI[i], hazeColour, cosLat)
                         // blend from this sample at the top to the one below, so near ground isn't flat bands
                         val span = yTopI - top
                         if (below == 0 || span < 3) for (r in top until yTopI) pix[r * w + x] = c
@@ -284,7 +285,7 @@ object PanoramaRenderer {
     }
 
     /** Satellite pixel (or a hillshaded earth tone when the imagery tile is missing) with haze mixed in. */
-    private fun colour(field: Field, xf: Double, yf: Double, zh: Int, zi: Int, hazeI: Int, cosLat: Double): Int {
+    private fun colour(field: Field, xf: Double, yf: Double, zh: Int, zi: Int, hazeI: Int, hazeColour: Int, cosLat: Double): Int {
         var c = field.image(zi, xf, yf)
         var r: Int
         var g: Int
@@ -305,9 +306,9 @@ object PanoramaRenderer {
             val k = 0.35 + 0.75 * dot
             r = min(255, (EARTH_R * k).toInt()); g = min(255, (EARTH_G * k).toInt()); b = min(255, (EARTH_B * k).toInt())
         }
-        r += ((HAZE_R - r) * hazeI) shr 8
-        g += ((HAZE_G - g) * hazeI) shr 8
-        b += ((HAZE_B - b) * hazeI) shr 8
+        r += ((((hazeColour shr 16) and 0xFF) - r) * hazeI) shr 8
+        g += ((((hazeColour shr 8) and 0xFF) - g) * hazeI) shr 8
+        b += (((hazeColour and 0xFF) - b) * hazeI) shr 8
         c = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
         return c
     }

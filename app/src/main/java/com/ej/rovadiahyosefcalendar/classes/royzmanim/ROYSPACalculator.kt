@@ -78,6 +78,8 @@ class ROYSPACalculator @JvmOverloads constructor(
     private var temperature = 10.0
     /** Trace the elevated sunrise at the real heights of the eye and the base (header, item 13); on by default. */
     private var realHeights = true
+    /** weight the inversion correction by night length and horizon height; false: the hard rule (see [setInversionRamp]) */
+    private var inversionRamp = true
 
     private val horizonCache = lru<String, DoubleArray>(256)
     private val refrTableCache = lru<String, RefractionTable>(64)
@@ -115,6 +117,14 @@ class ROYSPACalculator @JvmOverloads constructor(
      */
     fun setRefractionAtRealHeights(on: Boolean) { realHeights = on; clearResultCache() }
     fun isRefractionAtRealHeights() = realHeights
+    /**
+     * The form of the visible sunrise's inversionCorrection (the website's setInversionRamp). On (default): 15 s times a weight
+     * that ramps from 0 to 1 as the night grows from 12.5 to 13.5 h, times one that ramps from 0 to 1 as the horizon where the
+     * Sun rises goes from 0.1 deg above level to 0.1 deg below. Off: Keller & Hall's hard switch (night over 13 h and a horizon
+     * within 0.01 deg of level), which moves the sunrise by the whole 15 s across a day's change in night length.
+     */
+    fun setInversionRamp(on: Boolean) { inversionRamp = on; clearResultCache() }
+    fun isInversionRamp() = inversionRamp
     /** SPA's own refraction for getSolarElevation (not used for sunrise / sunset). */
     fun setPressure(mb: Double) { pressure = mb }
     fun setTemperature(c: Double) { temperature = c }
@@ -706,6 +716,88 @@ class ROYSPACalculator @JvmOverloads constructor(
         return th
     }
 
+    /**
+     * Refraction in the air the visible sunrise / sunset of a date is computed with: what a viewer needs to draw the Sun and the
+     * terrain as the calculator sees them. [provided]: the provider's air for that date and event (else the default model).
+     */
+    class AirRefraction internal constructor(
+        val provided: Boolean,
+        private val refr: (Double) -> Double,
+        private val elevation: (Double, Double) -> Double,
+        private val ridge: (DemHorizonPoint) -> Double,
+        /** The Sun's apparent radius that date (degrees), as the visible times use it. */
+        val sunRadiusDeg: Double,
+    ) {
+        /**
+         * A server horizon point's apparent elevation exactly as the visible times reduce it (getHorizonThresholds): traced over the
+         * point's own floor, the highest of the point and its alternates, and never below the sea horizon over that floor.
+         */
+        fun ridgeOf(point: DemHorizonPoint): Double = ridge(point)
+        /** The true altitude seen at an apparent altitude (degrees). */
+        fun trueOf(apparentDeg: Double) = apparentDeg - refr(apparentDeg)
+        /** Where a body at a true altitude is seen (degrees). */
+        fun apparentOf(trueDeg: Double): Double {
+            var a = trueDeg + refr(trueDeg)
+            repeat(6) { a += trueDeg - trueOf(a) }
+            return a
+        }
+        /** The apparent elevation angle of terrain heightM above sea level, distM away (ground distance), traced as the visible sunrise traces the horizon's points. */
+        fun elevationOf(heightM: Double, distM: Double) = elevation(heightM, distM)
+    }
+
+    /**
+     * [AirRefraction] for a date, event and observer (port of the website's getRefractionFor). From the sea horizon to 5 degrees
+     * above it from this air's refraction table (the one the visible times use), higher by direct traces; below the sea horizon
+     * the refraction there. Traces rays the first time: not on the main thread.
+     */
+    @JvmOverloads
+    fun getRefractionFor(date: LocalDate, geo: GeoLocation, event: SolarEvent, observerHeightM: Double? = null, groundM: Double? = null): AirRefraction {
+        val ho = if (observerHeightM != null && observerHeightM.isFinite()) observerHeightM else max(0.0, geo.elevation)
+        val floorM = if (ho < 0) min(if (groundM != null && groundM.isFinite()) groundM else ho, ho) else 0.0
+        val R = earthRadius * 1000
+        val provided = atmosphereFor(date, event, geo, ho)
+        val atm = provided ?: Refraction.atmosphereFromSpec(ho, null)
+        // as getHorizonThresholds: without a provider, the ISA trace scaled to the default sea-level refraction
+        val scale = if (provided != null) 1.0 else {
+            val k = "isa0|$R"
+            val isa = synchronized(horizonCache) { horizonCache[k] } ?: doubleArrayOf(0.0, atm.refraction(0.0, 0.0, R)).also { synchronized(horizonCache) { horizonCache[k] = it } }
+            refraction / isa[1]
+        }
+        val seaAlt = atm.seaHorizon(ho, R, floorM)
+        val table = refractionTable(atm, ho, R, seaAlt, seaAlt + 5, floorM)
+        val A = table.a
+        val tab = table.refr
+        val n = A.size
+        val above = HashMap<Long, Double>()// traced above the table, by 0.01 degree
+        fun refr(a: Double): Double {
+            if (a <= A[0]) return scale * tab[0]
+            if (a >= A[n - 1]) {
+                val k = Math.round(a * 100)
+                return scale * synchronized(above) { above.getOrPut(k) { atm.refraction(ho, k / 100.0, R, floorM) } }
+            }
+            var i = 0
+            var j = n - 1
+            while (j - i > 1) { val m = (i + j) shr 1; if (A[m] <= a) i = m else j = m }
+            val v = tab[i] + (tab[j] - tab[i]) * (a - A[i]) / (A[j] - A[i])
+            return scale * (if (v.isFinite()) v else atm.refraction(ho, a, R, floorM))
+        }
+        val terrainRays = terrainRays
+        val terrainImages = terrainImages
+        fun elevationOver(fl: Double, hm: Double, dm: Double) =
+            if (terrainRays) Refraction.terrainElevation(atm, ho, hm, dm, R, fl, terrainImages)
+            else Refraction.geometricElevation(ho, hm, dm, R) + Refraction.terrestrialRefraction(atm, ho, hm, kotlin.math.hypot(dm, (R + hm) * cos(dm / R) - (R + ho)))
+        val seaOver = HashMap<Double, Double>()
+        // as computeThresholds reduces a DEM point
+        fun ridge(p: DemHorizonPoint): Double {
+            val fl = p.floorM?.takeIf { it.isFinite() } ?: floorM
+            var a = elevationOver(fl, p.heightM, p.distanceKm * 1000)
+            for (alt in p.alternates) a = max(a, elevationOver(fl, alt[1], alt[0] * 1000))
+            val sea = synchronized(seaOver) { seaOver.getOrPut(fl) { atm.seaHorizon(ho, R, fl) } }
+            return max(a, sea)
+        }
+        return AirRefraction(provided != null, ::refr, { hm, dm -> elevationOver(floorM, hm, dm) }, ::ridge, getApparentSolarRadius(date))
+    }
+
     private fun computeThresholds(profile: HorizonProfile, atm: Medium, ho: Double, floorM: Double, R: Double, scale: Double): Thresholds {
         val seaAlt = atm.seaHorizon(ho, R, floorM)
         val seaAlts = HashMap<Double, Double>()
@@ -885,20 +977,52 @@ class ROYSPACalculator @JvmOverloads constructor(
         var i = 0
         while (i < 30 && abs(b - a) * 86400 > 1e-3) { val m = (a + b) / 2; if (visible(m)) b = m else a = m; i++ }
         var ms = (b - JD_UNIX_EPOCH) * 86400000
-        if (options.inversionCorrection && event == SolarEvent.SUNRISE && inversionLikely(date, geo, th, b)) ms -= 15000
+        if (options.inversionCorrection && event == SolarEvent.SUNRISE && !airIsPath(date, event, geo)) {
+            if (inversionRamp) ms -= INVERSION_SECONDS * 1000 * inversionWeight(date, geo, th, b)
+            else if (inversionLikely(date, geo, th, b)) ms -= INVERSION_SECONDS * 1000
+        }
         return ms
+    }
+
+    /**
+     * Whether the air for this event is a forecast path profile the guardrails accept (as [atmosphereFor] decides): it already
+     * holds any inversion its model forecasts, so the correction is not added to it. A server climatology path (source
+     * "climatology-…", or a key "srv|climatology…") is not: a climatology lacks the shallow dawn inversion. Refused air means
+     * standard air, so it is not a path either.
+     */
+    private fun airIsPath(date: LocalDate, event: SolarEvent, geo: GeoLocation): Boolean {
+        val provider = atmosphereProvider ?: return false
+        val spec = safeAir(provider, date, event, geo) as? PathAir ?: return false
+        if (spec.source?.startsWith("climatology") == true || spec.key?.startsWith("srv|climatology") == true) return false
+        return AtmosphereGuard.specProblem(spec) == null && AtmosphereGuard.anomalyProblem(spec, date, geo) == null
     }
 
     /** Keller & Hall's inversion criteria: night longer than 13 h, and a horizon within 0.01 deg of level where the Sun rises. */
     private fun inversionLikely(date: LocalDate, geo: GeoLocation, th: Thresholds, jd: Double): Boolean {
+        if (!(nightHours(date, geo) > 13)) return false
+        return horizonAtSun(geo, th, jd) <= 0.01
+    }
+
+    /** [setInversionRamp]'s weight in [0, 1]: night length ramped over 12.5-13.5 h, times the horizon ramped over +0.1..-0.1 deg. */
+    private fun inversionWeight(date: LocalDate, geo: GeoLocation, th: Thresholds, jd: Double): Double {
+        val wNight = linearRamp(nightHours(date, geo), 12.5, 13.5)
+        if (wNight == 0.0) return 0.0
+        return wNight * linearRamp(horizonAtSun(geo, th, jd), 0.1, -0.1)
+    }
+
+    /** Hours from the previous day's geometric sunset to this day's geometric sunrise. */
+    private fun nightHours(date: LocalDate, geo: GeoLocation): Double {
         val rise = getUTCSunrise(date, geo, GEOMETRIC_ZENITH, false)
         val set = getUTCSunset(date.minusDays(1), geo, GEOMETRIC_ZENITH, false)
-        val night = ((rise - set) % 24 + 24) % 24
-        if (!(night > 13)) return false
+        return ((rise - set) % 24 + 24) % 24
+    }
+
+    /** The horizon's apparent altitude at the profile azimuth nearest the Sun's. */
+    private fun horizonAtSun(geo: GeoLocation, th: Thresholds, jd: Double): Double {
         val az = sunTrue(jd, geo)[1]
         var k = 0
         for (i in 1 until th.azimuthDeg.size) if (abs(th.azimuthDeg[i] - az) < abs(th.azimuthDeg[k] - az)) k = i
-        return th.apparentDeg[k] <= 0.01
+        return th.apparentDeg[k]
     }
 
     companion object {
@@ -907,6 +1031,11 @@ class ROYSPACalculator @JvmOverloads constructor(
         private const val GEOMETRIC_ZENITH = 90.0
         private const val DEG = PI / 180
         const val JD_UNIX_EPOCH = 2440587.5
+        /** Seconds by which the inversion correction advances the sunrise (Keller & Hall 2022). */
+        private const val INVERSION_SECONDS = 15.0
+
+        /** 0 at a, 1 at b, linear between (either order), clamped. */
+        private fun linearRamp(x: Double, a: Double, b: Double) = min(1.0, max(0.0, (x - a) / (b - a)))
 
         private fun sinD(a: Double) = sin(Math.toRadians(a))
         private fun cosD(a: Double) = cos(Math.toRadians(a))
