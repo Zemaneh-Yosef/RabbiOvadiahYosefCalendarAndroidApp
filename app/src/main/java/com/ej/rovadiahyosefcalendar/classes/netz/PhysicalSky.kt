@@ -197,15 +197,20 @@ class PhysicalSky(
         val cellsPerDeg = f * DEG / (width.toDouble() / cols)
         blur(local, cols, rows, max(1, Math.round(LOCAL_DEG * cellsPerDeg).toInt()).coerceAtMost(cols),
             max(1, Math.round(LOCAL_DEG * cellsPerDeg * rows / cols * width / height).toInt()).coerceAtMost(rows))
+        // how dark the scene is drawn at night: one factor for the whole view, from the field's adaptation (as Ward 1994),
+        // so the bright twilight glow isn't drawn whiter than the sky around it; the local adaptation still drives the tone
+        // curve and the Hunt effect
+        val scale = nightScale(adapt)
         val argb = IntArray(n) {
             val a = max(MIN_ADAPT_CDM2, exp((1 - LOCAL_ADAPT) * logA + LOCAL_ADAPT * local[it]))
-            display(xyy[it][0], xyy[it][1], xyy[it][2], a)
+            display(xyy[it][0], xyy[it][1], xyy[it][2], a, scale)
         }
         // the ground as the eye sees it: adapted to the whole sky's light (not to the bright glow in view, as a camera would,
-        // which leaves the land a silhouette all twilight): about as in daylight through civil twilight, then fading
+        // which leaves the land a silhouette all twilight): about as in daylight through civil twilight, then fading, and at
+        // night dimmed with the sky by the same scale (1 by day)
         val white = groundIlluminance() / PI// a white surface's luminance
         val adaptGround = max(MIN_ADAPT_CDM2, white)
-        val ground = (toneOf(perceived(white), adaptGround) / toneOf(adaptGround, adaptGround)).coerceIn(MIN_GROUND, 1.0)
+        val ground = (scale * toneOf(perceived(white), adaptGround) / toneOf(adaptGround, adaptGround)).coerceIn(MIN_GROUND, 1.0)
         return Image(cols, rows, argb, adapt, ground.toFloat(), photopic(white).toFloat())
     }
 
@@ -271,8 +276,12 @@ class PhysicalSky(
          * grey, brighter ones roll off toward white.
          */
         private const val KEY = 0.5
-        /** the view's average the eye adapts to is never taken as darker than this (cd/m^2), so a dark night stays dark */
-        const val MIN_ADAPT_CDM2 = 0.1
+        /**
+         * the least adaptation (cd/m^2): below a natural night sky's, only a guard against dividing by nothing. Night's
+         * darkness comes from [nightScale]; a floor of 0.1 held every view past about 8 degrees down as bright as nautical
+         * twilight.
+         */
+        const val MIN_ADAPT_CDM2 = 1e-4
         /** the least the ground is shown (the old night table's 0.16), so the ridge stays readable at night */
         const val MIN_GROUND = 0.16
 
@@ -328,15 +337,15 @@ class PhysicalSky(
         /**
          * A colour as the eye sees it, as opaque sRGB: in dim light the rods take over and colours fade to night blue
          * (xy 0.25, 0.25) and the light looks dimmer (Jensen et al. 2000: full colour above ~4 cd/m^2, none below 0.01), then the
-         * tone curve.
+         * tone curve. scale: [nightScale] of the whole view's adaptation (by default of adaptCdM2 itself).
          */
         @JvmStatic
-        fun display(x0: Double, y0: Double, lum: Double, adaptCdM2: Double): Int {
+        fun display(x0: Double, y0: Double, lum: Double, adaptCdM2: Double, scale: Double = nightScale(adaptCdM2)): Int {
             val s = photopic(lum)
             val x = NIGHT_X + (x0 - NIGHT_X) * s
             val y = NIGHT_Y + (y0 - NIGHT_Y) * s
             // the scene's light as the eye feels it, scaled so that the view's average is KEY
-            val l0 = KEY * perceived(lum) * nightScale(adaptCdM2) / adaptCdM2
+            val l0 = KEY * perceived(lum) * scale / adaptCdM2
             // (no chromatic adaptation: the sky is both the light and what is looked at, and adapting to its colour, as
             // CIECAM02 does to the light on a white page, would turn the blue of dawn grey)
             // the tone curve applied to each cone's signal (iCAM06, Kuang, Johnson & Fairchild 2007), not to the luminance:

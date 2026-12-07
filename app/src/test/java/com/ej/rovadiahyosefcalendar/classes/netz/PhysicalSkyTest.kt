@@ -112,8 +112,10 @@ class PhysicalSkyTest {
     fun dustYellowsTheSky() {
         val dusty = PhysicalSky(30.0, 90.0, SkyAir.of(0.5, null, SkyAirClient.Haze(2000.0, 0.15, 0.85, 0.0)), 0.0, null, 2026)
         val smoky = PhysicalSky(30.0, 90.0, SkyAir.of(0.5, null, SkyAirClient.Haze(2000.0, 0.9, 0.0, 0.0)), 0.0, null, 2026)
-        val d = dusty.xyY(60.0, 270.0)
-        val f = smoky.xyY(60.0, 270.0)
+        // overhead: dust takes out blue there. (Away from the Sun it need not: dust scatters more strongly forward than smoke,
+        // so less of its light goes that way, and the sky there keeps more of the molecules' blue.)
+        val d = dusty.xyY(90.0, 0.0)
+        val f = smoky.xyY(90.0, 0.0)
         assertTrue("dust ${d.toList()} smoke ${f.toList()}", d[0] + d[1] > f[0] + f[1])
     }
 

@@ -25,9 +25,11 @@ import kotlin.math.sqrt
  *    shadow's rise come out by themselves;
  *  - the light scattered more than once, by S. Hillaire's method ("A Scalable and Production Ready Sky and Atmosphere
  *    Rendering Technique", Eurographics 2020): at every height and Sun angle, the light reaching that air from the whole
- *    sky and the ground after one scattering, with all higher orders added as a geometric series (each order taken as
- *    scattering evenly in all directions). It depends only on the air, not on where the Sun is, so it is worked out once
- *    per air ([of]) and looked up.
+ *    sky and the ground after one scattering, then each higher order gathered the same way from the one before, and a
+ *    geometric tail. Unlike Hillaire's it is not taken as even all around: it is kept as its first three Legendre terms
+ *    and scattered on with the molecules' and the haze's own phase functions (the twilight's shadowed air is lit from
+ *    one side, and passes that light on mostly forward). It depends only on the air, not on where the Sun is, so it is
+ *    worked out once per air ([of]) and looked up.
  * It gives the light's brightness (cd/m^2) and its colour; the Moon's light is worked out the same way, from its direction.
  */
 internal class SkySpectrum private constructor(o: Optics) {
@@ -78,8 +80,10 @@ internal class SkySpectrum private constructor(o: Optics) {
     private val lutM = FloatArray(NH * NM)
     private val lutO = FloatArray(NH * NM)
 
-    /** the light scattered more than once, per unit of scattering, by height, Sun angle and wavelength (ln W m^-2 sr^-1 nm^-1) */
+    /** the light scattered more than once, by height, Sun angle and wavelength: its mean radiance (ln W m^-2 sr^-1 nm^-1) */
     private val ms = FloatArray(NHM * NMM * NL)
+    /** and the way it comes from, relative to the mean: [FIELD_TERMS] per entry (see [buildMultipleScattering]) */
+    private val msDir = FloatArray(NHM * NMM * NL * FIELD_TERMS)
 
     init {
         IntStream.range(0, NH).parallel().forEach { i ->
@@ -108,55 +112,74 @@ internal class SkySpectrum private constructor(o: Optics) {
 
     /**
      * The table of light scattered more than once: at height h with the Sun at cos mu from the zenith, the light reaching that
-     * air from all around (its mean over directions), from every order of scattering from the second up. The second order
-     * is Hillaire's (sunlight scattered once, toward here, from all around, plus the lit ground's); each higher order is
-     * gathered the same way from the order before, looked up where it was scattered (each order taken as scattering evenly
-     * in all directions), so light scattered high in the still-sunlit air reaches the air in the Earth's shadow below, as
+     * air from all around, from every order of scattering from the second up. The second order is Hillaire's (sunlight
+     * scattered once, toward here, from all around, plus the lit ground's), but scattered with the molecules' and the haze's
+     * own phase functions rather than evenly; each higher order is gathered the same way from the order before, looked up
+     * where it was scattered, so light scattered high in the still-sunlit air reaches the air in the Earth's shadow below, as
      * in the deep twilight it does (a local series, Hillaire's L2 / (1 - f), leaves most of that out). The orders past the
      * last gathered are added as a geometric series of the last two.
+     *
+     * Not only how much light, but from where: in the deep twilight the air in the Earth's shadow is lit from one side, by
+     * the still sunlit air toward the Sun, and passes that light on mostly forward (the haze strongly, the molecules 1.5
+     * times as much as sideways). Taken as even all around (Hillaire's simplification, harmless by day) the sky above the
+     * glow came out 3-6 times too dark against libRadtran. So the light around each point is kept as its first three
+     * Legendre terms (the mean, the dipole and the quadrupole, in the frame of the point's up and the Sun's side), and each
+     * scattering takes from them by the Funk-Hecke theorem: a phase function whose Legendre moments are chi_l passes on
+     * chi_l of the l-th term. The molecules' (Rayleigh) are 1, 0, 0.1; the haze's (Henyey-Greenstein) 1, g, g^2.
      */
     private fun buildMultipleScattering() {
         val size = NHM * NMM * NL
-        val total = DoubleArray(size)
-        var cur = DoubleArray(size)
+        val total = DoubleArray(size * FIELD_STRIDE)
+        var cur: DoubleArray? = null
         var prev: DoubleArray? = null
         // what each height's surroundings are, worked out once for every Sun angle and order
-        val around = arrayOfNulls<Around>(NHM)
-        IntStream.range(0, NHM).parallel().forEach { around[it] = around(it) }
-        val arounds = Array(NHM) { around[it]!! }
+        val fineAround = arrayOfNulls<Around>(NHM)
+        val evenAround = arrayOfNulls<Around>(NHM)
+        IntStream.range(0, NHM).parallel().forEach { fineAround[it] = around(it, FINE); evenAround[it] = around(it, SPHERE) }
+        val fine = Array(NHM) { fineAround[it]!! }
+        val even = Array(NHM) { evenAround[it]!! }
         for (order in 2..MS_ORDERS) {
-            val next = DoubleArray(size)
-            gather(cur.takeIf { order > 2 }, next, arounds)
-            for (k in 0 until size) total[k] += next[k]
+            val next = DoubleArray(size * FIELD_STRIDE)
+            gather(cur, next, if (order == 2) fine else even)
+            for (k in next.indices) total[k] += next[k]
             prev = cur; cur = next
         }
         // the rest: each further order about the last's share of the one before
+        val c = cur!!; val p = prev!!
         for (k in 0 until size) {
-            val p = prev!![k]
-            val q = if (p > 0) (cur[k] / p).coerceIn(0.0, 0.9) else 0.0
-            total[k] += cur[k] * q / (1 - q)
+            val b = k * FIELD_STRIDE
+            val q = if (p[b] > 0) (c[b] / p[b]).coerceIn(0.0, 0.9) else 0.0
+            val tail = q / (1 - q)
+            for (j in 0 until FIELD_STRIDE) total[b + j] += c[b + j] * tail
             // kept as a logarithm: across the Earth's shadow it falls by orders of magnitude within a cell, which a straight
-            // interpolation would overstate
-            ms[k] = ln(max(total[k], MS_FLOOR)).toFloat()
+            // interpolation would overstate; the way it comes from relative to it, which stays in bounds
+            val l0 = total[b]
+            ms[k] = ln(max(l0, MS_FLOOR)).toFloat()
+            for (j in 0 until FIELD_TERMS)
+                msDir[k * FIELD_TERMS + j] = if (l0 > MS_FLOOR) (total[b + 1 + j] / l0).toFloat() else if (j in 2..4) 1f / 3 else 0f
         }
     }
 
     /**
-     * The air around one height of the table, looked at along each of [SPHERE]'s directions: at each step, where it is (its
-     * height, and its up direction's x and z, which give the Sun's angle there for any Sun in the x-z plane) and how much
-     * it scatters toward here, dimmed on the way (per wavelength); and where a direction meets the ground, the same for the
-     * ground. None of it depends on the Sun, so every Sun angle and every order uses the same.
+     * The air around one height of the table, looked at along each of dirs' directions: at each step, where it is (its
+     * height, and its up direction, whose x and z give the Sun's angle there for any Sun in the x-z plane and, with y, the
+     * way the light there leaves toward here) and how much its molecules and its haze scatter toward here, dimmed on the way
+     * (per wavelength); and where a direction meets the ground, the same for the ground. None of it depends on the Sun, so
+     * every Sun angle and every order uses the same.
      */
-    private class Around(val cx: DoubleArray, val cz: DoubleArray, val h: DoubleArray, val sc: DoubleArray,
-                         val ground: BooleanArray, val gx: DoubleArray, val gz: DoubleArray, val tg: DoubleArray)
+    private class Around(val dirs: Directions, val cx: DoubleArray, val cy: DoubleArray, val cz: DoubleArray, val h: DoubleArray,
+                         val scR: DoubleArray, val scM: DoubleArray, val ground: BooleanArray, val gx: DoubleArray,
+                         val gz: DoubleArray, val tg: DoubleArray)
 
-    private fun around(i: Int): Around {
+    private fun around(i: Int, dirs: Directions): Around {
         val r = R + hOfMs(i)
-        val n = SPHERE_N * NS
-        val cx = DoubleArray(n); val cz = DoubleArray(n); val hs = DoubleArray(n); val sc = DoubleArray(n * NL)
-        val ground = BooleanArray(SPHERE_N); val gx = DoubleArray(SPHERE_N); val gz = DoubleArray(SPHERE_N)
-        val tg = DoubleArray(SPHERE_N * NL)
-        for ((di, d) in SPHERE.withIndex()) {
+        val nd = dirs.d.size
+        val n = nd * NS
+        val cx = DoubleArray(n); val cy = DoubleArray(n); val cz = DoubleArray(n); val hs = DoubleArray(n)
+        val scR = DoubleArray(n * NL); val scM = DoubleArray(n * NL)
+        val ground = BooleanArray(nd); val gx = DoubleArray(nd); val gz = DoubleArray(nd)
+        val tg = DoubleArray(nd * NL)
+        for ((di, d) in dirs.d.withIndex()) {
             val b = r * d[2]
             val disc = b * b - (r * r - R * R)
             val hitsGround = d[2] < 0 && disc >= 0
@@ -172,9 +195,12 @@ internal class SkySpectrum private constructor(o: Optics) {
                 val aR = vR + rhoR * ds / 2; val aM = vM + rhoM * ds / 2; val aO = vO + rhoO * ds / 2
                 vR += rhoR * ds; vM += rhoM * ds; vO += rhoO * ds
                 val k = di * NS + s
-                cx[k] = px / ry; cz[k] = pz / ry; hs[k] = h
-                for (l in 0 until NL)
-                    sc[k * NL + l] = (betaR[l] * rhoR + betaMs[l] * rhoM) * exp(-(betaR[l] * aR + betaMe[l] * aM + betaO[l] * aO)) * ds
+                cx[k] = px / ry; cy[k] = py / ry; cz[k] = pz / ry; hs[k] = h
+                for (l in 0 until NL) {
+                    val t2 = exp(-(betaR[l] * aR + betaMe[l] * aM + betaO[l] * aO)) * ds
+                    scR[k * NL + l] = betaR[l] * rhoR * t2
+                    scM[k * NL + l] = betaMs[l] * rhoM * t2
+                }
             }
             if (hitsGround) {
                 val px = d[0] * len; val py = d[1] * len; val pz = r + d[2] * len
@@ -183,55 +209,107 @@ internal class SkySpectrum private constructor(o: Optics) {
                 for (l in 0 until NL) tg[di * NL + l] = exp(-(betaR[l] * vR + betaMe[l] * vM + betaO[l] * vO))
             }
         }
-        return Around(cx, cz, hs, sc, ground, gx, gz, tg)
+        return Around(dirs, cx, cy, cz, hs, scR, scM, ground, gx, gz, tg)
     }
 
     /**
-     * One order of scattering into out (by cell and wavelength: the mean light reaching that air): from sunlight scattered
-     * once (src null) or from the previous order's light src, scattered evenly, plus the ground's reflection of either.
-     * The cells are shared out among the device's cores.
+     * One order of scattering into out (by cell and wavelength, [FIELD_STRIDE] numbers each: the light reaching that air, as
+     * its mean and the way it comes from): from sunlight scattered once (src null) or from the previous order's light src,
+     * scattered by the molecules' and the haze's phase functions; plus the ground's reflection of either (a Lambertian ground
+     * under a sky of mean radiance J and dipole m: pi (J + 2 m_up)). The cells are shared out among the device's cores.
      */
     private fun gather(src: DoubleArray?, out: DoubleArray, arounds: Array<Around>) {
+        val g2 = g * g
+        val dirs = arounds[0].dirs
+        val nd = dirs.d.size
+        val row = NMM * NL
+        val s = FIELD_STRIDE
         IntStream.range(0, NHM * NMM).parallel().forEach { cell ->
             val a = arounds[cell / NMM]
             val mu = -1 + 2.0 * (cell % NMM) / (NMM - 1)
             val sx = sqrt(max(0.0, 1 - mu * mu)); val sz = mu
-            val acc = DoubleArray(NL)
             val sp = DoubleArray(3)
             val w = DoubleArray(4)
-            for (k in 0 until SPHERE_N * NS) {
-                val muP = a.cx[k] * sx + a.cz[k] * sz
-                val h = a.h[k]
-                val o = k * NL
-                if (src == null) {
-                    val lit = sunPath(h, muP, sp)
-                    if (lit <= 0) continue
-                    for (l in 0 until NL)
-                        acc[l] += a.sc[o + l] * lit * exp(-(betaR[l] * sp[0] + betaMe[l] * sp[1] + betaO[l] * sp[2])) * SOLAR[l] * PU
-                } else {
+            val v = DoubleArray(3)
+            val ld = DoubleArray(nd * NL)
+            val acc = DoubleArray(NL * s)
+            for (di in 0 until nd) {
+                val d = dirs.d[di]
+                val o = di * NL
+                // sunlight scattered once toward here: the angle between the Sun and this direction
+                val cosSun = d[0] * sx + d[2] * sz
+                val phR = 3 / (16 * PI) * (1 + cosSun * cosSun)
+                val phM = (1 - g2) / (4 * PI * (1 + g2 - 2 * g * cosSun).pow(1.5))
+                for (st in 0 until NS) {
+                    val k = di * NS + st
+                    val q = k * NL
+                    val ux = a.cx[k]; val uz = a.cz[k]
+                    val muP = ux * sx + uz * sz
+                    val h = a.h[k]
+                    if (src == null) {
+                        val lit = sunPath(h, muP, sp)
+                        if (lit <= 0) continue
+                        for (l in 0 until NL)
+                            ld[o + l] += (a.scR[q + l] * phR + a.scM[q + l] * phM) * lit * exp(-(betaR[l] * sp[0] + betaMe[l] * sp[1] + betaO[l] * sp[2])) * SOLAR[l]
+                        continue
+                    }
                     val c = msCorners(h, muP, w)
-                    for (l in 0 until NL)
-                        acc[l] += a.sc[o + l] * (w[0] * src[c + l] + w[1] * src[c + NL + l] + w[2] * src[c + NMM * NL + l] + w[3] * src[c + NMM * NL + NL + l])
+                    // this direction in that point's frame (its up, and toward the Sun's side), as the weights of the dipole
+                    // and the second moments in the light's first and second Legendre terms toward here
+                    localDirection(d[0], d[1], d[2], ux, a.cy[k], uz, sx, 0.0, sz, muP, v)
+                    val e0 = 3 * v[0]; val e1 = 3 * v[2]
+                    val q0 = 7.5 * v[0] * v[0]; val q1 = 7.5 * v[1] * v[1]; val q2 = 7.5 * v[2] * v[2]; val q3 = 15 * v[0] * v[2]
+                    for (l in 0 until NL) {
+                        var l0 = 0.0; var l1 = 0.0; var l2 = 0.0
+                        for (n in 0 until 4) {
+                            val wt = w[n]
+                            if (wt == 0.0) continue
+                            val b = (c + (if (n and 1 != 0) NL else 0) + (if (n and 2 != 0) row else 0) + l) * s
+                            l0 += wt * src[b]
+                            l1 += wt * (e0 * src[b + 1] + e1 * src[b + 2])
+                            l2 += wt * (q0 * src[b + 3] + q1 * src[b + 4] + q2 * src[b + 5] + q3 * src[b + 6])
+                        }
+                        if (l0 <= 0) continue
+                        l2 -= 2.5 * l0
+                        ld[o + l] += a.scR[q + l] * max(0.0, l0 + 0.1 * l2) + a.scM[q + l] * max(0.0, l0 + g * l1 + g2 * l2)
+                    }
                 }
-            }
-            // the ground where a direction meets it, reflecting evenly what reaches it: the Sun's light, or the sky's of the
-            // order before (an even sky of mean radiance J lights it with pi J)
-            for (di in 0 until SPHERE_N) {
+                // the ground where this direction meets it, reflecting evenly what reaches it: the Sun's light, or the sky's of
+                // the order before
                 if (!a.ground[di]) continue
                 val muG = a.gx[di] * sx + a.gz[di] * sz
-                val o = di * NL
                 if (src == null) {
                     val lit = if (muG > 0) sunPath(0.0, muG, sp) else 0.0
                     if (lit > 0) for (l in 0 until NL)
-                        acc[l] += a.tg[o + l] * lit * exp(-(betaR[l] * sp[0] + betaMe[l] * sp[1] + betaO[l] * sp[2])) * SOLAR[l] * muG * GROUND_ALBEDO / PI
+                        ld[o + l] += a.tg[o + l] * lit * exp(-(betaR[l] * sp[0] + betaMe[l] * sp[1] + betaO[l] * sp[2])) * SOLAR[l] * muG * GROUND_ALBEDO / PI
                 } else {
                     val c = msCorners(0.0, muG, w)
-                    for (l in 0 until NL)
-                        acc[l] += a.tg[o + l] * GROUND_ALBEDO * (w[0] * src[c + l] + w[1] * src[c + NL + l] + w[2] * src[c + NMM * NL + l] + w[3] * src[c + NMM * NL + NL + l])
+                    for (l in 0 until NL) {
+                        var e = 0.0
+                        for (n in 0 until 4) {
+                            val b = (c + (if (n and 1 != 0) NL else 0) + (if (n and 2 != 0) row else 0) + l) * s
+                            e += w[n] * (src[b] + 2 * src[b + 2])
+                        }
+                        ld[o + l] += a.tg[o + l] * GROUND_ALBEDO * max(0.0, e)
+                    }
                 }
             }
-            val k = cell * NL
-            for (l in 0 until NL) out[k + l] = acc[l] / SPHERE_N
+            // the light all around, as its mean, dipole (x, z) and second moments (xx, yy, zz, xz)
+            for (di in 0 until nd) {
+                val d = dirs.d[di]
+                val x = d[0]; val y = d[1]; val z = d[2]
+                val o = di * NL
+                val wt = dirs.w[di]
+                for (l in 0 until NL) {
+                    val rad = ld[o + l] * wt
+                    if (rad == 0.0) continue
+                    val b = l * s
+                    acc[b] += rad
+                    acc[b + 1] += rad * x; acc[b + 2] += rad * z
+                    acc[b + 3] += rad * x * x; acc[b + 4] += rad * y * y; acc[b + 5] += rad * z * z; acc[b + 6] += rad * x * z
+                }
+            }
+            System.arraycopy(acc, 0, out, cell * NL * s, acc.size)
         }
     }
 
@@ -261,6 +339,7 @@ internal class SkySpectrum private constructor(o: Optics) {
         val pM = (1 - g * g) / (4 * PI * (1 + g * g - 2 * g * cosT).pow(1.5))
         val sp = DoubleArray(3)
         val w = DoubleArray(4)
+        val v = DoubleArray(3)
         var vR = 0.0; var vM = 0.0; var vO = 0.0
         var prev = 0.0
         for (s in 1..NV) {
@@ -280,12 +359,22 @@ internal class SkySpectrum private constructor(o: Optics) {
             val mu = (px * sun[0] + py * sun[1] + pz * sun[2]) / r
             val lit = sunPath(h, mu, sp)
             val k = msCorners(h, mu, w)
+            // the line of sight in this point's frame, for the way the many-times-scattered light comes from
+            localDirection(d[0], d[1], d[2], px / r, py / r, pz / r, sun[0], sun[1], sun[2], mu, v)
+            val e0 = 3 * v[0]; val e1 = 3 * v[2]
+            val q0 = 7.5 * v[0] * v[0]; val q1 = 7.5 * v[1] * v[1]; val q2 = 7.5 * v[2] * v[2]; val q3 = 15 * v[0] * v[2]
             for (l in 0 until NL) {
                 val tv = betaR[l] * aR + betaMe[l] * aM + betaO[l] * aO
                 if (tv > 50) continue
                 val e = exp(-tv) * ds
                 val msL = exp(w[0] * ms[k + l] + w[1] * ms[k + NL + l] + w[2] * ms[k + NMM * NL + l] + w[3] * ms[k + NMM * NL + NL + l])
-                var add = (betaR[l] * rhoR + betaMs[l] * rhoM) * msL
+                var l1 = 0.0; var l2 = -2.5
+                for (n in 0 until 4) {
+                    val b = (k + (if (n and 1 != 0) NL else 0) + (if (n and 2 != 0) NMM * NL else 0) + l) * FIELD_TERMS
+                    l1 += w[n] * (e0 * msDir[b] + e1 * msDir[b + 1])
+                    l2 += w[n] * (q0 * msDir[b + 2] + q1 * msDir[b + 3] + q2 * msDir[b + 4] + q3 * msDir[b + 5])
+                }
+                var add = (betaR[l] * rhoR * max(0.0, 1 + 0.1 * l2) + betaMs[l] * rhoM * max(0.0, 1 + g * l1 + g * g * l2)) * msL
                 if (lit > 0) {
                     val ts = betaR[l] * sp[0] + betaMe[l] * sp[1] + betaO[l] * sp[2]
                     if (ts < 50) add += lit * SOLAR[l] * (betaR[l] * rhoR * pR + betaMs[l] * rhoM * pM) * exp(-ts)
@@ -294,6 +383,25 @@ internal class SkySpectrum private constructor(o: Optics) {
             }
         }
         return out
+    }
+
+    /**
+     * A direction (x, y, z) in a point's own frame, into out: z its up (ux, uy, uz), x toward the Sun's side (the Sun
+     * (sx, sy, sz) is at cos mu from its up), y across. Straight under or over the Sun any x will do (the light is the same
+     * all round there).
+     */
+    private fun localDirection(x: Double, y: Double, z: Double, ux: Double, uy: Double, uz: Double,
+                               sx: Double, sy: Double, sz: Double, mu: Double, out: DoubleArray) {
+        var ax = sx - mu * ux; var ay = sy - mu * uy; var az = sz - mu * uz
+        var n = sqrt(ax * ax + ay * ay + az * az)
+        if (n < 1e-9) {
+            // any horizontal direction there
+            ax = uz; ay = 0.0; az = -ux; n = sqrt(ax * ax + az * az)
+            if (n < 1e-9) { ax = 1.0; ay = 0.0; az = 0.0; n = 1.0 }
+        }
+        ax /= n; ay /= n; az /= n
+        val bx = uy * az - uz * ay; val by = uz * ax - ux * az; val bz = ux * ay - uy * ax
+        out[0] = x * ax + y * ay + z * az; out[1] = x * bx + y * by + z * bz; out[2] = x * ux + y * uy + z * uz
     }
 
     /** The multiple-scattering table's corner (index of its first wavelength) for h, mu, with the bilinear weights into w. */
@@ -501,21 +609,59 @@ internal class SkySpectrum private constructor(o: Optics) {
         private fun muOf(j: Int) = MU_MIN + (1 - MU_MIN) * j / (NM - 1)
 
         /** the multiple-scattering table: heights x Sun angles, directions around each point, steps along each */
-        private const val NHM = 16
-        private const val NMM = 64
+        private const val NHM = 12
+        private const val NMM = 48
         /** the least multiple-scattered light kept (W m^-2 sr^-1 nm^-1): far below a starlit sky's */
         private const val MS_FLOOR = 1e-30
         private const val NS = 16
         /** the orders of scattering gathered one by one (the rest as a series) */
-        private const val MS_ORDERS = 6
+        private const val MS_ORDERS = 5
+        /**
+         * The way the many-times-scattered light comes from, per table entry, relative to its mean radiance: its dipole
+         * (x, z) and its second moments (xx, yy, zz, xz) in the point's frame (z up, x toward the Sun's side). The rest
+         * (y, xy, yz) is nothing by symmetry: the Sun is in the x-z plane.
+         */
+        private const val FIELD_TERMS = 6
+        /** an order's light by cell and wavelength: the mean radiance, then the [FIELD_TERMS] (not relative: as gathered) */
+        private const val FIELD_STRIDE = 1 + FIELD_TERMS
         private const val SPHERE_N = 36
+        /** the second order's directions: elevations x azimuths over half the sphere */
+        private const val FINE_ELEVATIONS = 12
+        private const val FINE_AZIMUTHS = 6
         private fun hOfMs(i: Int): Double { val u = i.toDouble() / (NHM - 1); return u * u * (TOP - R) }
-        /** directions spread evenly over the sphere (a Fibonacci lattice) */
-        private val SPHERE = Array(SPHERE_N) { i ->
+
+        /** directions around a point and the share of the sphere each stands for (summing to 1) */
+        private class Directions(val d: Array<DoubleArray>, val w: DoubleArray)
+
+        /** directions spread evenly over the sphere (a Fibonacci lattice): for the third order up, lit from all around */
+        private val SPHERE = Directions(Array(SPHERE_N) { i ->
             val z = 1 - 2 * (i + 0.5) / SPHERE_N
             val ph = i * PI * (3 - sqrt(5.0))
             val s = sqrt(1 - z * z)
             doubleArrayOf(s * cos(ph), s * sin(ph), z)
+        }, DoubleArray(SPHERE_N) { 1.0 / SPHERE_N })
+
+        /**
+         * For the second order: sunlight scattered once comes, in the twilight, from a thin sunlit layer seen just over the
+         * horizon toward the Sun, which an even spread of directions mostly misses (with 36 even ones the sky 9-12 degrees
+         * down came out 2-5 times too dark). So the elevations crowd toward the horizon (their sines as the signed square of
+         * an even spread), the azimuths are even, and only the Sun's side of the x-z plane is gathered: the light is the same
+         * mirrored across it (each direction stands for both).
+         */
+        private val FINE: Directions = run {
+            val d = ArrayList<DoubleArray>(); val w = ArrayList<Double>()
+            fun sinOf(u: Double) = Math.signum(u) * u * u
+            for (i in 0 until FINE_ELEVATIONS) {
+                val t0 = -1 + 2.0 * i / FINE_ELEVATIONS; val t1 = -1 + 2.0 * (i + 1) / FINE_ELEVATIONS; val t = (t0 + t1) / 2
+                val z = sinOf(t); val band = (sinOf(t1) - sinOf(t0)) / 2   // this band's share of the sphere
+                val s = sqrt(1 - z * z)
+                for (j in 0 until FINE_AZIMUTHS) {
+                    val ph = PI * (j + 0.5) / FINE_AZIMUTHS
+                    d.add(doubleArrayOf(s * cos(ph), s * sin(ph), z))
+                    w.add(band / FINE_AZIMUTHS)
+                }
+            }
+            Directions(d.toTypedArray(), w.toDoubleArray())
         }
 
         /** wavelengths (nm) */
