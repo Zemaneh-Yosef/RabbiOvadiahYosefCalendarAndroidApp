@@ -120,22 +120,22 @@
         android:layout_marginTop="12dp"
         android:gravity="center"
         android:padding="4dp"
-        android:text="@string/geonames_request"
+        android:text="@string/server_elevation_request"
         />
 
     <Button
-        android:id="@+id/geonamesButton"
+        android:id="@+id/serverElevationButton"
         android:layout_width="300dp"
         android:layout_height="wrap_content"
         android:gravity="center"
-        android:text="@string/geonames"
+        android:text="@string/server_elevation"
         android:background="@drawable/colorful_gradient_square"
         app:backgroundTint="@null"
         android:textColor="@color/black"
         android:layout_marginTop="8dp"
         />
 
-    <!-- while GeoNames is asked for the elevation -->
+    <!-- while the ROYZmanim terrain server is asked for the elevation -->
     <ProgressBar
         android:id="@+id/progressBarElevation"
         android:layout_width="wrap_content"

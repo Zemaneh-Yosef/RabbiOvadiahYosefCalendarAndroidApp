@@ -101,7 +101,6 @@ dependencies {
     implementation 'androidx.preference:preference-ktx:1.2.1'
     implementation 'androidx.recyclerview:recyclerview:1.4.0'
     implementation 'com.github.skydoves:colorpickerview:2.5.0'
-    implementation files('libs/geonames-1.1.15.jar')
     implementation 'com.atlassian.commonmark:commonmark:0.17.0'
     implementation 'com.google.android.gms:play-services-wearable:20.0.1'
     implementation 'com.google.code.gson:gson:2.15.0'

@@ -159,13 +159,14 @@ object WatchZmanimSync {
         val key = String.format(java.util.Locale.ROOT, "%.5f,%.5f", lat, lon)
         groundHeights[key]?.let { return it }
         val h = try {
-            com.ej.rovadiahyosefcalendar.classes.netz.TerrainTiles(context.cacheDir, RefractionRepository.REFRACTION_SERVER).groundHeight(lat, lon)
+            com.ej.rovadiahyosefcalendar.classes.netz.TerrainTiles(context.cacheDir, RefractionRepository.REFRACTION_SERVER).ground(lat, lon)
         } catch (e: Exception) {
             Log.w(TAG, "No ground height: $e")
             null
         }
-        if (h == null || !h.isFinite()) return 0.0
-        return maxOf(0.0, Math.round(h * 100) / 100.0).also { groundHeights[key] = it }
+        if (h == null || !h.metres.isFinite()) return 0.0
+        // the server's height is kept; AWS's stand-in is used this time only, and the server is asked again next time
+        return maxOf(0.0, Math.round(h.metres * 100) / 100.0).also { if (h.fromServer) groundHeights[key] = it }
     }
 
     private fun send(context: Context, node: Node, path: String, text: String): Boolean = try {

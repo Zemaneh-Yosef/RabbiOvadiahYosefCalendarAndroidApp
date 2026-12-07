@@ -53,6 +53,8 @@ class ZemanehYosefApplication : Application() {
         // the elevation setting's default follows whether the user is in Israel, and whether the refraction server can be reached
         getSharedPreferences(MainFragmentManagerActivity.SHARED_PREF, android.content.Context.MODE_PRIVATE).registerOnSharedPreferenceChangeListener(appPrefsListener)
         ElevationSetting.addDefaultListener { handler.post { elevationSettingMayHaveChanged() } }
+        // a location's elevation replaced in the background (the server's height for AWS's stand-in): the times move with it
+        ElevationSetting.addElevationListener { name -> handler.post { elevationChanged(name) } }
         registerActivityLifecycleCallbacks(foreground)
     }
 
@@ -119,6 +121,19 @@ class ZemanehYosefApplication : Application() {
         if (RefractionSupport.terrain == enabled) return
         RefractionSupport.terrain = enabled
         RefractionRepository.settingsChanged()
+        settingsChangedTimes()
+    }
+
+    /**
+     * A location's stored elevation changed after its times were shown (the refraction server answered after AWS stood in). If it
+     * is the current location's, the shared elevation takes it and the zmanim screens (and Netz) recompute, as when new refraction
+     * data land; the watch, the notifications and the widget get the new times too.
+     */
+    private fun elevationChanged(name: String) {
+        if (name != MainFragmentManagerActivity.sCurrentLocationName || !ElevationSetting.isEnabled(this)) return
+        val stored = getSharedPreferences(MainFragmentManagerActivity.SHARED_PREF, android.content.Context.MODE_PRIVATE).getString("elevation$name", null)
+        MainFragmentManagerActivity.sElevation = com.ej.rovadiahyosefcalendar.classes.Utils.parseDoubleOrDefault(stored, MainFragmentManagerActivity.sElevation)
+        RefractionRepository.notifyListeners(MainFragmentManagerActivity.sLatitude, MainFragmentManagerActivity.sLongitude)
         settingsChangedTimes()
     }
 

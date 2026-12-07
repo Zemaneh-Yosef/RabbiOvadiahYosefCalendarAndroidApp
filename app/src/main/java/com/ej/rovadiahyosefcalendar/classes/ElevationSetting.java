@@ -87,6 +87,60 @@ public final class ElevationSetting {
         sDefaultListeners.add(listener);
     }
 
+    /**
+     * Where a location's stored elevation ("elevation" + name, in the app preferences) came from, kept beside it under this
+     * prefix + name: {@link #SOURCE_SERVER} (the ground height from hanetz.royzmanim.com's terrain), {@link #SOURCE_AWS} (the AWS
+     * Terrain Tiles standing in while the server had no answer: used, but asked of the server again) or {@link #SOURCE_USER}
+     * (typed in, or Mishor). A stored elevation without one predates this and may be from an elevation service used before: it is looked up again.
+     */
+    public static final String SOURCE_KEY_PREFIX = "elevationSource:";
+    public static final String SOURCE_SERVER = "hanetz";
+    public static final String SOURCE_AWS = "aws";
+    public static final String SOURCE_USER = "user";
+    /**
+     * With an AWS stand-in: when the refraction server expected its tile for the location to be ready (epoch ms, from its 503
+     * "computing" etaS), prefix + name. Absent when it gave no estimate, or once its height is stored.
+     */
+    public static final String READY_AT_KEY_PREFIX = "elevationServerReadyAt:";
+
+    /**
+     * Whether the location has an elevation that is final: from the refraction server, or set by the user. False when there is
+     * none, only a stand-in ({@link #hasTemporaryElevation}), or one stored before the source was kept (from an older elevation service).
+     */
+    public static boolean hasElevation(SharedPreferences app, String locationName) {
+        String source = app.getString(SOURCE_KEY_PREFIX + locationName, null);
+        return app.contains("elevation" + locationName) && (SOURCE_SERVER.equals(source) || SOURCE_USER.equals(source));
+    }
+
+    /** Whether the location's elevation is AWS's stand-in: use it now, and ask the server again in the background. */
+    public static boolean hasTemporaryElevation(SharedPreferences app, String locationName) {
+        return app.contains("elevation" + locationName) && SOURCE_AWS.equals(app.getString(SOURCE_KEY_PREFIX + locationName, null));
+    }
+
+    /** Stores a location's elevation with where it came from ({@link #SOURCE_SERVER}, {@link #SOURCE_AWS} or {@link #SOURCE_USER}). */
+    public static void putElevation(SharedPreferences.Editor editor, String locationName, String meters, String source) {
+        editor.putString("elevation" + locationName, meters).putString(SOURCE_KEY_PREFIX + locationName, source);
+    }
+
+    /** Told (on the thread that stored it, with the location's name) when a location's stored elevation changes. */
+    private static final CopyOnWriteArrayList<java.util.function.Consumer<String>> sElevationListeners = new CopyOnWriteArrayList<>();
+
+    /** Runs when a location's elevation is replaced by a better one (the server's for AWS's stand-in), off the main thread. */
+    public static void addElevationListener(java.util.function.Consumer<String> listener) {
+        sElevationListeners.add(listener);
+    }
+
+    /** Tells the listeners that the location's stored elevation changed. */
+    public static void notifyElevationChanged(String locationName) {
+        for (java.util.function.Consumer<String> listener : sElevationListeners) {
+            try {
+                listener.accept(locationName);
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+        }
+    }
+
     /** Removes the old switches ("useElevation", "useTerrainData") from both preference files, so they are reset for everyone. */
     public static void removeRetiredKeys(Context context) {
         SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(context);

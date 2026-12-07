@@ -43,8 +43,6 @@
     <string name="manual_button">If you want to specify the elevation level (in meters) yourself,
         press this button:</string>
     <string name="manual">Manual</string>
-    <string name="geonames_request">If you want to get this information from GeoNames.com,
-        press this button:</string>
     <string name="chaitables">ChaiTables</string>
 
     <string name="long_explanation">
@@ -123,7 +121,6 @@
     <string name="set_link">Set Link</string>
     <string name="table_link">Table link</string>
     <string name="skip">Skip?</string>
-    <string name="geonames">GeoNames</string>
     <string name="area_not_listed">Area not listed?</string>
     <string name="setup_your_city">Setup your city!</string>
     <string name="title_activity_notification_settings">Notification Settings</string>

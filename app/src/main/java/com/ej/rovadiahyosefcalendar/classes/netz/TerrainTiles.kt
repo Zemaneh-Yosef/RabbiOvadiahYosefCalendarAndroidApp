@@ -98,11 +98,29 @@ class TerrainTiles @JvmOverloads constructor(
         private set
 
     /**
-     * The ground height (m above sea level, the sea at 0) at a point, from the refraction server's terrain tiles (the heights its
-     * horizons are computed from), else the AWS Terrain Tiles: one zoom-14 tile (~10 m pixels at 30 deg), kept on disk. Null when
-     * neither answers. Blocking (port of the website's ground-height.js).
+     * A ground height (m above sea level) and whether it came from the refraction server (else AWS, a stand-in). With AWS's,
+     * when the server was making the tile: about how long it said that takes ([serverEtaS]) and when to ask again
+     * ([retryAfterS]), in seconds.
      */
-    fun groundHeight(lat: Double, lon: Double): Double? {
+    data class Ground(val metres: Double, val fromServer: Boolean, val serverEtaS: Int? = null, val retryAfterS: Int? = null)
+
+    /** The last 503 "computing" the server answered for a height tile: its etaS and retryAfterS (null: none). */
+    @Volatile var serverEtaS: Int? = null
+        private set
+    @Volatile var serverRetryAfterS: Int? = null
+        private set
+
+    /** [ground]'s height alone (server, else AWS). */
+    fun groundHeight(lat: Double, lon: Double): Double? = ground(lat, lon)?.metres
+
+    /**
+     * The ground height at a point from the refraction server's terrain tiles (hanetz.royzmanim.com: the heights its horizons,
+     * and so the sunrise and sunset base levels, are computed from), one zoom-14 tile (~10 m pixels at 30 deg) kept on disk.
+     * When the server has no tile or can't be reached, the AWS Terrain Tiles stand in ([Ground.fromServer] false, the sea at 0):
+     * a value a few metres off beats none (sea level), but it should be asked of the server again later. Null when neither
+     * answers. Blocking.
+     */
+    fun ground(lat: Double, lon: Double): Ground? {
         val z = GROUND_ZOOM
         val n = 1 shl z
         val l = Math.toRadians(lat.coerceIn(-85.05, 85.05))
@@ -112,8 +130,8 @@ class TerrainTiles @JvmOverloads constructor(
         val ty = kotlin.math.floor(py / TILE).toInt().coerceIn(0, n - 1)
         val i = kotlin.math.floor(py - ty * TILE).toInt().coerceIn(0, TILE - 1) * TILE +
             kotlin.math.floor(px - kotlin.math.floor(px / TILE) * TILE).toInt().coerceIn(0, TILE - 1)
-        val tile = heights(z, tx, ty) ?: return null
-        return heightAt(tile, i).toDouble()
+        loadDem(z, tx, ty, serverOnly = true)?.let { return Ground(heightAt(it, i).toDouble(), true) }
+        return awsDem(z, tx, ty)?.let { Ground(heightAt(it, i).toDouble(), false, serverEtaS, serverRetryAfterS) }
     }
 
     // ---- DEM ----
@@ -123,8 +141,9 @@ class TerrainTiles @JvmOverloads constructor(
      * "pending", remembered on disk for [NONE_KEEP_MS]) or any zoom it doesn't serve comes from AWS. A "pending" 404 (its data
      * is not on the server yet) is used from AWS this time and asked for again next time. When the server is slow or unreachable, AWS stands in for this render
      * only: its copy isn't preferred next time, and [Fetched.complete] says the picture should be redrawn.
+     * [serverOnly]: never AWS (null instead), so the caller knows the height is not the server's ([ground]).
      */
-    private fun loadDem(z: Int, x: Int, y: Int): ShortArray? {
+    private fun loadDem(z: Int, x: Int, y: Int, serverOnly: Boolean = false): ShortArray? {
         pruneOldVersions()
         val serves = z in SERVER_ZOOMS
         if (serves) {
@@ -134,7 +153,8 @@ class TerrainTiles @JvmOverloads constructor(
             if (!never && serverFails.get() < MAX_FAILS) {
                 val v = terrainKey?.let { "?v=$it" } ?: ""
                 val r = fetch("$server/v1/terrain-tiles/$z/$x/$y.png$v", 5000, SERVER_READ_TIMEOUT_MS, serverFails)
-                serverReached = r.status in 200..499
+                serverReached = r.status in 200..499 || r.computing// busy making the tile is reached too
+                if (r.computing) { serverEtaS = r.etaS; serverRetryAfterS = r.retryAfterS }
                 val h = r.bytes?.let { decodeDem(it, false) }
                 if (h != null) {
                     write(file(demServer, z, x, y, "png"), r.bytes)
@@ -144,6 +164,11 @@ class TerrainTiles @JvmOverloads constructor(
                 else substituted.set(true)
             } else if (!never) substituted.set(true)
         }
+        return if (serverOnly) null else awsDem(z, x, y)
+    }
+
+    /** The AWS Terrain Tiles' tile (cached, else downloaded), the sea bed flattened to 0. */
+    private fun awsDem(z: Int, x: Int, y: Int): ShortArray? {
         readDem(file(DEM_AWS, z, x, y, "png"), true)?.let { return it }
         val bytes = fetch("https://s3.amazonaws.com/elevation-tiles-prod/terrarium/$z/$x/$y.png", 5000, 5000, null).bytes
         val h = bytes?.let { decodeDem(it, true) } ?: return null
@@ -218,7 +243,11 @@ class TerrainTiles @JvmOverloads constructor(
     }
 
     /** A download's body (on a 200), HTTP status (0 when none came back), and an error answer's "pending" (will be there later). */
-    private class Got(val bytes: ByteArray?, val status: Int, val pending: Boolean = false)
+    private class Got(val bytes: ByteArray?, val status: Int, val pending: Boolean = false,
+                      val etaS: Int? = null, val retryAfterS: Int? = null) {
+        /** A 503 "computing": the server is making the tile now (its terrain fetched or built), ready in about [etaS]. */
+        val computing get() = retryAfterS != null
+    }
 
     /**
      * [fails] counts consecutive failures to reach the host (not HTTP statuses, nor a reached host that was slow to answer, as
@@ -239,9 +268,13 @@ class TerrainTiles @JvmOverloads constructor(
             val status = conn.responseCode
             if (status != 200) {
                 val err = try { conn.errorStream?.use { it.readBytes() } } catch (e: IOException) { conn.disconnect(); null } // drained: reusable
-                val pending = err != null && try { org.json.JSONObject(String(err)).optBoolean("pending", false) } catch (e: Exception) { false }
+                val body = err?.let { try { org.json.JSONObject(String(it)) } catch (e: Exception) { null } }
                 fails?.set(0)
-                return Got(null, status, pending)
+                if (status == 503 && body?.optBoolean("computing", false) == true) {
+                    return Got(null, status, false, body.optInt("etaS", 0).takeIf { it > 0 },
+                        body.optInt("retryAfterS", 0).takeIf { it > 0 } ?: 15)
+                }
+                return Got(null, status, body?.optBoolean("pending", false) == true)
             }
             val bytes = conn.inputStream.use { it.readBytes() }
             fails?.set(0)

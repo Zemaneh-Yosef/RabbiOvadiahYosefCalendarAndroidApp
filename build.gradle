@@ -1,6 +1,4 @@
-ext {
-    geonamesVersion = '1.0'
-}// Top-level build file where you can add configuration options common to all sub-projects/modules.
+// Top-level build file where you can add configuration options common to all sub-projects/modules.
 buildscript {
     ext {
         wear_compose_version = '1.7.2'

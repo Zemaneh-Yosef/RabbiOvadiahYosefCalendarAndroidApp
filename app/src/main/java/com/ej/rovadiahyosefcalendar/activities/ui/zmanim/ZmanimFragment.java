@@ -1597,7 +1597,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
     }
 
     /**
-     * This method will check if elevation has been set for the current location and if not, it will automatically set it by connecting to geonames
+     * This method will check if elevation has been set for the current location and if not, it will automatically set it from the ROYZmanim refraction server (hanetz.royzmanim.com)
      * and getting the elevation for the current location via the LocationResolver class. It will then set the elevation in the shared preferences
      * for the current location. If the user is offline, it will not do anything. The only time it will not set the elevation is if the user has
      * disabled the elevation setting in the settings menu. This method should be called after the location name has been set.
@@ -1615,14 +1615,16 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
         }
 
         if (!sUserIsOffline && ElevationSetting.isEnabled(mContext)) {//update if the user is online and the elevation setting is enabled
-            if (!sSharedPreferences.contains("elevation" + sCurrentLocationName)) {//if the elevation for this location has never been set
+            if (!ElevationSetting.hasElevation(sSharedPreferences, sCurrentLocationName)
+                    && !ElevationSetting.hasTemporaryElevation(sSharedPreferences, sCurrentLocationName)) {//never set, or stored before it came from the refraction server
                 Thread thread = new Thread(() -> mLocationResolver.getElevationFromWebService(mHandler,
                         // the setting is checked again: its default is off outside Israel when the server couldn't be reached
                         () -> sElevation = ElevationSetting.isEnabled(mContext) ? Utils.parseDoubleOrDefault(sSharedPreferences.getString("elevation" + sCurrentLocationName, "0"), 0) : 0,
                         codeToRunOnMainThread));
                 thread.start();
-            } else {// use elevation that was set before
+            } else {// use elevation that was set before (an AWS stand-in too, while the server is asked again in the background)
                 sElevation = Utils.parseDoubleOrDefault(sSharedPreferences.getString("elevation" + sCurrentLocationName, "0"), 0);
+                mLocationResolver.refreshTemporaryElevation();
                 mActivity.runOnUiThread(codeToRunOnMainThread);
             }
         } else {// user does not want elevation

@@ -34,8 +34,6 @@ import com.kosherjava.zmanim.util.GeoLocation;
 
 import net.iakovlev.timeshape.TimeZoneEngine;
 
-import org.geonames.GeoNamesException;
-import org.geonames.WebService;
 
 import java.io.IOException;
 import java.time.ZoneId;
@@ -597,29 +595,77 @@ public class LocationResolver {
     }
 
     /**
-     * This method tries to "resolve" the average elevation of the latitude and longitude set. It will try to make a network call to geonames.org
-     * three separate times to request all known elevation data available and it will then average the three results. This method must be called on
-     * another thread that is NOT the MAIN UI thread, otherwise, a {@link NetworkOnMainThreadException} will occur. Any other code that
-     * needs to run in the background as well can be passed in as a {@link Runnable} in the second parameter. Any UI code that needs
-     * to run after this method runs can be passed in as a {@link Runnable} object in the third parameter. Note: The code that is executed by the
-     * handler class will run on the MAIN UI thread.
+     * Resolves the ground elevation of the current location from the ROYZmanim refraction server (hanetz.royzmanim.com): the
+     * height of its terrain at the point, the same terrain its horizons and the sunrise and sunset base levels are computed from.
+     * When the server has no answer, the AWS Terrain Tiles stand in: stored as temporary ({@link ElevationSetting#SOURCE_AWS}),
+     * used at once, and replaced when the server answers on a later lookup ({@link #refreshTemporaryElevation}). When neither
+     * answers nothing is stored, so the lookup is tried again next time. Must run off the main UI thread (network); any code
+     * to run after it in the background goes in the second parameter, UI code (run on the handler's looper) in the third.
      * @param handler a Handler object with the main ui thread as the main looper.
      * @param codeToRunInBackground a Runnable piece of code that needs to be ran after the web call, or null if not needed.
      * @param codeToRunOnMainThread a Runnable piece of code that also needs to be ran after the web call. I believe it can also be null if not desired.
      */
     public void getElevationFromWebService(Handler handler, Runnable codeToRunInBackground, Runnable codeToRunOnMainThread) {
-        WebService.setUserName("Elyahu41");
+        lookUpAndStoreElevation();
+        runAfterElevation(handler, codeToRunInBackground, codeToRunOnMainThread);
+    }
+
+    /** Temporary (AWS) elevations, by location name: when the server is next worth asking (epoch ms). */
+    private static final java.util.concurrent.ConcurrentHashMap<String, Long> sTemporaryElevationNextTry = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Retries scheduled at the time the server said its tile would be ready, by location name (so far, this run). */
+    private static final java.util.concurrent.ConcurrentHashMap<String, Integer> sScheduledElevationRetries = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ScheduledExecutorService sElevationRetryExecutor =
+            Executors.newSingleThreadScheduledExecutor(r -> { Thread t = new Thread(r, "elevation-retry"); t.setDaemon(true); return t; });
+    /** Without a word from the server (unreachable, or no tile), how long until it is asked again. */
+    private static final long TEMPORARY_ELEVATION_RETRY_MS = 10 * 60 * 1000L;
+    /** At most this many retries are scheduled per location from the server's estimates (a run of re-estimates stops). */
+    private static final int MAX_SCHEDULED_ELEVATION_RETRIES = 20;
+
+    /**
+     * When the current location's stored elevation is AWS's stand-in, asks the refraction server again in the background (no
+     * sooner than it said its tile would be ready, else every ten minutes) and stores its answer: the screens showing the
+     * location then recompute ({@link ElevationSetting#notifyElevationChanged}). Returns at once.
+     */
+    public void refreshTemporaryElevation() {
+        String locationName = currentElevationLocationName();
+        if (!ElevationSetting.hasTemporaryElevation(mSharedPreferences, locationName)) {
+            return;
+        }
+        Long next = sTemporaryElevationNextTry.get(locationName);
+        if (next != null && System.currentTimeMillis() < next) {
+            return;
+        }
+        double[] at = elevationCoordinates();
+        sTemporaryElevationNextTry.put(locationName, System.currentTimeMillis() + TEMPORARY_ELEVATION_RETRY_MS);// no second try meanwhile
+        new Thread(() -> lookUpAndStoreElevation(locationName, at[0], at[1]), "elevation-refresh").start();
+    }
+
+    private String currentElevationLocationName() {
+        return mLocationName != null && !mLocationName.isEmpty() ? mLocationName : sCurrentLocationName;
+    }
+
+    private double[] elevationCoordinates() {
         boolean useResolvedLocation = mLatitude != 0 || mLongitude != 0;
-        double latitude = useResolvedLocation ? mLatitude : sLatitude;
-        double longitude = useResolvedLocation ? mLongitude : sLongitude;
-        String locationName = mLocationName != null && !mLocationName.isEmpty() ? mLocationName : sCurrentLocationName;
-        // The ground height from our refraction server's terrain tiles (the heights its horizons use), else the AWS Terrain Tiles,
-        // as the website now does. GeoNames' average of three elevation sets only when neither answers.
-        Double ground = null;
+        return new double[]{useResolvedLocation ? mLatitude : sLatitude, useResolvedLocation ? mLongitude : sLongitude};
+    }
+
+    /** The lookup for the current location (blocking). */
+    private void lookUpAndStoreElevation() {
+        double[] at = elevationCoordinates();
+        lookUpAndStoreElevation(currentElevationLocationName(), at[0], at[1]);
+    }
+
+    /**
+     * The lookup itself (blocking): the server's ground height, else AWS's as temporary, else nothing stored. When the server
+     * said it is making the tile (503 "computing"), when it expects to be done is kept for the elevation screen, and the
+     * server is asked again then.
+     */
+    private void lookUpAndStoreElevation(String locationName, double latitude, double longitude) {
+        com.ej.rovadiahyosefcalendar.classes.netz.TerrainTiles.Ground ground = null;
         try {
             com.ej.rovadiahyosefcalendar.classes.netz.TerrainTiles tiles = new com.ej.rovadiahyosefcalendar.classes.netz.TerrainTiles(mContext.getCacheDir(),
                     com.ej.rovadiahyosefcalendar.classes.royzmanim.RefractionRepository.REFRACTION_SERVER);
-            ground = tiles.groundHeight(latitude, longitude);
+            ground = tiles.ground(latitude, longitude);
             Boolean reached = tiles.getServerReached();
             if (reached != null) {// while the server can't be reached, the elevation setting falls back to its old default
                 ElevationSetting.reportServerReachable(reached);
@@ -627,63 +673,56 @@ public class LocationResolver {
         } catch (Exception e) {
             e.printStackTrace();
         }
-        if (ground != null && Double.isFinite(ground)) {
-            double meters = Math.max(0, Math.round(ground * 100) / 100.0);
-            mSharedPreferences.edit().putString("elevation" + locationName, String.valueOf(meters)).apply();
-            runAfterElevation(handler, codeToRunInBackground, codeToRunOnMainThread);
+        if (ground == null || !Double.isFinite(ground.getMetres())) {
+            return;// neither answered: nothing is stored (not even a zero), so the next resolution asks again
+        }
+        if (!ground.getFromServer() && ElevationSetting.hasElevation(mSharedPreferences, locationName)) {
+            return;// never replace the server's (or the user's) height with AWS's
+        }
+        double meters = Math.max(0, Math.round(ground.getMetres() * 100) / 100.0);
+        // a height already in use (AWS's stand-in, or one from before the source was kept) that this one replaces
+        String before = mSharedPreferences.contains("elevation" + locationName) ? mSharedPreferences.getString("elevation" + locationName, null) : null;
+        SharedPreferences.Editor editor = mSharedPreferences.edit();
+        ElevationSetting.putElevation(editor, locationName, String.valueOf(meters),
+                ground.getFromServer() ? ElevationSetting.SOURCE_SERVER : ElevationSetting.SOURCE_AWS);
+        Integer eta = ground.getServerEtaS();
+        if (ground.getFromServer() || eta == null) {
+            editor.remove(ElevationSetting.READY_AT_KEY_PREFIX + locationName);
+        } else {
+            editor.putLong(ElevationSetting.READY_AT_KEY_PREFIX + locationName, System.currentTimeMillis() + eta * 1000L);
+        }
+        editor.apply();
+        if (ground.getFromServer()) {
+            sTemporaryElevationNextTry.remove(locationName);
+            sScheduledElevationRetries.remove(locationName);
+        } else {
+            scheduleElevationRetry(locationName, latitude, longitude, ground.getRetryAfterS());
+        }
+        if (before != null && Utils.parseDoubleOrDefault(before, Double.NaN) != meters) {
+            ElevationSetting.notifyElevationChanged(locationName);// the screens showing it recompute their times
+        }
+    }
+
+    /**
+     * After AWS stood in: when the server said it is making the tile, it is asked again at the time it gave (retryAfterS; it
+     * keeps making the tile meanwhile); otherwise only on a later resolution, after ten minutes.
+     */
+    private void scheduleElevationRetry(String locationName, double latitude, double longitude, Integer retryAfterS) {
+        if (retryAfterS == null) {
+            sTemporaryElevationNextTry.put(locationName, System.currentTimeMillis() + TEMPORARY_ELEVATION_RETRY_MS);
             return;
         }
-        ArrayList<Integer> elevations = new ArrayList<>();
-        int sum = 0;
-        try {
-            int e1 = WebService.srtm3(latitude, longitude);
-            if (e1 > 0) {
-                elevations.add(e1);
-            }
-            int e2 = WebService.astergdem(latitude, longitude);
-            if (e2 > 0) {
-                elevations.add(e2);
-            }
-            int e3 = WebService.gtopo30(latitude, longitude);
-            if (e3 > 0) {
-                elevations.add(e3);
-            }
-
-            for (int e : elevations) {
-                sum += e;
-            }
-        } catch (GeoNamesException | NumberFormatException | IOException ex) {//an error occurred getting the elevation data, try again!
-            try {
-                WebService.setUserName("graviton57");//another user api key that I found online, only used as a backup
-                int e1 = WebService.srtm3(latitude, longitude);
-                if (e1 > 0) {
-                    elevations.add(e1);
-                }
-                int e2 = WebService.astergdem(latitude, longitude);
-                if (e2 > 0) {
-                    elevations.add(e2);
-                }
-                int e3 = WebService.gtopo30(latitude, longitude);
-                if (e3 > 0) {
-                    elevations.add(e3);
-                }
-
-                for (int e : elevations) {
-                    sum += e;
-                }
-            } catch (GeoNamesException | NumberFormatException | IOException ex1) {
-                ex.printStackTrace();
-                ex1.printStackTrace();
-            }
+        int count = sScheduledElevationRetries.merge(locationName, 1, Integer::sum);
+        long delayMs = Math.max(3, Math.min(600, retryAfterS)) * 1000L;
+        sTemporaryElevationNextTry.put(locationName, System.currentTimeMillis() + delayMs);
+        if (count > MAX_SCHEDULED_ELEVATION_RETRIES) {
+            return;// left to the next resolutions
         }
-        if (elevations.isEmpty()) {
-            // Do not cache a failed lookup as zero. resolveElevation checks for this key before
-            // fetching, so leaving it absent lets a later location resolution retry the lookup.
-            runAfterElevation(handler, codeToRunInBackground, codeToRunOnMainThread);
-            return;
-        }
-        mSharedPreferences.edit().putString("elevation" + locationName, String.valueOf(sum / elevations.size())).apply();
-        runAfterElevation(handler, codeToRunInBackground, codeToRunOnMainThread);
+        sElevationRetryExecutor.schedule(() -> {
+            if (ElevationSetting.hasTemporaryElevation(mSharedPreferences, locationName)) {
+                lookUpAndStoreElevation(locationName, latitude, longitude);
+            }
+        }, delayMs, java.util.concurrent.TimeUnit.MILLISECONDS);
     }
 
     /** What getElevationFromWebService runs once the elevation is stored. */
@@ -890,14 +929,16 @@ public class LocationResolver {
 
         if (!sUserIsOffline && ElevationSetting.isEnabled(mContext)
                 && !PreferenceManager.getDefaultSharedPreferences(mContext).getBoolean("LuachAmudeiHoraah", false)) {//update if the user is online and the elevation setting is enabled
-            if (!mSharedPreferences.contains("elevation" + mLocationName)) {//if the elevation for this location has never been set
+            if (!ElevationSetting.hasElevation(mSharedPreferences, mLocationName)
+                    && !ElevationSetting.hasTemporaryElevation(mSharedPreferences, mLocationName)) {//never set, or stored before it came from the refraction server
                 Thread thread = new Thread(() -> getElevationFromWebService(new Handler(Looper.getMainLooper()),
                         // the setting is checked again: its default is off outside Israel when the server couldn't be reached
                         () -> mElevation = ElevationSetting.isEnabled(mContext) ? Utils.parseDoubleOrDefault(mSharedPreferences.getString("elevation" + mLocationName, "0"), 0) : 0,
                         codeToRunAfter));
                 thread.start();
-            } else {// use elevation that was set before
+            } else {// use elevation that was set before (an AWS stand-in too, while the server is asked again in the background)
                 mElevation = Utils.parseDoubleOrDefault(mSharedPreferences.getString("elevation" + mLocationName, "0"), 0);
+                refreshTemporaryElevation();
                 codeToRunAfter.run();
             }
         } else {// user does not want elevation or is in Amudei Horaah mode

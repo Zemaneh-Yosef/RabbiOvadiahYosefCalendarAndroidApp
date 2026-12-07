@@ -233,7 +233,7 @@ public class GetUserLocationWithMapActivity extends AppCompatActivity implements
             @Override
             public boolean onQueryTextChange(String newText) {
                 updateRV(newText);
-                //TODO show suggestions from an external API, maybe Geonames. But for now, we are using it just for the old locations
+                //TODO show suggestions from an external place-search API. But for now, we are using it just for the old locations
                 return false;
             }
         });
@@ -265,7 +265,9 @@ public class GetUserLocationWithMapActivity extends AppCompatActivity implements
                     }
                 };
                 if (ElevationSetting.isEnabled(GetUserLocationWithMapActivity.this)) {
-                    if (mSharedPreferences.contains("elevation" + sCurrentLocationName)) {
+                    if (ElevationSetting.hasElevation(mSharedPreferences, sCurrentLocationName)
+                            || ElevationSetting.hasTemporaryElevation(mSharedPreferences, sCurrentLocationName)) {
+                        mLocationResolver.refreshTemporaryElevation();// an AWS stand-in: asked of the server again in the background
                         finish.run();
                     } else {
                         new Thread(() -> mLocationResolver.getElevationFromWebService(new Handler(getMainLooper()), null, finish)).start();
@@ -613,7 +615,9 @@ public class GetUserLocationWithMapActivity extends AppCompatActivity implements
                             finish();
                         };
                         if (ElevationSetting.isEnabled(GetUserLocationWithMapActivity.this)) {
-                            if (mSharedPreferences.contains("elevation" + sCurrentLocationName)) {
+                            if (ElevationSetting.hasElevation(mSharedPreferences, sCurrentLocationName)
+                                    || ElevationSetting.hasTemporaryElevation(mSharedPreferences, sCurrentLocationName)) {
+                                mLocationResolver.refreshTemporaryElevation();// an AWS stand-in: asked of the server again in the background
                                 finish.run();
                             } else {
                                 new Thread(() -> mLocationResolver.getElevationFromWebService(new Handler(getMainLooper()), null, finish)).start();
@@ -638,7 +642,9 @@ public class GetUserLocationWithMapActivity extends AppCompatActivity implements
                             finish();
                         };
                         if (ElevationSetting.isEnabled(GetUserLocationWithMapActivity.this)) {
-                            if (mSharedPreferences.contains("elevation" + sCurrentLocationName)) {
+                            if (ElevationSetting.hasElevation(mSharedPreferences, sCurrentLocationName)
+                                    || ElevationSetting.hasTemporaryElevation(mSharedPreferences, sCurrentLocationName)) {
+                                mLocationResolver.refreshTemporaryElevation();// an AWS stand-in: asked of the server again in the background
                                 finish.run();
                             } else {
                                 new Thread(() -> mLocationResolver.getElevationFromWebService(new Handler(getMainLooper()), null, finish)).start();
@@ -803,8 +809,9 @@ public class GetUserLocationWithMapActivity extends AppCompatActivity implements
                                 .putString("advancedLat", latInput.getText().toString())
                                 .putString("advancedLong", longInput.getText().toString())
                                 .putString("advancedTimezone", (String) timezones.getSelectedItem())
-                                .putString("elevation" + locationInput.getText().toString(),
-                                elevationInput.getText().toString()).apply();
+                                .putString("elevation" + locationInput.getText().toString(), elevationInput.getText().toString())
+                                .putString(ElevationSetting.SOURCE_KEY_PREFIX + locationInput.getText().toString(), ElevationSetting.SOURCE_USER)// typed: not looked up again
+                                .apply();
 
                         mLocationResolver = new LocationResolver(this, this);
                         mLocationResolver.acquireLatitudeAndLongitude(location -> {});
@@ -907,7 +914,9 @@ public class GetUserLocationWithMapActivity extends AppCompatActivity implements
 
                 };
                 if (ElevationSetting.isEnabled(GetUserLocationWithMapActivity.this)) {
-                    if (mSharedPreferences.contains("elevation" + sCurrentLocationName)) {// we already have the elevation data
+                    if (ElevationSetting.hasElevation(mSharedPreferences, sCurrentLocationName)
+                            || ElevationSetting.hasTemporaryElevation(mSharedPreferences, sCurrentLocationName)) {// we already have the elevation data
+                        mLocationResolver.refreshTemporaryElevation();// an AWS stand-in: asked of the server again in the background
                         finish.run();
                     } else {
                     Thread thread = new Thread(() ->

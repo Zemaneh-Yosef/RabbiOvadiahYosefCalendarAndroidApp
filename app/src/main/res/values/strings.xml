@@ -19,8 +19,7 @@
     <string name="manual_button">If you want to specify the elevation level (in meters) yourself,
         press this button:</string>
     <string name="manual">Manual</string>
-    <string name="geonames_request">If you want to get this information from GeoNames.com,
-        press this button:</string>
+    <string name="server_elevation_request">If you want the ground height from the ROYZmanim terrain server (the same terrain the visible sunrise uses), press this button:</string>
     <string name="chaitables">ChaiTables</string>
 
     <string name="long_explanation">
@@ -100,7 +99,12 @@
     <string name="set_link">Set Link</string>
     <string name="table_link">Table link</string>
     <string name="skip">Skip</string>
-    <string name="geonames">GeoNames</string>
+    <string name="elevation_temporary">(temporary, from the AWS Terrain Tiles: the height from the ROYZmanim terrain server replaces it once it is ready)</string>
+    <plurals name="elevation_temporary_ready_in">
+        <item quantity="one">(temporary, from the AWS Terrain Tiles: the ROYZmanim terrain server is preparing this area, ready in about %d minute)</item>
+        <item quantity="other">(temporary, from the AWS Terrain Tiles: the ROYZmanim terrain server is preparing this area, ready in about %d minutes)</item>
+    </plurals>
+    <string name="server_elevation">ROYZmanim terrain</string>
     <string name="area_not_listed">Area not listed?</string>
     <string name="setup_your_city">Setup your city!</string>
     <string name="title_activity_notification_settings">Notification Settings</string>

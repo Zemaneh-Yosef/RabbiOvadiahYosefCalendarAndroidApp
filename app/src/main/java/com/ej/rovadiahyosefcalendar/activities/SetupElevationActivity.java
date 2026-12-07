@@ -32,7 +32,8 @@ import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 /**
- * Lets the user choose the elevation used for the current location: none (Mishor, sea level), typed in, or looked up on GeoNames.
+ * Lets the user choose the elevation used for the current location: none (Mishor, sea level), typed in, or the ground height
+ * from the ROYZmanim refraction server's terrain (hanetz.royzmanim.com: the terrain its horizons use).
  * Opened from the location dialog and the elevation zeman's dialog. The zemanim screen reads the new value when it comes back
  * to the front. (The visible sunrise doesn't depend on this: it comes from the refraction server's terrain horizon.)
  */
@@ -41,7 +42,7 @@ public class SetupElevationActivity extends AppCompatActivity {
     private SharedPreferences mSharedPreferences;
     private Button mMishorButton;
     private Button mManualButton;
-    private Button mGeoNamesButton;
+    private Button mServerElevationButton;
     private ProgressBar mProgressBar;
 
     @Override
@@ -76,11 +77,12 @@ public class SetupElevationActivity extends AppCompatActivity {
         mProgressBar = findViewById(R.id.progressBarElevation);
         mMishorButton = findViewById(R.id.mishor);
         mManualButton = findViewById(R.id.manual);
-        mGeoNamesButton = findViewById(R.id.geonamesButton);
+        mServerElevationButton = findViewById(R.id.serverElevationButton);
 
         mMishorButton.setOnClickListener(v -> {
             mSharedPreferences.edit()
                     .putString("elevation" + sCurrentLocationName, "0")// some readers (the widget, the watch) don't check the setting
+                    .putString(ElevationSetting.SOURCE_KEY_PREFIX + sCurrentLocationName, ElevationSetting.SOURCE_USER)
                     .putBoolean("isSetup", true).apply();
             ElevationSetting.set(this, false);// mishor: neither the ground elevation nor the terrain horizon
             finish();
@@ -88,7 +90,7 @@ public class SetupElevationActivity extends AppCompatActivity {
 
         mManualButton.setOnClickListener(v -> showManualElevationDialog());
 
-        mGeoNamesButton.setOnClickListener(v -> {
+        mServerElevationButton.setOnClickListener(v -> {
             disableButtons();
             mProgressBar.setVisibility(View.VISIBLE);
             mSharedPreferences.edit()
@@ -113,7 +115,24 @@ public class SetupElevationActivity extends AppCompatActivity {
         String value = ElevationSetting.isEnabled(this)
                 ? mSharedPreferences.getString("elevation" + sCurrentLocationName, "0") + " " + getString(R.string.meters)
                 : getString(R.string.mishor_sea_level);
-        current.setText(sCurrentLocationName + "\n" + getString(R.string.elevation) + " " + value);
+        current.setText(sCurrentLocationName + "\n" + getString(R.string.elevation) + " " + value + temporaryElevationNote());
+    }
+
+    /**
+     * For AWS's stand-in: that it is temporary, and when the ROYZmanim terrain server expected its own height to be ready (it
+     * replaces the stand-in then, and the times move with it). Empty for any other elevation.
+     */
+    private String temporaryElevationNote() {
+        if (!ElevationSetting.isEnabled(this) || !ElevationSetting.hasTemporaryElevation(mSharedPreferences, sCurrentLocationName)) {
+            return "";
+        }
+        long readyAt = mSharedPreferences.getLong(ElevationSetting.READY_AT_KEY_PREFIX + sCurrentLocationName, 0);
+        long left = readyAt - System.currentTimeMillis();
+        if (left <= 0) {
+            return "\n" + getString(R.string.elevation_temporary);
+        }
+        int minutes = (int) Math.max(1, Math.round(left / 60000.0));
+        return "\n" + getResources().getQuantityString(R.plurals.elevation_temporary_ready_in, minutes, minutes);
     }
 
     private void showManualElevationDialog() {
@@ -134,6 +153,7 @@ public class SetupElevationActivity extends AppCompatActivity {
                     }
                     mSharedPreferences.edit()
                             .putString("elevation" + sCurrentLocationName, elevation)
+                            .putString(ElevationSetting.SOURCE_KEY_PREFIX + sCurrentLocationName, ElevationSetting.SOURCE_USER)
                             .putBoolean("isSetup", true).apply();
                     ElevationSetting.set(this, true);
                     finish();
@@ -145,6 +165,6 @@ public class SetupElevationActivity extends AppCompatActivity {
     private void disableButtons() {
         mMishorButton.setEnabled(false);
         mManualButton.setEnabled(false);
-        mGeoNamesButton.setEnabled(false);
+        mServerElevationButton.setEnabled(false);
     }
 }

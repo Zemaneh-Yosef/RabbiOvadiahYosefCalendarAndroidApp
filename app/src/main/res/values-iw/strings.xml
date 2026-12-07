@@ -24,7 +24,7 @@
 
     <string name="manual">מדריך ל</string>
 
-    <string name="geonames_request">אם אתה רוצה לקבל מידע זה מ-GeoNames.com, לחץ על הכפתור הזה:</string>
+    <string name="server_elevation_request">אם אתה רוצה לקבל את גובה הקרקע משרת הטופוגרפיה של זמני יוסף (אותה טופוגרפיה שהנץ הנראה מחושב עליה), לחץ על הכפתור הזה:</string>
 
     <string name="chaitables">ChaiTables</string>
 
@@ -155,7 +155,13 @@
 
     <string name="skip">דלג</string>
 
-    <string name="geonames">GeoNames</string>
+    <string name="elevation_temporary">(זמני, מ-AWS Terrain Tiles: הגובה משרת הטופוגרפיה של זמני יוסף יחליף אותו כשיהיה מוכן)</string>
+    <plurals name="elevation_temporary_ready_in">
+        <item quantity="one">(זמני, מ-AWS Terrain Tiles: שרת הטופוגרפיה של זמני יוסף מכין את האזור, מוכן בעוד כדקה)</item>
+        <item quantity="two">(זמני, מ-AWS Terrain Tiles: שרת הטופוגרפיה של זמני יוסף מכין את האזור, מוכן בעוד כ-%d דקות)</item>
+        <item quantity="other">(זמני, מ-AWS Terrain Tiles: שרת הטופוגרפיה של זמני יוסף מכין את האזור, מוכן בעוד כ-%d דקות)</item>
+    </plurals>
+    <string name="server_elevation">טופוגרפיית זמני יוסף</string>
 
     <string name="area_not_listed">אזור לא רשום?</string>
 

@@ -24,7 +24,6 @@
 
     <string name="manual">מדריך ל</string>
 
-    <string name="geonames_request">אם אתה רוצה לקבל מידע זה מ-GeoNames.com, לחץ על הכפתור הזה:</string>
 
     <string name="chaitables">ChaiTables</string>
 
@@ -154,7 +153,6 @@
 
     <string name="skip">לדלג?</string>
 
-    <string name="geonames">GeoNames</string>
 
     <string name="area_not_listed">אזור לא רשום?</string>
 
