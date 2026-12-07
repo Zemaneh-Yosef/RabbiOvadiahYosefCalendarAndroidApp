@@ -1,5 +1,7 @@
 package com.ej.rovadiahyosefcalendar.activities;
 
+import com.ej.rovadiahyosefcalendar.classes.handasi.GeometricTesting;
+
 import static android.content.Context.MODE_PRIVATE;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.SHARED_PREF;
 
@@ -115,7 +117,7 @@ public class ZmanimAppWidget extends AppWidgetProvider {
     }
 
     private static ROZmanimCalendar getROZmanimCalendar() {
-        return new ROZmanimCalendar(mLocationResolver.getRealtimeNotificationData(null, true));
+        return GeometricTesting.calendar(mLocationResolver.getRealtimeNotificationData(null, true));
     }
 
     /**

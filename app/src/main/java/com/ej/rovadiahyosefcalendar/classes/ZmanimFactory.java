@@ -51,6 +51,10 @@ public class ZmanimFactory {
                                   JewishDateInfo mJewishDateInfo,
                                  boolean add66MisheyakirZman) {
         ROZmanimCalendar mROZmanimCalendar = roZmanimCalendar.getCopy();
+        if (mROZmanimCalendar instanceof ZmanimListProvider listProvider) {// a calendar with its own list of zmanim
+            listProvider.addZmanim(zmanim, isForWeeklyZmanim, mSettingsPreferences, mSharedPreferences, mJewishDateInfo);
+            return;
+        }
         mROZmanimCalendar.setAmudehHoraah(mSettingsPreferences.getBoolean("LuachAmudeiHoraah", false));
 
         ZmanimNames zmanimNames = new ZmanimNames(

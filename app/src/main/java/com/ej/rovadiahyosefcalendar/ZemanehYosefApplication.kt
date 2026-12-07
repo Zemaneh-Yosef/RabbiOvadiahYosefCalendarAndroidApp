@@ -18,6 +18,7 @@ import com.ej.rovadiahyosefcalendar.classes.WatchZmanimSync
 import com.ej.rovadiahyosefcalendar.notifications.ZmanimNotifications
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.RefractionRepository
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.RefractionSupport
+import com.ej.rovadiahyosefcalendar.classes.handasi.GeometricTesting
 
 /**
  * Installs D-pad support and sets up the refraction data store before any calendar is built (activities, widgets, notifications and boot receivers all
@@ -49,6 +50,7 @@ class ZemanehYosefApplication : Application() {
         RefractionSupport.terrain = ElevationSetting.isEnabled(this)
         RefractionSupport.hazeTzet = settings.getBoolean(PREF_HAZE_TZET, true)
         RefractionSupport.humidity = settings.getBoolean(PREF_HUMIDITY, false)
+        GeometricTesting.init(this)// debug builds only (src/debug; a no-op in release): the calendar class every screen builds
         settings.registerOnSharedPreferenceChangeListener(settingsListener)
         // the elevation setting's default follows whether the user is in Israel, and whether the refraction server can be reached
         getSharedPreferences(MainFragmentManagerActivity.SHARED_PREF, android.content.Context.MODE_PRIVATE).registerOnSharedPreferenceChangeListener(appPrefsListener)
@@ -101,10 +103,11 @@ class ZemanehYosefApplication : Application() {
             PREF_REFRACTION -> RefractionSupport.weather = prefs.getBoolean(PREF_REFRACTION, true)
             PREF_HAZE_TZET -> RefractionSupport.hazeTzet = prefs.getBoolean(PREF_HAZE_TZET, true)
             PREF_HUMIDITY -> RefractionSupport.humidity = prefs.getBoolean(PREF_HUMIDITY, false)
+            in GeometricTesting.SETTINGS_KEYS -> GeometricTesting.init(this)
         }
         if (key == ElevationSetting.KEY) {
             elevationSettingMayHaveChanged()
-        } else if (key == PREF_REFRACTION || key == PREF_HAZE_TZET || key == PREF_HUMIDITY) {
+        } else if (key == PREF_REFRACTION || key == PREF_HAZE_TZET || key == PREF_HUMIDITY || key == GeometricTesting.KEY) {
             RefractionRepository.settingsChanged()
             settingsChangedTimes()
         }
