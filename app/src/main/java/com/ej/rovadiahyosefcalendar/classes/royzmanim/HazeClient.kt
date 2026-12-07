@@ -18,6 +18,8 @@ object HazeClient {
     private const val AQ_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
     const val GEFS_AEROSOL_URL = "https://oceanwatch.aoml.noaa.gov/erddap/griddap/GEFS_Aerosols_bfd8_ee31_ed8b.json"
     const val HAZE_HISTORY_START = "2022-08-01"
+    /** How long [fetchLightPollution] waits, in all, for the server to download a place's atlas tile (503 "computing"). */
+    const val LIGHT_POLLUTION_MAX_WAIT_S = 60
 
     private fun f4(x: Double) = String.format(Locale.ROOT, "%.4f", x)
 
@@ -120,10 +122,27 @@ object HazeClient {
      * Light pollution at the spot (Blp, cd/m^2: the server's World Atlas zenith value brought to this year, times its
      * skyAverageFactor for the whole sky's mean - not calc_time.py's pi), from the server's World Atlas lookup.
      * No answer is not a dark sky: do not substitute 0 on failure (a darker sky gives an earlier nightfall).
+     * A place whose atlas tile the server is still downloading is answered 503 "computing" with retryAfterS: this waits
+     * and asks again (joining that download), up to [LIGHT_POLLUTION_MAX_WAIT_S] in all.
      */
     @JvmStatic
     fun fetchLightPollution(serverUrl: String, lat: Double, lon: Double): Double {
-        val j = WeatherHttp.getJson("${serverUrl.trimEnd('/')}/v1/light-pollution?lat=${String.format(Locale.ROOT, "%.5f", lat)}&lon=${String.format(Locale.ROOT, "%.5f", lon)}", 20000, "light-pollution request")
+        val url = "${serverUrl.trimEnd('/')}/v1/light-pollution?lat=${String.format(Locale.ROOT, "%.5f", lat)}&lon=${String.format(Locale.ROOT, "%.5f", lon)}"
+        var waited = 0
+        var j: JSONObject
+        while (true) {
+            try {
+                j = WeatherHttp.getJson(url, 20000, "light-pollution request")
+                break
+            } catch (e: WeatherHttpException) {
+                val body = e.body
+                if (e.status != 503 || body == null || !body.optBoolean("computing", false)) throw e
+                val retryS = body.optInt("retryAfterS", 0).takeIf { it > 0 } ?: 15
+                if (waited + retryS > LIGHT_POLLUTION_MAX_WAIT_S) throw e
+                Thread.sleep(retryS * 1000L)
+                waited += retryS
+            }
+        }
         val v = j.optDouble("blpCdM2", Double.NaN)
         if (!v.isFinite()) throw WeatherHttpException("no blpCdM2 in the answer")
         return v
