@@ -1,5 +1,7 @@
 package com.ej.rovadiahyosefcalendar.activities.ui.zmanim;
 
+import com.ej.rovadiahyosefcalendar.classes.handasi.GeometricTesting;
+
 import com.ej.rovadiahyosefcalendar.classes.SharedPlace;
 import com.ej.rovadiahyosefcalendar.classes.ElevationSetting;
 import static android.content.Context.ALARM_SERVICE;
@@ -889,7 +891,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
     }
 
     private void instantiateZmanimCalendar() {
-        sROZmanimCalendar = new ROZmanimCalendar(new GeoLocation(
+        sROZmanimCalendar = GeometricTesting.calendar(new GeoLocation(
                 sCurrentLocationName,
                 sLatitude,
                 sLongitude,

@@ -423,6 +423,11 @@ public class ROZmanimCalendar extends ZmanimCalendar {
         return netz.plus(Duration.between(seaLevel, diameter));
     }
 
+    /** Whether {@link #getSunriseFullDisk()} is the whole disk over the terrain horizon (not moved by the solar diameter). */
+    public boolean isSunriseFullDiskFromTerrain() {
+        return getTerrainSunrise(FULL_DISK, true) != null;
+    }
+
     /**
      * Sunrise over the terrain horizon for a part of the disk, or null without a terrain horizon.
      * @param defer on a cache miss, compute it in the background (returning an estimate from a neighbouring day, or null)

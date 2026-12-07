@@ -93,6 +93,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.ej.rovadiahyosefcalendar.R
 import com.ej.rovadiahyosefcalendar.classes.ROZmanimCalendar
+import com.ej.rovadiahyosefcalendar.classes.handasi.GeometricTesting
 import com.ej.rovadiahyosefcalendar.classes.ZmanimNames
 import com.ej.rovadiahyosefcalendar.classes.netz.Panorama
 import com.ej.rovadiahyosefcalendar.classes.netz.PanoramaRenderer
@@ -258,7 +259,7 @@ class NetzActivity : AppCompatActivity() {
         super.onStop()
     }
 
-    private fun newCalendar() = ROZmanimCalendar(
+    private fun newCalendar() = GeometricTesting.calendar(
         GeoLocation(
             MainFragmentManagerActivity.sCurrentLocationName,
             MainFragmentManagerActivity.sLatitude,
