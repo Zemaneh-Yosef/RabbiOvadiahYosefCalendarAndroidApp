@@ -1,7 +1,5 @@
 package com.ej.rovadiahyosefcalendar.notifications;
 
-import com.ej.rovadiahyosefcalendar.classes.handasi.GeometricTesting;
-
 import static android.Manifest.permission.ACCESS_COARSE_LOCATION;
 import static android.Manifest.permission.ACCESS_FINE_LOCATION;
 import static android.content.pm.PackageManager.PERMISSION_GRANTED;
@@ -145,7 +143,7 @@ public class NextZmanCountdownNotification extends Service {
                 if (location != null) {
                     mLocationResolver.getFullLocationName(location.getLatitude(), location.getLongitude(), true, locationName ->
                             mLocationResolver.resolveElevation(() -> handler.post(() -> {
-                        mROZmanimCalendar = GeometricTesting.calendar(new GeoLocation(
+                        mROZmanimCalendar = new ROZmanimCalendar(new GeoLocation(
                                 locationName,
                                 location.getLatitude(),
                                 location.getLongitude(),
@@ -167,7 +165,7 @@ public class NextZmanCountdownNotification extends Service {
             }, false);
             // no need to worry about returning null here because the above code will reset everything
         }
-        return GeometricTesting.calendar(mLocationResolver.getRealtimeNotificationData(null, true));
+        return new ROZmanimCalendar(mLocationResolver.getRealtimeNotificationData(null, true));
     }
 
     @Override

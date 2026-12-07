@@ -1,7 +1,5 @@
 package com.ej.rovadiahyosefcalendar.activities;
 
-import com.ej.rovadiahyosefcalendar.classes.handasi.GeometricTesting;
-
 import com.ej.rovadiahyosefcalendar.classes.ElevationSetting;
 import static android.Manifest.permission.ACCESS_COARSE_LOCATION;
 import static android.Manifest.permission.ACCESS_FINE_LOCATION;
@@ -100,7 +98,7 @@ public class MainFragmentManagerActivity extends AppCompatActivity {
     public static String sCurrentTimeZoneID = TimeZone.getDefault().getID();//e.g. "America/New_York"
 
     // KosherJava classes
-    public static ROZmanimCalendar sROZmanimCalendar = GeometricTesting.calendar(new GeoLocation());// avoid NPE
+    public static ROZmanimCalendar sROZmanimCalendar = new ROZmanimCalendar(new GeoLocation());// avoid NPE
     public final static JewishDateInfo sJewishDateInfo = new JewishDateInfo(false);
     public static HebrewDateFormatter sHebrewDateFormatter = new HebrewDateFormatter();
 

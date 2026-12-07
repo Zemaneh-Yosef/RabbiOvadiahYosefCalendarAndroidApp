@@ -194,6 +194,9 @@ public class ROZmanimCalendar extends ZmanimCalendar {
         setRefractionData(refractionData);
     }
 
+    /** When set, builds the calendar {@link #getCopy()} returns, in place of {@link #newInstance}. */
+    public static volatile java.util.function.BiFunction<GeoLocation, RefractionRepository.RefractionData, ROZmanimCalendar> sCopyFactory;
+
     /**
      * A new calendar of this class for a place, with the given data. Subclasses override it so that {@link #getCopy()} (and so
      * every calculation done on another date) stays in the subclass.
@@ -1040,7 +1043,8 @@ public class ROZmanimCalendar extends ZmanimCalendar {
      * @return a copy of this ROZmanimCalendar object
      */
     public ROZmanimCalendar getCopy() {
-        ROZmanimCalendar copy = newInstance(getGeoLocation(), refractionData);
+        java.util.function.BiFunction<GeoLocation, RefractionRepository.RefractionData, ROZmanimCalendar> factory = sCopyFactory;
+        ROZmanimCalendar copy = factory != null ? factory.apply(getGeoLocation(), refractionData) : newInstance(getGeoLocation(), refractionData);
         copy.setUseElevation(isUseElevation());
         copy.setCandleLightingOffset(getCandleLightingOffset());
         copy.setAteretTorahSunsetOffset(getAteretTorahSunsetOffset());
