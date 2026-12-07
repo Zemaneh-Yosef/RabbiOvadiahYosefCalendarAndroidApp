@@ -1,7 +1,5 @@
 package com.ej.rovadiahyosefcalendar.activities;
 
-import com.ej.rovadiahyosefcalendar.classes.handasi.GeometricTesting;
-
 import static android.content.Context.MODE_PRIVATE;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.SHARED_PREF;
 
@@ -52,7 +50,7 @@ public class ZmanimDetailedWidget extends AppWidgetProvider {
         mLocationResolver = new LocationResolver(context, null);
         mSharedPreferences = context.getSharedPreferences(SHARED_PREF, MODE_PRIVATE);
         mSettingsPreferences = PreferenceManager.getDefaultSharedPreferences(context);
-        mROZmanimCalendar = GeometricTesting.calendar(mLocationResolver.getRealtimeNotificationData(null, true));
+        mROZmanimCalendar = new ROZmanimCalendar(mLocationResolver.getRealtimeNotificationData(null, true));
         if (mROZmanimCalendar.getGeoLocation().equals(new GeoLocation())) {
             return;
         }
@@ -282,7 +280,7 @@ public class ZmanimDetailedWidget extends AppWidgetProvider {
             mLocationResolver = new LocationResolver(context, null);
             mSharedPreferences = context.getSharedPreferences(SHARED_PREF, MODE_PRIVATE);
             mSettingsPreferences = PreferenceManager.getDefaultSharedPreferences(context);
-            mROZmanimCalendar = GeometricTesting.calendar(mLocationResolver.getRealtimeNotificationData(null, true));
+            mROZmanimCalendar = new ROZmanimCalendar(mLocationResolver.getRealtimeNotificationData(null, true));
             applyOffsets(mROZmanimCalendar);
             mJewishDateInfo = new JewishDateInfo(mSharedPreferences.getBoolean("inIsrael", false));
         }

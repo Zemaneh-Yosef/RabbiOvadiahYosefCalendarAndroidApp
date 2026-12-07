@@ -1,7 +1,5 @@
 package com.ej.rovadiahyosefcalendar.notifications;
 
-import com.ej.rovadiahyosefcalendar.classes.handasi.GeometricTesting;
-
 import static android.content.Context.ALARM_SERVICE;
 import static android.content.Context.MODE_PRIVATE;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.SHARED_PREF;
@@ -187,7 +185,7 @@ public class DailyNotifications extends BroadcastReceiver implements Consumer<Lo
     }
 
     private ROZmanimCalendar getROZmanimCalendar() {
-        return GeometricTesting.calendar(mLocationResolver.getRealtimeNotificationData(this, false));// we will continue in the accept method
+        return new ROZmanimCalendar(mLocationResolver.getRealtimeNotificationData(this, false));// we will continue in the accept method
     }
 
     /**
@@ -260,7 +258,7 @@ public class DailyNotifications extends BroadcastReceiver implements Consumer<Lo
             }
             String locationName = mLocationResolver.getLocationAsName(location.getLatitude(), location.getLongitude());
             mLocationResolver.resolveElevation(() -> {
-                init(new JewishDateInfo(mSharedPreferences.getBoolean("inIsrael", false)), GeometricTesting.calendar(new GeoLocation(
+                init(new JewishDateInfo(mSharedPreferences.getBoolean("inIsrael", false)), new ROZmanimCalendar(new GeoLocation(
                         locationName,
                         location.getLatitude(),
                         location.getLongitude(),
@@ -272,7 +270,7 @@ public class DailyNotifications extends BroadcastReceiver implements Consumer<Lo
             if (BuildConfig.DEBUG) {
                 mSharedPreferences.edit().putString("debugNotifs", mSharedPreferences.getString("debugNotifs", "") + "location object in DailyNotifications WAS null" + "\n\n").apply();
             }
-            init(new JewishDateInfo(mSharedPreferences.getBoolean("inIsrael", false)), GeometricTesting.calendar(mLocationResolver.getLastKnownGeoLocation()));
+            init(new JewishDateInfo(mSharedPreferences.getBoolean("inIsrael", false)), new ROZmanimCalendar(mLocationResolver.getLastKnownGeoLocation()));
             finishBroadcast();
         }
     }

@@ -446,11 +446,6 @@ public class SettingsActivity extends AppCompatActivity {
                 });
             }
 
-            Preference geometricTesting = findPreference("geometricTesting");
-            if (geometricTesting != null) {
-                geometricTesting.setVisible(BuildConfig.DEBUG);
-            }
-
             Preference debug = findPreference("showNotifDebugLog");
             if (debug != null) {
                 debug.setVisible(BuildConfig.DEBUG);

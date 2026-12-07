@@ -114,7 +114,6 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import com.ej.rovadiahyosefcalendar.R
 import com.ej.rovadiahyosefcalendar.classes.ROZmanimCalendar
-import com.ej.rovadiahyosefcalendar.classes.handasi.GeometricTesting
 import com.kosherjava.zmanim.ZmanimCalendar
 import com.ej.rovadiahyosefcalendar.classes.Utils
 import com.ej.rovadiahyosefcalendar.classes.ZmanimNames
@@ -215,7 +214,7 @@ class HorizonViewActivity : AppCompatActivity() {
         super.onStop()
     }
 
-    private fun newCalendar() = GeometricTesting.calendar(
+    private fun newCalendar() = ROZmanimCalendar(
         GeoLocation(
             MainFragmentManagerActivity.sCurrentLocationName,
             MainFragmentManagerActivity.sLatitude,

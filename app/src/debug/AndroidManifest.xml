@@ -7,5 +7,12 @@
         android:icon="@mipmap/ic_launcher_debug"
         android:label="@string/debug_app_label"
         android:roundIcon="@mipmap/ic_launcher_debug_round"
-        tools:replace="android:icon,android:label,android:roundIcon" />
+        tools:replace="android:icon,android:label,android:roundIcon">
+
+        <!-- the "(Geometric Testing)" setting (classes/handasi, debug builds only), started with the app -->
+        <provider
+            android:name=".classes.handasi.GeometricTesting"
+            android:authorities="${applicationId}.geometrictesting"
+            android:exported="false" />
+    </application>
 </manifest>

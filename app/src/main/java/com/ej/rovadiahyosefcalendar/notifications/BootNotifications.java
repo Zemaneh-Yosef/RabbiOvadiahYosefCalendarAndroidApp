@@ -1,7 +1,5 @@
 package com.ej.rovadiahyosefcalendar.notifications;
 
-import com.ej.rovadiahyosefcalendar.classes.handasi.GeometricTesting;
-
 import static android.Manifest.permission.ACCESS_BACKGROUND_LOCATION;
 import static android.content.Context.ALARM_SERVICE;
 import static android.content.Context.MODE_PRIVATE;
@@ -54,24 +52,24 @@ public class BootNotifications extends BroadcastReceiver {
                         return;
                     }
                     if (location != null) {
-                        setDailyNotifications(context, GeometricTesting.calendar(new GeoLocation(
+                        setDailyNotifications(context, new ROZmanimCalendar(new GeoLocation(
                                 "",// not needed
                                 location.getLatitude(),
                                 location.getLongitude(),
                                 0,// it barely makes a difference on when the notification sends, not worth the network call IMO
                                 mLocationResolver.getZoneID())));
                     } else {
-                        setDailyNotifications(context, GeometricTesting.calendar(mLocationResolver.getLastKnownGeoLocation()));
+                        setDailyNotifications(context, new ROZmanimCalendar(mLocationResolver.getLastKnownGeoLocation()));
                     }
                     finishBroadcast();
                 }
                 , false);
                 if (!geoLocation.equals(new GeoLocation())) {
-                    setDailyNotifications(context, GeometricTesting.calendar(geoLocation));
+                    setDailyNotifications(context, new ROZmanimCalendar(geoLocation));
                     finishBroadcast();
                 }
             } else {
-                setDailyNotifications(context, GeometricTesting.calendar(mLocationResolver.getRealtimeNotificationData(null, false)));
+                setDailyNotifications(context, new ROZmanimCalendar(mLocationResolver.getRealtimeNotificationData(null, false)));
                 finishBroadcast();
             }
 
