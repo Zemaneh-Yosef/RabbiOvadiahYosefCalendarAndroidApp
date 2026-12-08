@@ -182,10 +182,15 @@ object EarthRenderer {
                 textAlign = Paint.Align.CENTER
             }
             val label = if (name.length > 14) name.substring(0, 13) + "…" else name
-            val half = text.measureText(label) / 2
-            // just past the tip, kept inside the picture
-            val lx = (tipX + dx * (half + sizePx / 40f)).coerceIn(half.toDouble() + 2, sizePx - half.toDouble() - 2)
-            val ly = (tipY + dy * sizePx / 18f + text.textSize / 3).coerceIn(text.textSize.toDouble(), sizePx - 4.0)
+            val width = text.measureText(label)
+            val gap = sizePx / 60f
+            // above the tip (below it when the pointer slopes down at all: the line then rises behind it), its near end at the tip, so the line never runs under it
+            text.textAlign = if (dx >= 0) Paint.Align.RIGHT else Paint.Align.LEFT
+            val lx = if (dx >= 0) (tipX + gap).coerceIn(width + 2.0, sizePx - 2.0)
+                     else (tipX - gap).coerceIn(2.0, sizePx - width - 2.0)
+            val ly = if (dy > 0) (tipY + gap + text.textSize * 0.8).coerceAtMost(sizePx - 4.0)
+                     else (tipY - gap).coerceAtLeast(text.textSize.toDouble())
+            text.setShadowLayer(sizePx / 80f, 0f, 0f, Color.BLACK)// readable over the globe
             canvas.drawText(label, lx.toFloat(), ly.toFloat(), text)
         }
     }

@@ -1,6 +1,9 @@
 package com.EJ.ROvadiahYosefCalendar.tile
 
+import androidx.wear.protolayout.DeviceParametersBuilders
+import androidx.wear.protolayout.DimensionBuilders.degrees
 import androidx.wear.protolayout.DimensionBuilders.dp
+import androidx.wear.protolayout.DimensionBuilders.sp
 import androidx.wear.protolayout.DimensionBuilders.expand
 import androidx.wear.protolayout.LayoutElementBuilders
 import androidx.wear.protolayout.ModifiersBuilders
@@ -26,6 +29,13 @@ private const val EARTH_ID = "earth"
 private val REDRAW: Duration = Duration.ofMinutes(10)
 /** The part of the screen's width the picture takes (the globe is [EarthRenderer.GLOBE_IN_IMAGE] of it, with the pointer around it). */
 private const val GLOBE_FRACTION = 0.8f
+/** On a round screen: smaller, to leave the bottom edge for the zman's name and time, written along it. */
+private const val GLOBE_FRACTION_ROUND = 0.72f
+/** On a square screen, a line longer than this is set smaller, so it fits. */
+private const val LONG_LINE = 20
+
+private fun globeFraction(device: DeviceParametersBuilders.DeviceParameters) =
+    if (device.screenShape == DeviceParametersBuilders.SCREEN_SHAPE_ROUND) GLOBE_FRACTION_ROUND else GLOBE_FRACTION
 
 /**
  * A second tile: the Earth above the user's place, lit by the Sun as it is now (the night side dark), and the next zman with a
@@ -37,7 +47,9 @@ class EarthTileService : MainTileService() {
         val (_, next) = getPreviousAndNextZman(applicationContext)
         val nextTime = next?.zman
         val device = requestParams.deviceConfiguration
-        val globeDp = device.screenWidthDp * GLOBE_FRACTION
+        val round = device.screenShape == DeviceParametersBuilders.SCREEN_SHAPE_ROUND
+        val globeDp = device.screenWidthDp * globeFraction(device)
+        val zmanLine = if (next != null && nextTime != null) next.title + "  " + Utils.formatZmanTime(applicationContext, next) else null
         val layout = materialScope(applicationContext, device) {
             val column = LayoutElementBuilders.Column.Builder()
                 .setWidth(expand())
@@ -47,21 +59,46 @@ class EarthTileService : MainTileService() {
                     .setWidth(dp(globeDp))
                     .setHeight(dp(globeDp))
                     .build())
-            if (next != null && nextTime != null) {
-                column.addContent(LayoutElementBuilders.Spacer.Builder().setHeight(dp(4f)).build())
-                    .addContent(text((next.title + "  " + Utils.formatZmanTime(applicationContext, next)).layoutString,
-                        typography = Typography.LABEL_MEDIUM, maxLines = 1, color = colorScheme.onSurface))
-                    .addContent(text(LayoutString(countdownText(Duration.between(Instant.now(), nextTime).coerceAtLeast(Duration.ZERO)),
+            if (zmanLine != null && nextTime != null) {
+                column.addContent(LayoutElementBuilders.Spacer.Builder().setHeight(dp(if (round) 2f else 4f)).build())
+                // on a round screen the name and time go along the bottom edge (below), where a straight line is cut off
+                if (!round) column.addContent(text(zmanLine.layoutString, maxLines = 1, color = colorScheme.onSurface,
+                    typography = if (zmanLine.length > LONG_LINE) Typography.LABEL_SMALL else Typography.LABEL_MEDIUM))
+                column.addContent(text(LayoutString(countdownText(Duration.between(Instant.now(), nextTime).coerceAtLeast(Duration.ZERO)),
                         dynamicCountdown(nextTime), "in 00 h 00 min".asLayoutConstraint()),
                         typography = Typography.BODY_SMALL, color = colorScheme.secondary))
             }
-            LayoutElementBuilders.Box.Builder()
+            val box = LayoutElementBuilders.Box.Builder()
                 .setWidth(expand())
                 .setHeight(expand())
                 .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
                 .setModifiers(ModifiersBuilders.Modifiers.Builder().setClickable(openApp()).build())
-                .addContent(column.build())
-                .build()
+            if (round && zmanLine != null) {
+                // the globe and countdown, kept clear of the curved line
+                box.addContent(LayoutElementBuilders.Box.Builder()
+                    .setWidth(expand())
+                    .setHeight(expand())
+                    .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+                    .setModifiers(ModifiersBuilders.Modifiers.Builder()
+                        .setPadding(ModifiersBuilders.Padding.Builder().setBottom(dp(22f)).build()).build())
+                    .addContent(column.build())
+                    .build())
+                box.addContent(LayoutElementBuilders.Arc.Builder()
+                    .setAnchorAngle(degrees(180f))// the bottom
+                    .setAnchorType(LayoutElementBuilders.ARC_ANCHOR_CENTER)
+                    .setArcDirection(LayoutElementBuilders.ARC_DIRECTION_COUNTER_CLOCKWISE)// left to right along the bottom
+                    .addContent(LayoutElementBuilders.ArcText.Builder()
+                        .setText(zmanLine)
+                        .setArcDirection(LayoutElementBuilders.ARC_DIRECTION_COUNTER_CLOCKWISE)
+                        .setFontStyle(LayoutElementBuilders.FontStyle.Builder()
+                            .setSize(sp(14f))
+                            .setWeight(LayoutElementBuilders.FONT_WEIGHT_MEDIUM)
+                            .setColor(colorScheme.onSurface.prop)
+                            .build())
+                        .build())
+                    .build())
+            } else box.addContent(column.build())
+            box.build()
         }
         // drawn again every few minutes, at the next zman if sooner
         val now = Instant.now()
@@ -80,7 +117,7 @@ class EarthTileService : MainTileService() {
     override fun onTileResourcesRequest(requestParams: RequestBuilders.ResourcesRequest): ListenableFuture<ResourceBuilders.Resources> {
         val geo = LocationResolver.getLastGeoLocation(sharedPref)
         val device = requestParams.deviceConfiguration
-        val sizePx = (device.screenWidthDp * GLOBE_FRACTION * device.screenDensity).toInt().coerceIn(120, 600)
+        val sizePx = (device.screenWidthDp * globeFraction(device) * device.screenDensity).toInt().coerceIn(120, 600)
         val next = getPreviousAndNextZman(applicationContext)[1]
         val now = Instant.now()
         val minutes = next?.zman?.let { Duration.between(now, it).seconds / 60.0 }?.coerceAtLeast(0.0)
