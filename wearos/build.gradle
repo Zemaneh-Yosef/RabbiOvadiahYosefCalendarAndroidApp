@@ -26,6 +26,14 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             shrinkResources true
         }
+        // A release-speed build for testing with the phone's debug build: the phone sends the watch its times only between apps
+        // with the same ID and signing key, so this one takes the phone debug build's ID and the debug key.
+        devRelease {
+            initWith release
+            applicationIdSuffix ".debug"
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['release']
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

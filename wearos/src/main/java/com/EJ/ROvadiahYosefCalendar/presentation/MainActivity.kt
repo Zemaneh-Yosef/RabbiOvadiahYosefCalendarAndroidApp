@@ -92,7 +92,6 @@ import androidx.wear.compose.material.TimeText
 import androidx.wear.compose.material.ToggleChip
 import androidx.wear.compose.material.curvedText
 import androidx.wear.remote.interactions.RemoteActivityHelper
-import androidx.wear.tiles.TileService
 import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
 import com.EJ.ROvadiahYosefCalendar.R
 import com.EJ.ROvadiahYosefCalendar.classes.EnglishDatePickerDialog
@@ -500,7 +499,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onResume() {
-        TileService.getUpdater(applicationContext).requestUpdate(MainTileService::class.java)
+        MainTileService.requestUpdates(applicationContext)
         if (System.currentTimeMillis() - mLastTimeUserWasInApp.time > 120_000) {
             mCurrentDateShown = LocalDate.now()
             sharedPref = getSharedPreferences(SHARED_PREF, MODE_PRIVATE) //sharedPref could be null if the app was not used for a while

@@ -6,7 +6,6 @@ import android.content.SharedPreferences;
 
 import androidx.annotation.NonNull;
 
-import androidx.wear.tiles.TileService;
 
 import com.EJ.ROvadiahYosefCalendar.tile.MainTileService;
 import com.google.android.gms.wearable.MessageEvent;
@@ -51,7 +50,7 @@ public class PreferenceListener extends WearableListenerService {
                     .apply();
         }
         // the tile otherwise keeps the old times until its next zman (the complications refresh every minute)
-        TileService.getUpdater(getApplicationContext()).requestUpdate(MainTileService.class);
+        MainTileService.requestUpdates(getApplicationContext());
     }
 }
 

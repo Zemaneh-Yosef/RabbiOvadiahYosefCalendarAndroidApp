@@ -53,6 +53,16 @@ private val DEFAULT_RING_SPAN: Duration = Duration.ofHours(3)
  */
 open class MainTileService : TileService() {
 
+    companion object {
+        /** New times or settings: both tiles are built again (each tile class is asked on its own). */
+        @JvmStatic
+        fun requestUpdates(context: Context) {
+            val updater = getUpdater(context)
+            updater.requestUpdate(MainTileService::class.java)
+            updater.requestUpdate(EarthTileService::class.java)
+        }
+    }
+
     protected lateinit var sharedPref: SharedPreferences
     private var mROZmanimCalendar = ROZmanimCalendar(GeoLocation(), null)
     private var mJewishDateInfo = JewishDateInfo(false)
