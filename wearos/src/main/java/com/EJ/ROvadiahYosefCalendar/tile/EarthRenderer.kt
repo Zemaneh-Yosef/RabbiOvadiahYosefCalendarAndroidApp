@@ -158,10 +158,10 @@ object EarthRenderer {
             endX = c + x * r
             endY = c - y * r
         }
-        val color = Color.rgb(255, 80, 200)// magenta: apart from the blue sea, the land, the night and the red place
+        val color = Color.rgb(255, 200, 80)// sunlight gold: apart from the blue sea, the night and the red place
         val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = sizePx / 110f
+            strokeWidth = sizePx / 80f
             strokeCap = Paint.Cap.ROUND
             this.color = color
         }
@@ -173,24 +173,35 @@ object EarthRenderer {
         val outR = r + (c - r) * 0.55
         val tipX = c + dx * outR
         val tipY = c + dy * outR
+        val edge = Color.argb(160, 0, 0, 0)// a dark edge, so the gold stands out on the light land too
+        canvas.drawLine(endX.toFloat(), endY.toFloat(), tipX.toFloat(), tipY.toFloat(), Paint(line).apply { this.color = edge; strokeWidth *= 2f })
         canvas.drawLine(endX.toFloat(), endY.toFloat(), tipX.toFloat(), tipY.toFloat(), line)
+        canvas.drawCircle(endX.toFloat(), endY.toFloat(), sizePx / 50f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = edge })
         canvas.drawCircle(endX.toFloat(), endY.toFloat(), sizePx / 70f, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color })
         if (!name.isNullOrEmpty()) {
-            val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = color
-                textSize = sizePx / 17f
-                textAlign = Paint.Align.CENTER
+            val text = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = Color.rgb(110, 70, 0)// dark gold, on the light plate
+                textSize = sizePx / 15f
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             }
-            val label = if (name.length > 14) name.substring(0, 13) + "…" else name
-            val width = text.measureText(label)
             val gap = sizePx / 60f
+            val pad = sizePx / 70f// the background's margin around the text, kept inside the picture too
+            val m = pad + 2.0
+            // cut short so that, even along a flat pointer, it ends before the place in the middle
+            val label = android.text.TextUtils.ellipsize(name, text, (outR - gap - 2 * pad - sizePx / 25.0).toFloat(), android.text.TextUtils.TruncateAt.END).toString()
+            val width = text.measureText(label)
+            val clear = pad / 2 + line.strokeWidth * 1.5f// the plate's edge stays off the line (with its dark edge) at the tip
             // above the tip (below it when the pointer slopes down at all: the line then rises behind it), its near end at the tip, so the line never runs under it
             text.textAlign = if (dx >= 0) Paint.Align.RIGHT else Paint.Align.LEFT
-            val lx = if (dx >= 0) (tipX + gap).coerceIn(width + 2.0, sizePx - 2.0)
-                     else (tipX - gap).coerceIn(2.0, sizePx - width - 2.0)
-            val ly = if (dy > 0) (tipY + gap + text.textSize * 0.8).coerceAtMost(sizePx - 4.0)
-                     else (tipY - gap).coerceAtLeast(text.textSize.toDouble())
-            text.setShadowLayer(sizePx / 80f, 0f, 0f, Color.BLACK)// readable over the globe
+            val lx = if (dx >= 0) (tipX + gap).coerceIn(width + m, sizePx - m)
+                     else (tipX - gap).coerceIn(m, sizePx - width - m)
+            val ly = if (dy > 0) (tipY - text.ascent() + clear).coerceAtMost(sizePx - text.descent() - m)
+                     else (tipY - text.descent() - clear).coerceAtLeast(-text.ascent() + m)
+            // a faded light plate behind the text, so it reads over the land, the sea and the night side alike
+            val left = (if (dx >= 0) lx - width else lx).toFloat()
+            val plate = android.graphics.RectF(left - pad, ly.toFloat() + text.ascent() - pad / 2, left + width + pad, ly.toFloat() + text.descent() + pad / 2)
+            canvas.drawRoundRect(plate, pad, pad, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = Color.argb(210, 255, 244, 214) })
+            canvas.drawRoundRect(plate, pad, pad, Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = sizePx / 160f; this.color = color })
             canvas.drawText(label, lx.toFloat(), ly.toFloat(), text)
         }
     }
