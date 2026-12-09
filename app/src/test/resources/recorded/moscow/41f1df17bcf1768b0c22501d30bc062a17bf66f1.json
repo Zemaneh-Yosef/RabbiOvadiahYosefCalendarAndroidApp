@@ -1,0 +1,1 @@
+{"url":"https://hanetz.royzmanim.com/selfhost/v1/path-profiles?lat=55.7558&lon=37.6173&from=2026-12-01&days=31","status":404,"headers":{"content-type":"application/json"},"body":"{\"error\":\"location is outside the configured regions\"}"}

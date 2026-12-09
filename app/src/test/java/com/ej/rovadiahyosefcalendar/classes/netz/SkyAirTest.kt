@@ -4,6 +4,10 @@ import com.ej.rovadiahyosefcalendar.classes.royzmanim.PathAir
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.PathProfile
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.ProfileLevel
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.SurfaceAir
+import com.ej.rovadiahyosefcalendar.classes.royzmanim.withDataEnvironment
+import com.ej.rovadiahyosefcalendar.classes.testsupport.FakeTransport
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -105,5 +109,30 @@ class SkyAirTest {
         assertEquals(0.4, h.fineShare!!, 1e-9)
         // nothing known: null
         assertTrue(SkyAirClient.hazeOf(0, 3600, null, null, null, null, null, 0) == null)
+    }
+
+    /** Open-Meteo's answers become the haze, asked once per place for a few hours. */
+    @Test
+    fun clientReadsOpenMeteoAndKeepsIt() {
+        val t0 = 1_797_000_000L
+        val times = JSONArray((0 until 72).map { t0 + it * 3600L })
+        fun series(v: Any) = JSONArray((0 until 72).map { v })
+        val transport = FakeTransport { url ->
+            val hourly = JSONObject().put("time", times)
+            if ("boundary_layer_height" in url) hourly.put("boundary_layer_height", series(1234.0))
+            else hourly.put("dust", series(5.0)).put("sea_salt_aerosol", series(JSONObject.NULL)).put("pm10", series(10.0)).put("pm2_5", series(4.0))
+            FakeTransport.response(200, JSONObject().put("hourly", hourly).toString())
+        }
+        withDataEnvironment(transport = transport, now = { t0 * 1000 }) {
+            val at = java.time.Instant.ofEpochSecond(t0 + 30 * 3600)
+            val h = SkyAirClient.at(12.345, 67.891, at)!!
+            assertEquals(1234.0, h.depthM!!, 0.0)
+            assertEquals(0.4, h.fineShare!!, 1e-12)
+            assertEquals(0.5, h.dustShare!!, 1e-12)
+            assertNull(h.seaSaltShare)
+            assertEquals(2, transport.count("latitude=12.30&longitude=67.90"))
+            SkyAirClient.at(12.32, 67.88, at)
+            assertEquals(1, transport.count("/v1/forecast"))
+        }
     }
 }

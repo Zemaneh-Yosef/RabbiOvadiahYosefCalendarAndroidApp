@@ -1,0 +1,72 @@
+[
+ {
+  "slug": "jerusalem-jaffa-rd",
+  "name": "Jerusalem, Jaffa Rd",
+  "lat": 31.7833,
+  "lon": 35.2167,
+  "clock": 1796244594745,
+  "scenarios": {
+   "humid": {
+    "humidity": true,
+    "seaSurface": true
+   },
+   "nohaze": {
+    "haze": false
+   }
+  }
+ },
+ {
+  "slug": "bnei-brak",
+  "name": "Bnei Brak",
+  "lat": 32.083,
+  "lon": 34.833,
+  "clock": 1796244630272,
+  "scenarios": {
+   "humid": {
+    "humidity": true,
+    "seaSurface": true
+   }
+  }
+ },
+ {
+  "slug": "dead-sea-ein-bokek",
+  "name": "Dead Sea, Ein Bokek",
+  "lat": 31.2,
+  "lon": 35.3625,
+  "clock": 1796244765345
+ },
+ {
+  "slug": "lakewood-nj",
+  "name": "Lakewood, NJ",
+  "lat": 40.0821,
+  "lon": -74.2097,
+  "clock": 1796244649174,
+  "scenarios": {
+   "pathdown": {
+    "fail": [
+     "^https://api\\.open-meteo\\.com/v1/forecast\\?latitude=[^&]*,"
+    ]
+   }
+  }
+ },
+ {
+  "slug": "london-stamford-hill",
+  "name": "London, Stamford Hill",
+  "lat": 51.57,
+  "lon": -0.073,
+  "clock": 1796244664773
+ },
+ {
+  "slug": "moscow",
+  "name": "Moscow",
+  "lat": 55.7558,
+  "lon": 37.6173,
+  "clock": 1796244713145,
+  "scenarios": {
+   "humid": {
+    "humidity": true,
+    "seaSurface": true
+   }
+  }
+ }
+]

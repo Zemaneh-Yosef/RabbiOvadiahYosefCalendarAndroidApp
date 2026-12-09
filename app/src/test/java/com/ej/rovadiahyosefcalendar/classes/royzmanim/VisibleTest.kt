@@ -1,0 +1,140 @@
+package com.ej.rovadiahyosefcalendar.classes.royzmanim
+
+import com.ej.rovadiahyosefcalendar.classes.testsupport.Fixtures
+import com.ej.rovadiahyosefcalendar.classes.testsupport.J
+import com.ej.rovadiahyosefcalendar.classes.testsupport.TestAir
+import com.ej.rovadiahyosefcalendar.classes.testsupport.assertClose
+import com.kosherjava.zmanim.util.GeoLocation
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Test
+
+/** Visible sunrise / sunset over horizon sets and plain profiles, thresholds and the refraction view, against the iOS app's fixtures (the website's numbers). */
+class VisibleTest {
+    private val fx = Fixtures.json("astro-visible.json")
+    private val sets: Map<String, HorizonSet> by lazy {
+        mapOf(
+            "point" to HorizonClient.parseSet(Fixtures.obj("horizon-jerusalem.json")),
+            "vantage" to HorizonClient.parseSet(Fixtures.obj("horizon-jerusalem-vantage.json")),
+            "coast" to HorizonClient.parseSet(Fixtures.obj("horizon-telaviv-coast.json")),
+        )
+    }
+    private val places: Map<String, J> by lazy {
+        val m = Fixtures.json("astro-riseset.json")["places"].array.associateBy { it["name"].s }.toMutableMap()
+        m["Tel Aviv"] = fx["tlv"]
+        m
+    }
+
+    private fun options(o: J) = VisibleOptions(
+        limbPoints = o["limbPoints"].dOpt?.toInt() ?: 24, stepSeconds = o["stepSeconds"].dOpt ?: 10.0, maxGapDeg = o["maxGapDeg"].dOpt,
+        inversionCorrection = o["inversionCorrection"].bOpt ?: false, limb = o["limb"].sOpt?.let { Limb.valueOf(it.uppercase()) } ?: Limb.ANY,
+        observerHeightM = o["observerHeightM"].dOpt)
+
+    /** A plain profile of the fixture's points, through the server-horizon parser (a one-point set with just a sunrise). */
+    private fun profileOf(points: J): HorizonProfile {
+        val set = JSONObject().put("points", JSONArray().put(JSONObject().put("lat", 0.0).put("lon", 0.0).put("sunrise", points.arr)))
+        return HorizonClient.parseSet(set).points[0].sunrise!!
+    }
+
+    @Test
+    fun horizonSets() {
+        for (c in fx["cases"].array) {
+            val geo = TestAir.geo(places[c["place"].s]!!)
+            val calc = TestAir.calc(geo, c["air"].s, c["settings"])
+            val set = sets[c["set"].s]!!
+            val d = TestAir.date(c["date"].s)
+            val o = options(c["options"])
+            val what = "${c["set"].s} ${c["air"].s} ${c["date"].s} ${c["options"]} ${c["settings"]}"
+            assertClose(calc.getVisibleSunrise(d, geo, set, o), c["sunrise"].d, 1000.0, "visible ms", "$what sunrise")
+            assertClose(calc.getVisibleSunset(d, geo, set, o), c["sunset"].d, 1000.0, "visible ms", "$what sunset")
+        }
+    }
+
+    @Test
+    fun plainProfiles() {
+        val deadSea = profileOf(fx["deadSeaProfile"])
+        val observed = profileOf(fx["observedProfile"])
+        for (c in fx["plain"].array) {
+            val isDead = c["profile"].s == "deadsea"
+            val geo = TestAir.geo(places[if (isDead) "Dead Sea" else "Jerusalem"]!!)
+            val calc = TestAir.calc(geo, c["air"].s)
+            val d = TestAir.date(c["date"].s)
+            val o = options(c["options"])
+            val profile = if (isDead) deadSea else observed
+            val what = "${c["profile"].s} ${c["air"].s} ${c["date"].s}"
+            assertClose(calc.getVisibleSunrise(d, geo, profile, o), c["sunrise"].d, 1000.0, "visible ms", "$what sunrise")
+            assertClose(calc.getVisibleSunset(d, geo, profile, o), c["sunset"].d, 1000.0, "visible ms", "$what sunset")
+            if (!c["thresholds"].isNull) {
+                val ev = if (isDead) SolarEvent.SUNRISE else SolarEvent.SUNSET
+                val th = calc.getHorizonThresholds(d, geo, profile, ev, o.observerHeightM)
+                compare(th, c["thresholds"], what)
+            }
+        }
+    }
+
+    private fun compare(th: ROYSPACalculator.Thresholds, e: J, what: String) {
+        assertEquals(what, e["azimuthDeg"].array.size, th.azimuthDeg.size)
+        for (k in 0 until minOf(th.azimuthDeg.size, e["azimuthDeg"].array.size)) {
+            assertClose(th.azimuthDeg[k], e["azimuthDeg"][k].d, 1e-9, "threshold deg", "$what az $k")
+            assertClose(th.apparentDeg[k], e["apparentDeg"][k].d, 1e-6, "threshold deg", "$what app $k")
+            assertClose(th.thresholdDeg[k], e["thresholdDeg"][k].d, 1e-6, "threshold deg", "$what thr $k")
+        }
+    }
+
+    @Test
+    fun visibleEventsAndRefractionView() {
+        val geo = TestAir.geo(places["Jerusalem"]!!)
+        val calc = TestAir.calc(geo, "standard")
+        val events = calc.getVisibleEvents(TestAir.date("2026-03-20"), geo, sets["vantage"]!!, SolarEvent.SUNRISE)
+        val expected = fx["events"].array
+        assertEquals(expected.size, events.size)
+        for ((k, pair) in events.zip(expected).withIndex()) {
+            val (got, e) = pair
+            assertClose(got.epochMs, e["epochMs"].d, 1000.0, "visible ms", "event $k")
+            assertEquals(e["lat"].d, got.lat, 0.0)
+            assertEquals(e["lon"].d, got.lon, 0.0)
+            assertEquals(e["height"].d, got.height, 0.0)
+        }
+        val point = sets["point"]!!.points[0]
+        for (v in fx["view"].array) {
+            val c = TestAir.calc(geo, v["air"].s)
+            val d = TestAir.date("2026-03-20")
+            val r = c.getRefractionFor(d, geo, SolarEvent.SUNRISE)
+            for ((k, t) in listOf(-1.0, -0.5, 0.0, 0.3, 2.0, 7.0).withIndex()) assertClose(r.apparentOf(t), v["apparentOf"][k].d, 1e-6, "refraction view deg", "${v["air"].s} app $t")
+            for ((k, a) in listOf(-0.6, -0.2, 0.0, 0.5, 3.0, 8.0).withIndex()) assertClose(r.trueOf(a), v["trueOf"][k].d, 1e-6, "refraction view deg", "${v["air"].s} true $a")
+            for ((k, hd) in listOf(900.0 to 15000.0, 700.0 to 2000.0, 1100.0 to 60000.0).withIndex()) {
+                assertClose(r.elevationOf(hd.first, hd.second), v["elevationOf"][k].d, 1e-6, "refraction view deg", "${v["air"].s} elev $k")
+            }
+            val th = c.getHorizonThresholds(d, geo, point.sunrise!!, SolarEvent.SUNRISE, point.height, point.ground)
+            compare(th, v["thresholds"], "view ${v["air"].s}")
+        }
+    }
+
+    /** The refraction view's ridgeOf reduces a server point exactly as the thresholds do (the horizon view's ridge). */
+    @Test
+    fun ridgeOfMatchesThresholds() {
+        val geo = TestAir.geo(places["Jerusalem"]!!)
+        val d = TestAir.date("2026-03-20")
+        for (setName in listOf("point", "vantage")) {
+            for (p in sets[setName]!!.points) {
+                for (ev in listOf(SolarEvent.SUNRISE, SolarEvent.SUNSET)) {
+                    val profile = p.profile(ev)?.takeIf { it.points.size >= 2 } ?: continue
+                    val c = TestAir.calc(geo, "standard")
+                    val spot = GeoLocation("", p.lat, p.lon, maxOf(0.0, p.height), geo.zoneId)
+                    val view = c.getRefractionFor(d, spot, ev, p.height, p.ground)
+                    val th = c.getHorizonThresholds(d, spot, profile, ev, p.height, p.ground)
+                    fun norm(az: Double) = ((az % 360) + 360) % 360
+                    val ordered = profile.points.withIndex().sortedWith(compareBy({ norm(it.value.azimuthDeg) }, { it.index }))
+                    assertEquals(ordered.size, th.apparentDeg.size)
+                    for ((k, e) in ordered.withIndex()) {
+                        val pt = e.value as? DemHorizonPoint ?: continue
+                        assertClose(view.ridgeOf(pt), th.apparentDeg[k], 1e-9, "ridge deg", "$setName $ev az ${pt.azimuthDeg}")
+                    }
+                }
+            }
+        }
+        assertFalse(TestAir.calc(geo, "standard").getRefractionFor(d, geo, SolarEvent.SUNRISE).provided)
+    }
+}

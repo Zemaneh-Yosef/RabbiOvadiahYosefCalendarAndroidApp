@@ -134,4 +134,20 @@ class PhysicalSkyTest {
         val sky = rgb(PhysicalSky.display(0.26, 0.275, 1_000.0, 1_000.0))
         assertTrue("sky ${sky.toList()}", sky[2] - sky[0] > 30)
     }
+
+    /** The grid the Netz screen draws (24 columns, a phone's shape), timed once the air's tables are built. */
+    @Test
+    fun renderTiming() {
+        val air = SkyAir(0.2, 50.0, 12.0)
+        val moon = PhysicalSky.Moon(20.0, 200.0, 60.0)
+        var t = System.nanoTime()
+        val s = PhysicalSky(-3.0, 95.0, air, 30.0, 0.01, 2026, moon)
+        val tables = (System.nanoTime() - t) / 1e6
+        t = System.nanoTime()
+        val im = s.render(24, 52, 1179, 2556, 95.0, 0.0, 0.82f, 30.0)
+        val frame = (System.nanoTime() - t) / 1e6
+        assertEquals(24 * 52, im.argb.size)
+        assertTrue(im.argb.all { (it ushr 24) == 0xff })
+        println(String.format("PhysicalSky: tables %.0f ms, 24 x 52 frame %.0f ms", tables, frame))
+    }
 }
