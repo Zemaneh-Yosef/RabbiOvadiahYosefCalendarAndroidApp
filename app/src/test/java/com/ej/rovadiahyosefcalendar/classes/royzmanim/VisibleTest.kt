@@ -9,6 +9,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Visible sunrise / sunset over horizon sets and plain profiles, thresholds and the refraction view, against the iOS app's fixtures (the website's numbers). */
@@ -110,6 +112,44 @@ class VisibleTest {
             val th = c.getHorizonThresholds(d, geo, point.sunrise!!, SolarEvent.SUNRISE, point.height, point.ground)
             compare(th, v["thresholds"], "view ${v["air"].s}")
         }
+    }
+
+    /**
+     * The rays of a visible sunrise are shared out among the cores, each with its own copy of the air: the thresholds, and so
+     * the times, are exactly those of one core.
+     */
+    @Test
+    fun thresholdsAreTheSameOnAnyNumberOfCores() {
+        val geo = TestAir.geo(places["Jerusalem"]!!)
+        val d = TestAir.date("2026-03-20")
+        var traced = 0
+        for (air in listOf("inversion", "warmPath", "standard")) for (setName in listOf("vantage", "coast")) for (p in sets[setName]!!.points) {
+            val profile = p.sunrise?.takeIf { it.points.size >= 2 } ?: continue
+            val spot = GeoLocation("", p.lat, p.lon, maxOf(0.0, p.height), geo.zoneId)
+            val one = TestAir.calc(geo, air).apply { parallelism = 1 }.getHorizonThresholds(d, spot, profile, SolarEvent.SUNRISE, p.height, p.ground)
+            val many = TestAir.calc(geo, air).apply { parallelism = 6 }.getHorizonThresholds(d, spot, profile, SolarEvent.SUNRISE, p.height, p.ground)
+            val what = "$air $setName ${p.lat},${p.lon}"
+            assertTrue(what, one.azimuthDeg.contentEquals(many.azimuthDeg))
+            assertTrue(what, one.apparentDeg.contentEquals(many.apparentDeg))
+            assertTrue(what, one.thresholdDeg.contentEquals(many.thresholdDeg))
+            traced++
+        }
+        assertTrue(traced > 3)
+        val events1 = TestAir.calc(geo, "inversion").apply { parallelism = 1 }.getVisibleEvents(d, geo, sets["vantage"]!!, SolarEvent.SUNRISE)
+        val events6 = TestAir.calc(geo, "inversion").apply { parallelism = 6 }.getVisibleEvents(d, geo, sets["vantage"]!!, SolarEvent.SUNRISE)
+        assertEquals(events1.map { it.epochMs }, events6.map { it.epochMs })
+    }
+
+    /** A path air's copies (for the other cores) answer exactly as it does. */
+    @Test
+    fun pathAirSiblingsAnswerTheSame() {
+        val p = Fixtures.json("astro-primitives.json")["paths"].array.first { it["name"].s == "inversion" }
+        val m = Refraction.createPathAtmosphere(ServerPathAtmosphere.parseProfiles(p["profiles"].arr), null)
+        assertSame(m, m.sibling(0))
+        val s = m.sibling(2)!!
+        assertSame(s, m.sibling(2))
+        for (fl in listOf(0.0, 50.0, 300.0)) assertEquals(m.seaHorizon(800.0, 6371008.8, fl), s.seaHorizon(800.0, 6371008.8, fl), 0.0)
+        assertEquals(m.refraction(800.0, 0.2, 6371008.8, 0.0), s.refraction(800.0, 0.2, 6371008.8, 0.0), 0.0)
     }
 
     /** The refraction view's ridgeOf reduces a server point exactly as the thresholds do (the horizon view's ridge). */

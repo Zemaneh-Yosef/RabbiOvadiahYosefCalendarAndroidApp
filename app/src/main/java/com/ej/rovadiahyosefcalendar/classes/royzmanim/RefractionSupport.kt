@@ -157,7 +157,12 @@ object RefractionSupport {
 
     private val visibleCache = ROYSPACalculator.lru<String, Double>(512)
     private val pending = HashSet<String>()
-    private val visibleExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "visible-sunrise").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+    /**
+     * The visible sunrise is what the app is for: its thread is a step above normal (Java 6: Android nice -2), ahead of the
+     * Netz screen's pictures (low priority, see Visuals) and the app's other background work, and still below the screen's
+     * drawing (Android runs the foreground app's UI and render threads at nice -10), so it never makes the screen stutter.
+     */
+    private val visibleExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "visible-sunrise").apply { isDaemon = true; priority = Thread.NORM_PRIORITY + 1 } }
 
     /**
      * Visible sunrise over the terrain (epoch ms) for a date: the cached value; NaN when there is no horizon or the Sun is not

@@ -112,6 +112,12 @@ interface Medium {
     fun maxCurvature(zLo: Double, zHi: Double): Double? = null
     fun trapLimit(ho: Double, aDeg: Double, R: Double): Double? = null
     val hasHeightAt: Boolean get() = false
+    /**
+     * A medium that gives exactly this one's answers and can be used on another thread at the same time (its own scratch
+     * space and tables), so the work can be shared out among the cores; [i] 0 is this medium itself, and each [i] is made once
+     * and kept. Null: none (the work stays on one thread).
+     */
+    fun sibling(i: Int): Medium? = null
 }
 
 object Refraction {
@@ -694,7 +700,10 @@ object Refraction {
     fun createPathAtmosphere(profiles: List<PathProfile>, key: String?, surfaceLayer: Boolean = true, humidity: Boolean = false, latitudeDeg: Double = Double.NaN): Medium =
         PathMedium(profiles, key, surfaceLayer, humidity, latitudeDeg)
 
-    private class PathMedium(profiles: List<PathProfile>, key: String?, surfaceLayer: Boolean, humidity: Boolean, latitudeDeg: Double) : Medium {
+    private class PathMedium(
+        private val profiles: List<PathProfile>, private val givenKey: String?, private val surfaceLayer: Boolean,
+        private val humidity: Boolean, private val latitudeDeg: Double,
+    ) : Medium {
         private val sorted = profiles.sortedBy { it.distanceKm }
         private val ds = DoubleArray(sorted.size) { sorted[it].distanceKm * 1000 }
         private val tabs = sorted.map { buildColumn(it, surfaceLayer, humidity, latitudeDeg) }
@@ -713,7 +722,7 @@ object Refraction {
             if (sorted.isEmpty()) throw IllegalArgumentException("No path profiles")
         }
 
-        override val key: String = (key ?: ("path|" + hashString(sorted.toString()))) + (if (surfaceLayer) "|sl" else "") + (if (moist) "|h" else "") +
+        override val key: String = (givenKey ?: ("path|" + hashString(sorted.toString()))) + (if (surfaceLayer) "|sl" else "") + (if (moist) "|h" else "") +
             (if (latitudeDeg.isFinite()) String.format(java.util.Locale.ROOT, "|lat%.2f", latitudeDeg) else "")
 
         private fun fieldAt(z: Double, d: Double) {
@@ -781,6 +790,17 @@ object Refraction {
         }
 
         private fun near(z: Double): DoubleArray { val o = DoubleArray(2); columnInto(tabs[0], z, o, 0); return o }
+
+        /** Siblings 1, 2, ...: the same air built again, so each has its own scratch arrays and lazily filled tables. */
+        private val siblings = ArrayList<Medium>()
+
+        override fun sibling(i: Int): Medium {
+            if (i == 0) return this
+            synchronized(siblings) {
+                while (siblings.size < i) siblings.add(PathMedium(profiles, givenKey, surfaceLayer, humidity, latitudeDeg))
+                return siblings[i - 1]
+            }
+        }
 
         @Synchronized override fun nm1(h: Double) = near(h)[0]
         @Synchronized override fun dndh(h: Double) = near(h)[1]

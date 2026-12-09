@@ -1,6 +1,7 @@
 package com.ej.rovadiahyosefcalendar.classes.royzmanim
 
 import android.util.Log
+import com.ej.rovadiahyosefcalendar.classes.Calculations
 import com.kosherjava.zmanim.util.AstronomicalCalculator
 import com.kosherjava.zmanim.util.GeoLocation
 import java.time.Instant
@@ -69,6 +70,8 @@ class ROYSPACalculator @JvmOverloads constructor(
     private var seaSurfaceLayer = false
     private var humidity = false
     private var terrainRays = true
+    /** The cores a visible sunrise's rays are shared out among (1: this thread only; the result is the same). */
+    @Volatile var parallelism: Int = Runtime.getRuntime().availableProcessors()
     private var terrainImages = Refraction.ImageSearch.OFF
     private var earlySunImages = false
     private var applyDeltaT = true
@@ -799,25 +802,33 @@ class ROYSPACalculator @JvmOverloads constructor(
 
     private fun computeThresholds(profile: HorizonProfile, atm: Medium, ho: Double, floorM: Double, R: Double, scale: Double): Thresholds {
         val seaAlt = atm.seaHorizon(ho, R, floorM)
+        fun floorOf(p: DemHorizonPoint) = p.floorM?.takeIf { it.isFinite() } ?: floorM
+        // Each DEM point's ridge, and the sea horizon over each floor the points have, is a ray traced through the air: most of
+        // a visible sunrise's time. They are shared out among the cores (each core with its own copy of the air, which gives
+        // exactly its answers: Medium.sibling), so the result is the same as on one.
+        val floors = profile.points.mapNotNull { (it as? DemHorizonPoint)?.let(::floorOf) }.distinct().filter { it != floorM }
         val seaAlts = HashMap<Double, Double>()
         seaAlts[floorM] = seaAlt
-        fun seaAltOver(fl: Double) = seaAlts.getOrPut(fl) { atm.seaHorizon(ho, R, fl) }
-        class P(val az: Double, val app: Double)
-        val pts = profile.points.map { p ->
-            var sea = seaAlt
-            val app = when (p) {
+        val floorSeas = onCores(floors.size, atm) { m, i -> m.seaHorizon(ho, R, floors[i]) }
+        for (i in floors.indices) seaAlts[floors[i]] = floorSeas[i]
+        val points = profile.points
+        val apps = onCores(points.size, atm) { m, i ->
+            when (val p = points[i]) {
                 is ObservedHorizonPoint -> p.elevationDeg
                 is DemHorizonPoint -> {
-                    val fl = p.floorM?.takeIf { it.isFinite() } ?: floorM
-                    sea = seaAltOver(fl)
-                    fun elevation(hm: Double, dm: Double) = if (terrainRays) Refraction.terrainElevation(atm, ho, hm, dm, R, fl, terrainImages)
-                    else Refraction.geometricElevation(ho, hm, dm, R) + Refraction.terrestrialRefraction(atm, ho, hm, kotlin.math.hypot(dm, (R + hm) * cos(dm / R) - (R + ho)))
+                    val fl = floorOf(p)
+                    fun elevation(hm: Double, dm: Double) = if (terrainRays) Refraction.terrainElevation(m, ho, hm, dm, R, fl, terrainImages)
+                    else Refraction.geometricElevation(ho, hm, dm, R) + Refraction.terrestrialRefraction(m, ho, hm, kotlin.math.hypot(dm, (R + hm) * cos(dm / R) - (R + ho)))
                     var a = elevation(p.heightM, p.distanceKm * 1000)
                     for (alt in p.alternates) a = max(a, elevation(alt[1], alt[0] * 1000))
                     a
                 }
             }
-            P(((p.azimuthDeg % 360) + 360) % 360, max(app, sea))
+        }
+        class P(val az: Double, val app: Double)
+        val pts = points.mapIndexed { i, p ->
+            val sea = if (p is DemHorizonPoint) seaAlts.getValue(floorOf(p)) else seaAlt
+            P(((p.azimuthDeg % 360) + 360) % 360, max(apps[i], sea))
         }.sortedBy { it.az }
         require(pts.size >= 2) { "Horizon profile needs at least two points" }
         val maxApp = pts.maxOf { it.app }
@@ -861,6 +872,23 @@ class ROYSPACalculator @JvmOverloads constructor(
             return min(t, la[k])
         }
         return Thresholds(DoubleArray(pts.size) { pts[it].az }, DoubleArray(pts.size) { pts[it].app }, DoubleArray(pts.size) { threshold(pts[it].app) })
+    }
+
+    /**
+     * [work] for 0 until [n], shared out in contiguous runs among up to [parallelism] cores of the [Calculations] pool, each run
+     * with its own copy of [atm] ([Medium.sibling]); on this thread with [atm] itself when the medium has no copies or there is
+     * one item. The results in order, the same either way.
+     */
+    private fun <T> onCores(n: Int, atm: Medium, work: (Medium, Int) -> T): List<T> {
+        val k = if (n < 2 || atm.sibling(1) == null) 1 else min(n, min(parallelism, Calculations.pool.size))
+        if (k <= 1) return List(n) { work(atm, it) }
+        val out = arrayOfNulls<Any?>(n)
+        Calculations.pool.parallelFor(k) { c ->
+            val m = atm.sibling(c)!!
+            for (i in n * c / k until n * (c + 1) / k) out[i] = work(m, i)
+        }
+        @Suppress("UNCHECKED_CAST")
+        return out.toList() as List<T>
     }
 
     /** Refraction versus apparent altitude from the sea horizon up, every 0.1 deg, refined near the horizon. */
