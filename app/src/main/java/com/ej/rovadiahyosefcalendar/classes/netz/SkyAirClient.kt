@@ -4,6 +4,7 @@ import com.ej.rovadiahyosefcalendar.classes.royzmanim.WeatherHttp
 import org.json.JSONObject
 import java.time.Instant
 import java.util.Locale
+import java.util.concurrent.CompletableFuture
 import kotlin.math.max
 
 /**
@@ -35,6 +36,8 @@ object SkyAirClient {
 
     private class Entry(val at: Long, val blh: Hourly?, val aq: Hourly?)
     private val cache = HashMap<String, Entry>()
+    /** the places being fetched right now (another caller for one waits for it) */
+    private val loading = HashMap<String, CompletableFuture<Entry>>()
 
     private fun f2(x: Double) = String.format(Locale.ROOT, "%.2f", x)
 
@@ -48,24 +51,41 @@ object SkyAirClient {
 
     private fun fetch(lat: Double, lon: Double): Entry {
         val q = "latitude=${f2(lat)}&longitude=${f2(lon)}&past_days=1&forecast_days=3&timeformat=unixtime&timezone=GMT"
-        val blh = try {
-            hourly(WeatherHttp.getOpenMeteo("$FORECAST_URL?$q&hourly=boundary_layer_height") as JSONObject, listOf("boundary_layer_height"))
-        } catch (e: Exception) { null }
         val aqVars = listOf("dust", "sea_salt_aerosol", "pm10", "pm2_5")
+        // the two forecasts at once
+        val blh = CompletableFuture.supplyAsync {
+            try {
+                hourly(WeatherHttp.getOpenMeteo("$FORECAST_URL?$q&hourly=boundary_layer_height") as JSONObject, listOf("boundary_layer_height"))
+            } catch (e: Exception) { null }
+        }
         val aq = try {
             hourly(WeatherHttp.getOpenMeteo("$AQ_URL?$q&hourly=${aqVars.joinToString(",")}") as JSONObject, aqVars)
         } catch (e: Exception) { null }
-        return Entry(System.currentTimeMillis(), blh, aq)
+        return Entry(System.currentTimeMillis(), blh.join(), aq)
     }
 
     /** The haze at a place at an instant (blocking: call off the main thread), or null when nothing is known. */
     @JvmStatic
     fun at(lat: Double, lon: Double, instant: Instant): Haze? {
         val key = "${f2(Math.round(lat * 10) / 10.0)},${f2(Math.round(lon * 10) / 10.0)}"
-        val e = synchronized(cache) { cache[key]?.takeIf { System.currentTimeMillis() - it.at < KEEP_MS } }
-            ?: fetch(Math.round(lat * 10) / 10.0, Math.round(lon * 10) / 10.0).also { synchronized(cache) { cache[key] = it } }
-        val s = instant.epochSecond
-        return haze(e.blh, e.aq, s)
+        var mine = false
+        val pending = synchronized(cache) {
+            cache[key]?.takeIf { System.currentTimeMillis() - it.at < KEEP_MS }?.let { return haze(it.blh, it.aq, instant.epochSecond) }
+            loading.getOrPut(key) { mine = true; CompletableFuture() }
+        }
+        if (mine) {
+            val e = fetch(Math.round(lat * 10) / 10.0, Math.round(lon * 10) / 10.0)
+            synchronized(cache) { cache[key] = e; loading.remove(key) }
+            pending.complete(e)
+        }
+        val e = pending.join()
+        return haze(e.blh, e.aq, instant.epochSecond)
+    }
+
+    /** Starts fetching a place's forecasts (if not kept already) on a background thread, so that [at] finds them when asked. */
+    @JvmStatic
+    fun prefetch(lat: Double, lon: Double) {
+        CompletableFuture.runAsync { try { at(lat, lon, Instant.now()) } catch (e: Exception) { } }
     }
 
     private fun haze(blh: Hourly?, aq: Hourly?, s: Long): Haze? {
