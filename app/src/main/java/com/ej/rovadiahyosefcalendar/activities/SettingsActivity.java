@@ -4,7 +4,6 @@ import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivit
 
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
@@ -30,6 +29,7 @@ import androidx.preference.Preference;
 import androidx.preference.PreferenceFragmentCompat;
 import androidx.preference.PreferenceManager;
 
+import com.ej.rovadiahyosefcalendar.classes.DeveloperEmail;
 import com.ej.rovadiahyosefcalendar.classes.Utils;
 import com.ej.rovadiahyosefcalendar.BuildConfig;
 import com.ej.rovadiahyosefcalendar.R;
@@ -375,22 +375,9 @@ public class SettingsActivity extends AppCompatActivity {
             }
 
             Preference contactUsPref = findPreference(getResources().getString(R.string.contact_header));
-            PackageManager packageManager = requireActivity().getPackageManager();
             if (contactUsPref != null) {
                 contactUsPref.setOnPreferenceClickListener(v -> {
-                    Intent email = new Intent(Intent.ACTION_SENDTO);
-                    email.setData(Uri.parse("mailto:"));
-                    email.putExtra(Intent.EXTRA_CC, new String[]{"neimmaor@gmail.com"});
-                    email.putExtra(Intent.EXTRA_EMAIL, new String[]{"elyahujacobi@gmail.com"}); //developer's email
-                    email.putExtra(Intent.EXTRA_SUBJECT,"Zemaneh Yosef (Android)"); //Email's Subject
-                    email.putExtra(Intent.EXTRA_TEXT,""); //Email's Greeting text
-
-                    if (packageManager.resolveActivity(email,0) != null) { // there is an activity that can handle it
-                        startActivity(email);
-                    } else {
-                        Toast.makeText(getContext(), R.string.No_email_app_error, Toast.LENGTH_SHORT)
-                            .show();
-                    }
+                    DeveloperEmail.compose(requireContext(), DeveloperEmail.SUBJECT, "");
                     return false;
                 });
             }
@@ -442,6 +429,14 @@ public class SettingsActivity extends AppCompatActivity {
                             .edit()
                             .putBoolean("inIsrael", (Boolean) newValue)
                             .apply();
+                    return false;
+                });
+            }
+
+            Preference appLog = findPreference("appLog");
+            if (appLog != null) {
+                appLog.setOnPreferenceClickListener(v -> {
+                    startActivity(new Intent(getContext(), ShowErrorActivity.class).putExtra("isAppLog", true));
                     return false;
                 });
             }

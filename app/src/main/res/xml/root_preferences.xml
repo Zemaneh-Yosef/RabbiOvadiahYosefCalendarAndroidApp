@@ -291,6 +291,13 @@
             app:allowDividerBelow="false" />
 
         <com.ej.rovadiahyosefcalendar.classes.CustomPreferenceView
+            android:key="appLog"
+            android:summary="@string/app_log_summary"
+            android:title="@string/app_log"
+            app:allowDividerAbove="false"
+            app:allowDividerBelow="false" />
+
+        <com.ej.rovadiahyosefcalendar.classes.CustomPreferenceView
             android:key="showNotifDebugLog"
             android:summary="Click here to see the debug log of the notifications."
             android:title="Show Notification Debug Log"

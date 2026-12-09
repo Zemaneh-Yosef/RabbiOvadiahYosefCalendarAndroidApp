@@ -595,4 +595,9 @@
     <string name="horizon_marker_clear">Clear the mark</string>
     <string name="horizon_eye">Eye above the vantage point</string>
     <string name="horizon_eye_note">The eye is %1$s higher than the calendar\'s vantage point: the picture and the Sun move with it, the calendar\'s times don\'t.</string>
+    <string name="app_log">App log</string>
+    <string name="app_log_summary">What the app recorded recently (such as how long the Netz picture took to draw), to send to the developers</string>
+    <string name="app_log_tags_shown">Show… (%1$d of %2$d lines)</string>
+    <string name="app_log_choose_tags">Show these tags</string>
+    <string name="app_log_app_tags">The app\'s only</string>
 </resources>

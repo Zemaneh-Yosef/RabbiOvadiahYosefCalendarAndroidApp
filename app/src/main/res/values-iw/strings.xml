@@ -818,4 +818,9 @@
     <string name="horizon_marker_clear">ניקוי הסימון</string>
     <string name="horizon_eye">גובה העין מעל נקודת התצפית</string>
     <string name="horizon_eye_note">העין גבוהה ב־%1$s מנקודת התצפית של הלוח: התמונה והשמש זזות איתה, זמני הלוח לא.</string>
+    <string name="app_log">יומן האפליקציה</string>
+    <string name="app_log_summary">מה שהאפליקציה רשמה לאחרונה (כמו כמה זמן לקח לצייר את תמונת הנץ), לשליחה למפתחים</string>
+    <string name="app_log_tags_shown">הצג… (%1$d מתוך %2$d שורות)</string>
+    <string name="app_log_choose_tags">הצג את התגים האלה</string>
+    <string name="app_log_app_tags">של האפליקציה בלבד</string>
 </resources>
