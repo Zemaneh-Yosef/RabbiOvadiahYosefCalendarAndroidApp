@@ -1,0 +1,100 @@
+name: CI
+
+# Unit tests on every push and pull request; a debug build of the phone and watch apps
+# on every push to master (kept as a workflow artifact).
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  clock-reads:
+    name: No direct clock reads
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: .github/scripts/check-clock-reads.sh
+
+  test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # MAPS_API_KEY lives in local.properties, which is not in git: CI builds with a placeholder,
+      # so the map screen shows no tiles in these builds.
+      - name: Write local.properties
+        run: echo "MAPS_API_KEY=ci-placeholder" > local.properties
+
+      - name: Run unit tests
+        run: ./gradlew --stacktrace :app:testDebugUnitTest
+
+      - name: Publish test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-report
+          path: app/build/reports/tests/
+          if-no-files-found: ignore
+
+      - name: Test summary
+        if: always()
+        uses: mikepenz/action-junit-report@v5
+        with:
+          report_paths: app/build/test-results/**/*.xml
+          check_name: Android unit tests
+          annotate_only: true
+
+  nightly:
+    name: Debug build
+    needs: test
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Write local.properties
+        run: echo "MAPS_API_KEY=ci-placeholder" > local.properties
+
+      - name: Build debug APKs
+        run: ./gradlew --stacktrace :app:assembleDebug :wearos:assembleDebug
+
+      - name: Name the build
+        id: meta
+        run: echo "name=nightly-$(date -u +%Y%m%d)-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.name }}
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            wearos/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 90
