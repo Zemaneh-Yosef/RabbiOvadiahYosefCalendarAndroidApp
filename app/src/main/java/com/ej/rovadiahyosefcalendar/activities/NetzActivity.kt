@@ -458,14 +458,39 @@ class NetzActivity : AppCompatActivity() {
             var image by remember { mutableStateOf<ImageBitmap?>(null) }
             LaunchedEffect(view) {
                 if (view == null) { panorama = null; image = null; return@LaunchedEffect }
+                // only the air changed (its data came in): the same terrain, its haze redrawn, in a few milliseconds
+                val old = panorama
+                if (old != null && old.complete && !old.preview && old.view != view && old.view.copy(air = view.air) == view) {
+                    val retinted = withContext(Dispatchers.Default) {
+                        val t0 = SystemClock.elapsedRealtime()
+                        PanoramaRenderer.retint(old, view.air)?.also {
+                            it.bitmap
+                            Log.i("NetzPanorama", "panorama ${view.width}x${view.height}: new air, retinted in ${SystemClock.elapsedRealtime() - t0} ms")
+                        }
+                    }
+                    if (retinted != null) {
+                        image = retinted.bitmap.asImageBitmap()
+                        panorama = retinted
+                        return@LaunchedEffect
+                    }
+                }
                 if (panorama?.view != view) { panorama = null; image = null }
                 // offline with nothing cached: no terrain or Sun, and try again now and then. A picture drawn partly from AWS
                 // heights (the server slow or unreachable) is shown, then redrawn a few times so it becomes the server's terrain.
                 // a fresh TerrainTiles per attempt: it gives up on a host for its lifetime once it looks unreachable
                 suspend fun renderOnce(preview: Boolean): Panorama? = try {
                     withContext(Dispatchers.IO) {
+                        val t0 = SystemClock.elapsedRealtime()
                         PanoramaRenderer.render(TerrainTiles(cacheDir, terrainKey = view.terrainKey), view, preview) { !isActive }
-                            ?.also { it.bitmap } // its bitmap made here, off the main thread
+                            ?.also { p ->
+                                val t1 = SystemClock.elapsedRealtime()
+                                p.bitmap // its bitmap made here, off the main thread
+                                val tt = p.times
+                                Log.i("NetzPanorama", "panorama ${view.width}x${view.height}" + (if (preview) " (preview)" else "") +
+                                    ": render ${t1 - t0} ms" + (if (tt == null) "" else " (columns ${tt.columnsMs} ms on ${tt.cores} cores, " +
+                                        "tiles ${tt.tilesMs} ms for ${tt.heightTiles} height + ${tt.imageryTiles} imagery)") +
+                                    ", bitmap ${SystemClock.elapsedRealtime() - t1} ms" + (if (p.complete) "" else ", incomplete"))
+                            }
                     }
                 } catch (e: CancellationException) {
                     throw e// the screen was left: not a failure

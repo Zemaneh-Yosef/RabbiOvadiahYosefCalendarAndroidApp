@@ -16,6 +16,7 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
+import java.util.stream.IntStream
 
 /**
  * What to look at. eyeM: eye height above sea level, or null = ground height under (lat, lon) + 1.7 m. horizon: the server's
@@ -35,8 +36,18 @@ data class PanoramaView(
     val air: SkyAir = SkyAir.TYPICAL,
 )
 
+/**
+ * The terrain spans a render painted, so the haze can be redrawn for other air ([PanoramaRenderer.retint]): per column, bottom
+ * to top as painted, (top row, unhazed colour, sample index) in [data], column x's from [start][x] until [start][x + 1]
+ * (counted in spans); [dist]: the samples' distances (m).
+ */
+class Spans internal constructor(internal val data: IntArray, internal val start: IntArray, internal val dist: DoubleArray)
+
 /** A pixel position in a [Panorama] (px from its top-left corner). */
 data class ScreenPoint(val x: Float, val y: Float)
+
+/** Where a render's time went (ms), for the log: tracing the columns (both passes) and getting the tiles (disk or network). */
+data class RenderTimes(val columnsMs: Long, val tilesMs: Long, val heightTiles: Int, val imageryTiles: Int, val cores: Int)
 
 /**
  * A rendered terrain skyline plus the pinhole projection it was drawn with, so the caller can place
@@ -52,6 +63,9 @@ class Panorama(
     val complete: Boolean = true,
     /** A quick rough picture (see [PanoramaRenderer.render]), shown until the real one is ready. */
     val preview: Boolean = false,
+    val times: RenderTimes? = null,
+    /** What [PanoramaRenderer.retint] needs to redraw the haze for other air without tracing again (null: not kept). */
+    val spans: Spans? = null,
 ) {
     private val f = (view.width / 2.0) / tan(Math.toRadians(view.hFovDeg) / 2)
 
@@ -117,17 +131,24 @@ object PanoramaRenderer {
     private const val PREVIEW_ZOOM = 10
     /** The coarsest height zoom at the deciding ridge (z12: ~30 m pixels at 30 deg, the 1-arc-second data's spacing). */
     private const val RIDGE_ZOOM = 12
+    /** Bands of columns per core in a render (see inBands). */
+    private const val BANDS_PER_CORE = 4
     /** The ridge band starts this fraction of the nearest ridge point's distance out. */
     private const val RIDGE_BAND = 0.85
 
     /**
      * Null when no terrain could be had (offline, nothing cached) or when cancelled. [preview]: a quick rough picture to show
      * while the real one downloads: heights no finer than [PREVIEW_ZOOM] (a few dozen tiles), no satellite imagery.
+     * [parallelism]: the cores the columns are shared out among (1: one thread, as a check that the picture is the same).
      */
-    fun render(tiles: TerrainTiles, view: PanoramaView, preview: Boolean = false, isCancelled: () -> Boolean = { false }): Panorama? {
+    fun render(
+        tiles: TerrainTiles, view: PanoramaView, preview: Boolean = false,
+        parallelism: Int = Runtime.getRuntime().availableProcessors(), isCancelled: () -> Boolean = { false },
+    ): Panorama? {
         val w = view.width
         val h = view.height
         if (w <= 0 || h <= 0) return null
+        val t0 = System.nanoTime() // clock-read-ok: a duration, for the log
 
         val lat0 = Math.toRadians(view.lat)
         val lon0 = Math.toRadians(view.lon)
@@ -187,7 +208,8 @@ object PanoramaRenderer {
             reach?.nearM(azDeg)?.let { ridgeFrom[x] = sampleAt(dist, it * RIDGE_BAND) }
         }
 
-        // Pass 1: geometry only, to learn which tiles the rays touch.
+        // Pass 1: geometry only, to learn which tiles the rays touch. The columns are independent: they are shared out among the
+        // cores in bands, each with its own ray and its own sets, merged after.
         val demSet = HashSet<Long>()
         val imgSet = HashSet<Long>()
         if (view.eyeM == null) {
@@ -195,43 +217,51 @@ object PanoramaRenderer {
             val m = 1 shl 14
             demSet.add(tk(14, (ray.xf * m).toInt(), (ray.yf * m).toInt()))
         }
-        for (x in 0 until w) {
-            if (isCancelled()) return null
-            val u = (x + 0.5 - w / 2.0) / f
-            val az = headingR + atan(u)
-            val sa = sin(az)
-            val ca = cos(az)
-            var lastH = Long.MIN_VALUE
-            var lastI = Long.MIN_VALUE
-            for (i in 0 until samples[x]) {
-                ray.step(sa, ca, sinD[i], cosD[i])
-                val zh = if (i >= ridgeFrom[x]) zRidge[i] else zH[i]
-                val mh = 1 shl zh
-                val pxh = ray.xf * mh * 256.0
-                val pyh = ray.yf * mh * 256.0
-                val txLo = (pxh - 1).toInt() shr 8
-                val txHi = (pxh + 1).toInt() shr 8
-                val tyLo = (pyh - 1).toInt() shr 8
-                val tyHi = (pyh + 1).toInt() shr 8
-                val edge = txLo != txHi || tyLo != tyHi
-                val sigH = tk(zh, txLo, tyLo)
-                if (edge || sigH != lastH) {
-                    lastH = sigH
-                    demSet.add(sigH)
-                    if (edge) {
-                        demSet.add(tk(zh, txHi, tyLo)); demSet.add(tk(zh, txLo, tyHi)); demSet.add(tk(zh, txHi, tyHi))
+        val touched = inBands(w, parallelism, isCancelled) { from, until ->
+            val bandRay = Ray(sinLat, cosLat, lon0)
+            val bandDem = HashSet<Long>()
+            val bandImg = HashSet<Long>()
+            for (x in from until until) {
+                if (isCancelled()) break
+                val u = (x + 0.5 - w / 2.0) / f
+                val az = headingR + atan(u)
+                val sa = sin(az)
+                val ca = cos(az)
+                var lastH = Long.MIN_VALUE
+                var lastI = Long.MIN_VALUE
+                for (i in 0 until samples[x]) {
+                    bandRay.step(sa, ca, sinD[i], cosD[i])
+                    val zh = if (i >= ridgeFrom[x]) zRidge[i] else zH[i]
+                    val mh = 1 shl zh
+                    val pxh = bandRay.xf * mh * 256.0
+                    val pyh = bandRay.yf * mh * 256.0
+                    val txLo = (pxh - 1).toInt() shr 8
+                    val txHi = (pxh + 1).toInt() shr 8
+                    val tyLo = (pyh - 1).toInt() shr 8
+                    val tyHi = (pyh + 1).toInt() shr 8
+                    val edge = txLo != txHi || tyLo != tyHi
+                    val sigH = tk(zh, txLo, tyLo)
+                    if (edge || sigH != lastH) {
+                        lastH = sigH
+                        bandDem.add(sigH)
+                        if (edge) {
+                            bandDem.add(tk(zh, txHi, tyLo)); bandDem.add(tk(zh, txLo, tyHi)); bandDem.add(tk(zh, txHi, tyHi))
+                        }
+                    }
+                    if (preview) continue
+                    val mi = 1 shl zI[i]
+                    val sigI = tk(zI[i], (bandRay.xf * mi).toInt(), (bandRay.yf * mi).toInt())
+                    if (sigI != lastI) {
+                        lastI = sigI
+                        bandImg.add(sigI)
                     }
                 }
-                if (preview) continue
-                val mi = 1 shl zI[i]
-                val sigI = tk(zI[i], (ray.xf * mi).toInt(), (ray.yf * mi).toInt())
-                if (sigI != lastI) {
-                    lastI = sigI
-                    imgSet.add(sigI)
-                }
             }
-        }
+            bandDem to bandImg
+        } ?: return null
+        for ((d, i) in touched) { demSet.addAll(d); imgSet.addAll(i) }
 
+        val t1 = System.nanoTime() // clock-read-ok
         val fetched = tiles.prefetch(demSet.map(::untk), imgSet.map(::untk), isCancelled) ?: return null
         if (fetched.heights.isEmpty()) return null
         val field = Field(
@@ -239,48 +269,115 @@ object PanoramaRenderer {
             fetched.imagery.mapKeysTo(HashMap()) { tk(it.key.first, it.key.second, it.key.third) },
         )
 
+        val t2 = System.nanoTime() // clock-read-ok
         val eye = view.eyeM ?: run {
             ray.atObserver()
             field.height(14, ray.xf, ray.yf) + 1.7
         }
 
-        // Pass 2: march front to back with a y-buffer.
+        // Pass 2: march front to back with a y-buffer; in bands on all cores, as pass 1: each column writes only its own pixels,
+        // and each band reads the tiles through its own Field (whose last-tile memory is per reader), so the picture is the
+        // same whatever the cores' order.
         val pix = IntArray(w * h)
         val skyline = FloatArray(w)
-        for (x in 0 until w) {
-            if (isCancelled()) return null
-            val u = (x + 0.5 - w / 2.0) / f
-            val az = headingR + atan(u)
-            val sa = sin(az)
-            val ca = cos(az)
-            val fs = f * sqrt(1 + u * u) // f / cos(daz)
-            var yTopF = h.toFloat()
-            var yTopI = h
-            var below = 0 // colour of the last sample drawn (the bottom of the next span); 0 = none yet
-            for (i in 0 until samples[x]) {
-                ray.step(sa, ca, sinD[i], cosD[i])
-                val zh = if (i >= ridgeFrom[x]) zRidge[i] else zH[i]
-                val hgt = field.height(zh, ray.xf, ray.yf)
-                val y = cy - fs * ((hgt - eye - curv[i]) / dist[i])
-                if (y < yTopF) {
-                    val top = if (y <= 0.0) 0 else ceil(y).toInt()
-                    if (top < yTopI) {
-                        val c = colour(field, ray.xf, ray.yf, zh, zI[i], hazeI[i], hazeColour, cosLat)
-                        // blend from this sample at the top to the one below, so near ground isn't flat bands
-                        val span = yTopI - top
-                        if (below == 0 || span < 3) for (r in top until yTopI) pix[r * w + x] = c
-                        else for (r in top until yTopI) pix[r * w + x] = lerp(c, below, ((r - top) * 256) / span)
-                        below = c
-                        yTopI = top
+        val counts = IntArray(w)
+        val bandSpans = inBands(w, parallelism, isCancelled) { from, until ->
+            val bandRay = Ray(sinLat, cosLat, lon0)
+            val reader = field.reader()
+            var spans = IntArray(3 * 64 * (until - from).coerceAtLeast(1))
+            var k = 0
+            for (x in from until until) {
+                if (isCancelled()) break
+                val u = (x + 0.5 - w / 2.0) / f
+                val az = headingR + atan(u)
+                val sa = sin(az)
+                val ca = cos(az)
+                val fs = f * sqrt(1 + u * u) // f / cos(daz)
+                var yTopF = h.toFloat()
+                var yTopI = h
+                var below = 0 // colour of the last sample drawn (the bottom of the next span); 0 = none yet
+                for (i in 0 until samples[x]) {
+                    bandRay.step(sa, ca, sinD[i], cosD[i])
+                    val zh = if (i >= ridgeFrom[x]) zRidge[i] else zH[i]
+                    val hgt = reader.height(zh, bandRay.xf, bandRay.yf)
+                    val y = cy - fs * ((hgt - eye - curv[i]) / dist[i])
+                    if (y < yTopF) {
+                        val top = if (y <= 0.0) 0 else ceil(y).toInt()
+                        if (top < yTopI) {
+                            val base = colour(reader, bandRay.xf, bandRay.yf, zh, zI[i], cosLat)
+                            val c = haze(base, hazeI[i], hazeColour)
+                            paint(pix, w, x, top, yTopI, c, below)
+                            if (k + 3 > spans.size) spans = spans.copyOf(spans.size * 2)
+                            spans[k++] = top; spans[k++] = base; spans[k++] = i
+                            counts[x]++
+                            below = c
+                            yTopI = top
+                        }
+                        yTopF = y.toFloat()
+                        if (yTopI <= 0) break
                     }
-                    yTopF = y.toFloat()
-                    if (yTopI <= 0) break
                 }
+                skyline[x] = max(0f, yTopF)
             }
-            skyline[x] = max(0f, yTopF)
-        }
+            spans.copyOf(k)
+        } ?: return null
+        val start = IntArray(w + 1)
+        for (x in 0 until w) start[x + 1] = start[x] + counts[x]
+        val spanData = IntArray(3 * start[w])
+        run { var at = 0; for (b in bandSpans) { b.copyInto(spanData, at); at += b.size } }
 
-        return Panorama(view, pix, skyline, eye, fetched.complete && !preview, preview)
+        val t3 = System.nanoTime() // clock-read-ok
+        val times = RenderTimes((t1 - t0 + t3 - t2) / 1_000_000, (t2 - t1) / 1_000_000, demSet.size, imgSet.size, parallelism)
+        return Panorama(view, pix, skyline, eye, fetched.complete && !preview, preview, times, Spans(spanData, start, dist))
+    }
+
+    /**
+     * [p] as a render with [air] would draw it: the same terrain, its haze redrawn for the new air (the air sets only the haze),
+     * without tracing or tiles: a few milliseconds. The pixels are exactly the full render's. Null if [p] kept no spans.
+     */
+    fun retint(p: Panorama, air: SkyAir): Panorama? {
+        val s = p.spans ?: return null
+        val w = p.view.width
+        val h = p.view.height
+        val hazeMax = air.hazeMax
+        val hazeScaleM = air.hazeScaleM
+        val hazeColour = air.hazeColour
+        val hazeI = IntArray(s.dist.size) { (min(hazeMax, 1 - exp(-s.dist[it] / hazeScaleM)) * 256).toInt() }
+        val pix = IntArray(w * h)
+        for (x in 0 until w) {
+            var yTopI = h
+            var below = 0
+            for (j in s.start[x] until s.start[x + 1]) {
+                val top = s.data[3 * j]
+                val c = haze(s.data[3 * j + 1], hazeI[s.data[3 * j + 2]], hazeColour)
+                paint(pix, w, x, top, yTopI, c, below)
+                below = c
+                yTopI = top
+            }
+        }
+        return Panorama(p.view.copy(air = air), pix, p.skylineY, p.eyeM, p.complete, p.preview, p.times, s)
+    }
+
+    /** Paints column [x] from [top] until [bottom] in [c], blended down to [below] (0: none) so near ground isn't flat bands. */
+    private fun paint(pix: IntArray, w: Int, x: Int, top: Int, bottom: Int, c: Int, below: Int) {
+        val span = bottom - top
+        if (below == 0 || span < 3) for (r in top until bottom) pix[r * w + x] = c
+        else for (r in top until bottom) pix[r * w + x] = lerp(c, below, ((r - top) * 256) / span)
+    }
+
+    /**
+     * Runs [band] over the columns 0 until [w], shared out in contiguous bands among [parallelism] cores (a few bands a core,
+     * so that a core done early takes another; 1: all the columns in one band, on this thread), and gives the bands' results in
+     * order; null when [isCancelled] (a band stops at the next column when it is).
+     */
+    private fun <T> inBands(w: Int, parallelism: Int, isCancelled: () -> Boolean, band: (from: Int, until: Int) -> T): List<T>? {
+        val n = if (parallelism <= 1) 1 else min(w, parallelism * BANDS_PER_CORE)
+        val results = arrayOfNulls<Any?>(n)
+        val bands = IntStream.range(0, n)
+        (if (n > 1) bands.parallel() else bands).forEach { b -> results[b] = band(w * b / n, w * (b + 1) / n) }
+        if (isCancelled()) return null
+        @Suppress("UNCHECKED_CAST")
+        return results.toList() as List<T>
     }
 
     /** The index of the first sample at or beyond [m] metres ([dist] ascending). */
@@ -289,12 +386,12 @@ object PanoramaRenderer {
         return if (k < 0) -k - 1 else k
     }
 
-    /** Satellite pixel (or a hillshaded earth tone when the imagery tile is missing) with haze mixed in. */
-    private fun colour(field: Field, xf: Double, yf: Double, zh: Int, zi: Int, hazeI: Int, hazeColour: Int, cosLat: Double): Int {
-        var c = field.image(zi, xf, yf)
-        var r: Int
-        var g: Int
-        var b: Int
+    /** Satellite pixel (or a hillshaded earth tone when the imagery tile is missing), opaque, before the haze. */
+    private fun colour(field: Field, xf: Double, yf: Double, zh: Int, zi: Int, cosLat: Double): Int {
+        val c = field.image(zi, xf, yf)
+        val r: Int
+        val g: Int
+        val b: Int
         // relief from the heights: light from the NW at 45 degrees, (east, north, up) = (-0.5, 0.5, 0.7071)
         val m = 256 shl zh
         val ix = floor(xf * m).toInt()
@@ -311,11 +408,18 @@ object PanoramaRenderer {
             val k = 0.35 + 0.75 * dot
             r = min(255, (EARTH_R * k).toInt()); g = min(255, (EARTH_G * k).toInt()); b = min(255, (EARTH_B * k).toInt())
         }
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
+    /** [base] with the haze mixed in, [hazeI] / 256 of [hazeColour]. */
+    private fun haze(base: Int, hazeI: Int, hazeColour: Int): Int {
+        var r = (base shr 16) and 0xFF
+        var g = (base shr 8) and 0xFF
+        var b = base and 0xFF
         r += ((((hazeColour shr 16) and 0xFF) - r) * hazeI) shr 8
         g += ((((hazeColour shr 8) and 0xFF) - g) * hazeI) shr 8
         b += (((hazeColour and 0xFF) - b) * hazeI) shr 8
-        c = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
-        return c
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
     }
 
     /** a + (b - a) * f / 256 per channel, opaque. */
@@ -399,6 +503,9 @@ object PanoramaRenderer {
 
     /** Sampler over the tiles gathered for this render; a missing DEM tile reads as sea level. */
     private class Field(val dem: Map<Long, ShortArray>, val img: Map<Long, ShortArray>) {
+        /** Another reader of the same tiles, for another thread (the last-tile memory below is not shared). */
+        fun reader() = Field(dem, img)
+
         private var lastKey = -1L
         private var lastTile: ShortArray? = null
 

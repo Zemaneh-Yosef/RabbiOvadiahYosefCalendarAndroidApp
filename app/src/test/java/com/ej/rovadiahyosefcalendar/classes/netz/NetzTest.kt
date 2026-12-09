@@ -231,6 +231,44 @@ class NetzTest {
         assertEquals(95.0, pano.azimuthAt(p.x), 1e-9)
     }
 
+    /** The columns shared out among cores draw the same picture, pixel for pixel, as one thread drawing them in turn. */
+    @Test
+    fun panoramaIsTheSameOnAnyNumberOfCores() {
+        val t = SyntheticTerrain(31.5, 34.6) { d -> 300 + 250 * kotlin.math.sin(d / 2500) + if (d > 30_000) 700.0 else 0.0 }
+        val v = PanoramaView(31.5, 34.6, 320.0, 95.0, 0.0, 0.82f, 30.0, 300, 200)
+        val (one, many) = withEnvironment(t) {
+            val tiles = t.tiles(folder.newFolder())
+            PanoramaRenderer.render(tiles, v, parallelism = 1)!! to PanoramaRenderer.render(tiles, v, parallelism = 7)!!
+        }
+        assertTrue("the terrain shows", one.skylineY.any { it < v.height - 1 })
+        assertTrue("pixels", one.pixels.contentEquals(many.pixels))
+        assertTrue("skyline", one.skylineY.contentEquals(many.skylineY))
+        assertEquals(one.eyeM, many.eyeM, 0.0)
+    }
+
+    /** New air only redraws the haze: a retint is exactly a full render with that air, and keeps the terrain. */
+    @Test
+    fun retintIsTheSameAsARenderWithTheNewAir() {
+        val t = SyntheticTerrain(31.5, 34.6) { d -> 300 + 250 * kotlin.math.sin(d / 2500) + if (d > 30_000) 700.0 else 0.0 }
+        val typical = PanoramaView(31.5, 34.6, 320.0, 95.0, 0.0, 0.82f, 30.0, 300, 200)
+        val hazy = SkyAir(aod = 0.6, relativeHumidity = 85.0, hazeDepthM = 1_800.0)
+        val clear = SkyAir(aod = 0.04, relativeHumidity = 20.0)
+        val (first, fullHazy, fullClear) = withEnvironment(t) {
+            val tiles = t.tiles(folder.newFolder())
+            Triple(PanoramaRenderer.render(tiles, typical)!!, PanoramaRenderer.render(tiles, typical.copy(air = hazy))!!,
+                PanoramaRenderer.render(tiles, typical.copy(air = clear))!!)
+        }
+        assertFalse("the air shows", first.pixels.contentEquals(fullHazy.pixels))
+        for ((air, full) in listOf(hazy to fullHazy, clear to fullClear)) {
+            val re = PanoramaRenderer.retint(first, air)!!
+            assertEquals(full.view, re.view)
+            assertTrue("pixels", full.pixels.contentEquals(re.pixels))
+            assertTrue("skyline", full.skylineY.contentEquals(re.skylineY))
+            // and again from the retinted one, back to the first air
+            assertTrue("back", first.pixels.contentEquals(PanoramaRenderer.retint(re, SkyAir.TYPICAL)!!.pixels))
+        }
+    }
+
     /** The gold line along the ridge: one point every step across the screen, on the drawn ridge, and on the horizon where none was hit. */
     @Test
     fun ridgeLineFollowsTheSkyline() {
