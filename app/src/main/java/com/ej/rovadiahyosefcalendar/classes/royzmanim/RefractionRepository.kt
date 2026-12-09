@@ -792,7 +792,7 @@ object RefractionRepository {
         val result: RefractionData
         if (!useWeather) {
             // ── the weather is off: the terrain and the haze only, with the default refraction ──
-            result = RefractionData(null, horizon?.set, horizon?.areaName, null, null, null, false, notes, horizonRetryS)
+            result = RefractionData(null, horizon?.set, horizon?.areaName, null, haze, null, false, notes, horizonRetryS)
         } else if (fresh) {
             // ── fresh forecast in storage: no Open-Meteo request ──
             notes.add("forecast from storage (${(now - storedForecast!!.optLong("fetchedAt")) / 60000} min old)")

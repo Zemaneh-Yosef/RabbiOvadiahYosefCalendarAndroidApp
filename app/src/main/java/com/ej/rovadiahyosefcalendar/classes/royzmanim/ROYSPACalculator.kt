@@ -18,7 +18,6 @@ import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.round
 import kotlin.math.sin
 import kotlin.math.tan
 
@@ -449,7 +448,7 @@ class ROYSPACalculator @JvmOverloads constructor(
      * place computed at 0h UT of each day and interpolated between the five nearest days (Meeus 3.8).
      */
     internal fun solarCoords(jdUT: Double): DoubleArray {
-        val n0 = round(jdUT - 0.5) + 0.5
+        val n0 = floor(jdUT - 0.5 + 0.5) + 0.5 // JS Math.round(x) is floor(x + 0.5): half-up, where kotlin.math.round takes the even node
         val n = jdUT - n0
         val tag = if (applyDeltaT) (deltaTOverride?.toString() ?: "iers-ut1") else "none"
         val dayKey = "$n0|$tag"
