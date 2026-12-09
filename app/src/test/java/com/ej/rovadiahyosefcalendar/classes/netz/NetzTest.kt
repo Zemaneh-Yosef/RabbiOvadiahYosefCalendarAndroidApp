@@ -114,7 +114,13 @@ class NetzTest {
             val before = terrain.transport.asked.size
             val g = com.ej.rovadiahyosefcalendar.classes.royzmanim.withDataEnvironment(transport = terrain.transport) { tiles.ground(p["lat"].d, p["lon"].d) }
             assertNotNull("ground at $where", g)
-            val asked = terrain.transport.asked.drop(before).single()
+            // The transport is the whole JVM's while the test runs: work an earlier test left running in the background
+            // (a cancelled render's tile threads, a haze prefetch) can ask it too. Only the zoom-14 height tiles are ground's:
+            // exactly one, from the server (none from AWS).
+            val sinceBefore = terrain.transport.asked.drop(before)
+            val groundTiles = sinceBefore.filter { "/terrain-tiles/14/" in it || "/terrarium/14/" in it }
+            assertEquals("ground's tiles at $where, of all asked: $sinceBefore", 1, groundTiles.size)
+            val asked = groundTiles.single()
             assertTrue(asked, asked.contains("/v1/terrain-tiles/14/${p["x"].i}/${p["y"].i}.png"))
             assertEquals("pixel of $where", p["i"].i, ((g!!.metres + 500) * 4).toInt())
         }
