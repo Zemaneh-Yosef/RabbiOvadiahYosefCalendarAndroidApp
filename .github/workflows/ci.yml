@@ -34,7 +34,11 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      # Only platform-tools: the action's default also asks for the old 'tools' package, which the
+      # runners' command-line tools no longer have (sdkmanager exits 1 on ubuntu-26.04).
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - uses: gradle/actions/setup-gradle@v4
 
@@ -76,7 +80,11 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      # Only platform-tools: the action's default also asks for the old 'tools' package, which the
+      # runners' command-line tools no longer have (sdkmanager exits 1 on ubuntu-26.04).
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - uses: gradle/actions/setup-gradle@v4
 
