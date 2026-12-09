@@ -1,0 +1,58 @@
+# Baseline Profile: the methods ART compiles ahead of time, at install (Google Play) or, sideloaded, at the next background
+# optimisation after the first launch (androidx.profileinstaller). Without one, that code starts interpreted and is
+# compiled only as it runs hot. The libraries' own profiles (Compose, AndroidX) are merged in by the build.
+#
+# Only what every launch runs: the opening screen and the calculations. A class line (L...;) also puts the class in the
+# app image, loaded at every start, so it is kept to these. Everything else (Siddur, Tehillim, limudim, settings, setup,
+# Netz, widgets, notifications) is left to ART: the screens a person does use are recorded as they run and compiled at
+# the next background optimisation, so any slowness is on their first uses only, not every time.
+# H: hot, S: used at startup, P: used after startup. Debuggable builds ignore profiles: measure with a release build.
+
+# The opening screen
+HSPLcom/ej/rovadiahyosefcalendar/ZemanehYosefApplication**;->**(**)**
+Lcom/ej/rovadiahyosefcalendar/ZemanehYosefApplication**;
+HSPLcom/ej/rovadiahyosefcalendar/activities/MainFragmentManagerActivity**;->**(**)**
+Lcom/ej/rovadiahyosefcalendar/activities/MainFragmentManagerActivity**;
+HSPLcom/ej/rovadiahyosefcalendar/activities/ui/zmanim/**;->**(**)**
+Lcom/ej/rovadiahyosefcalendar/activities/ui/zmanim/**;
+HSPLcom/ej/rovadiahyosefcalendar/activities/ui/DailySummaryController**;->**(**)**
+Lcom/ej/rovadiahyosefcalendar/activities/ui/DailySummaryController**;
+HSPLcom/ej/rovadiahyosefcalendar/databinding/ActivityMainFragmentManagerBinding**;->**(**)**
+HSPLcom/ej/rovadiahyosefcalendar/databinding/FragmentZmanimBinding**;->**(**)**
+HSPLcom/ej/rovadiahyosefcalendar/databinding/DailySummaryBinding**;->**(**)**
+
+# What the opening screen shows: the zmanim list and the day's information
+HSPLcom/ej/rovadiahyosefcalendar/classes/ZmanAdapter**;->**(**)**
+Lcom/ej/rovadiahyosefcalendar/classes/ZmanAdapter**;
+HSPLcom/ej/rovadiahyosefcalendar/classes/ZmanListEntry**;->**(**)**
+Lcom/ej/rovadiahyosefcalendar/classes/ZmanListEntry**;
+HSPLcom/ej/rovadiahyosefcalendar/classes/ZmanimFactory**;->**(**)**
+Lcom/ej/rovadiahyosefcalendar/classes/ZmanimFactory**;
+HSPLcom/ej/rovadiahyosefcalendar/classes/ZmanimNames**;->**(**)**
+Lcom/ej/rovadiahyosefcalendar/classes/ZmanimNames**;
+HSPLcom/ej/rovadiahyosefcalendar/classes/DailyEntriesBuilder**;->**(**)**
+Lcom/ej/rovadiahyosefcalendar/classes/DailyEntriesBuilder**;
+HSPLcom/ej/rovadiahyosefcalendar/classes/JewishDateInfo**;->**(**)**
+Lcom/ej/rovadiahyosefcalendar/classes/JewishDateInfo**;
+HSPLcom/ej/rovadiahyosefcalendar/classes/JewishCalendarWithExtraMethods**;->**(**)**
+Lcom/ej/rovadiahyosefcalendar/classes/JewishCalendarWithExtraMethods**;
+HSPLcom/ej/rovadiahyosefcalendar/classes/Utils**;->**(**)**
+Lcom/ej/rovadiahyosefcalendar/classes/Utils**;
+HSPLcom/ej/rovadiahyosefcalendar/classes/LocationResolver**;->**(**)**
+Lcom/ej/rovadiahyosefcalendar/classes/LocationResolver**;
+HSPLcom/ej/rovadiahyosefcalendar/classes/AppLog**;->**(**)**
+Lcom/ej/rovadiahyosefcalendar/classes/AppLog**;
+
+# The calculations: the zmanim, the visible sunrise and the ground elevation they stand on
+HSPLcom/ej/rovadiahyosefcalendar/classes/ROZmanimCalendar**;->**(**)**
+Lcom/ej/rovadiahyosefcalendar/classes/ROZmanimCalendar**;
+HSPLcom/ej/rovadiahyosefcalendar/classes/CorePool**;->**(**)**
+Lcom/ej/rovadiahyosefcalendar/classes/CorePool**;
+HSPLcom/ej/rovadiahyosefcalendar/classes/Calculations**;->**(**)**
+Lcom/ej/rovadiahyosefcalendar/classes/Calculations**;
+HSPLcom/ej/rovadiahyosefcalendar/classes/royzmanim/**;->**(**)**
+Lcom/ej/rovadiahyosefcalendar/classes/royzmanim/**;
+HSPLcom/ej/rovadiahyosefcalendar/classes/netz/TerrainTiles**;->**(**)**
+Lcom/ej/rovadiahyosefcalendar/classes/netz/TerrainTiles**;
+HSPLcom/kosherjava/zmanim/**;->**(**)**
+Lcom/kosherjava/zmanim/**;
