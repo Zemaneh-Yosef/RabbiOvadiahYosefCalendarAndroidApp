@@ -165,7 +165,9 @@ class TerrainTiles @JvmOverloads constructor(
                 if (r.computing) { serverEtaS = r.etaS; serverRetryAfterS = r.retryAfterS }
                 val h = r.bytes?.let { decodeDem(it, false) }
                 if (h != null) {
-                    write(file(demServer, z, x, y, "png"), r.bytes)
+                    val f = file(demServer, z, x, y, "png")
+                    write(f, r.bytes)
+                    remember(f, h)
                     return h
                 }
                 if (r.status == 404 && !r.pending) write(none, ByteArray(0))
@@ -180,14 +182,17 @@ class TerrainTiles @JvmOverloads constructor(
         readDem(file(DEM_AWS, z, x, y, "png"), true)?.let { return it }
         val bytes = fetch("https://s3.amazonaws.com/elevation-tiles-prod/terrarium/$z/$x/$y.png", 5000, 5000, null).bytes
         val h = bytes?.let { decodeDem(it, true) } ?: return null
-        write(file(DEM_AWS, z, x, y, "png"), bytes)
+        val f = file(DEM_AWS, z, x, y, "png")
+        write(f, bytes)
+        remember(f, h)
         return h
     }
 
     private fun readDem(f: File, aws: Boolean): ShortArray? {
+        recalled(f)?.let { return it }
         if (!f.isFile) return null
         val h = try { decodeDem(f.readBytes(), aws) } catch (e: Exception) { null }
-        if (h == null) f.delete()
+        if (h == null) f.delete() else remember(f, h)
         return h
     }
 
@@ -218,9 +223,10 @@ class TerrainTiles @JvmOverloads constructor(
 
     private fun loadImagery(z: Int, x: Int, y: Int): ShortArray? {
         val f = file("img", z, x, y, "jpg")
+        recalled(f)?.let { return it }
         if (f.isFile) {
             val p = try { decodePixels(f.readBytes(), premultiplied = true)?.let(::packColours) } catch (e: Exception) { null }
-            if (p != null) return p
+            if (p != null) return p.also { remember(f, it) }
             f.delete()
         }
         if (imageryFails.get() >= MAX_FAILS) return null
@@ -229,8 +235,16 @@ class TerrainTiles @JvmOverloads constructor(
         ).bytes ?: return null
         val p = decodePixels(bytes, premultiplied = true)?.let(::packColours) ?: return null
         write(f, bytes)
+        remember(f, p)
         return p
     }
+
+    // ---- decoded tiles kept in memory ----
+
+    /** The decoded tile of a file on disk, if kept in memory (see [decoded]). */
+    private fun recalled(f: File): ShortArray? = synchronized(decoded) { decoded[f.path] }
+
+    private fun remember(f: File, tile: ShortArray) { synchronized(decoded) { decoded[f.path] = tile } }
 
     // ---- shared plumbing ----
 
@@ -312,6 +326,19 @@ class TerrainTiles @JvmOverloads constructor(
 
     companion object {
         const val TILE = 256
+
+        /** How many decoded tiles (128 KB each) are kept in memory: a full panorama reads about 50. */
+        private const val DECODED_KEPT = 160
+
+        /**
+         * The last [DECODED_KEPT] tiles read or downloaded, decoded, by their file (its path names the source, the terrain
+         * version, the zoom and the tile), for the whole app: a redraw (other air, the server's tiles replacing AWS's, the
+         * screen opened again) reads them from here, not from disk and the image decoder again. Tiles are never changed once
+         * decoded, and a file's tile never changes (a new terrain version has its own folder).
+         */
+        private val decoded = object : LinkedHashMap<String, ShortArray>(DECODED_KEPT + 1, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ShortArray>?) = size > DECODED_KEPT
+        }
 
         /** Heights in quarter metres above -500 m, unsigned: -500 m to 15,883 m. */
         @JvmStatic

@@ -60,6 +60,25 @@ class TerrainTilesTest {
         assertEquals(listOf("$server/v1/terrain-tiles/12/2449/1666.png"), latest.asked)
     }
 
+    /** A tile read once is kept decoded in memory for the app: the next render (another TerrainTiles) neither reads nor decodes it again. */
+    @Test
+    fun decodedTilesAreKeptInMemory() {
+        var decodes = 0
+        val counting = TerrainTiles.TileDecoder { bytes, pre -> decodes++; ImageIoTileDecoder.decode(bytes, pre) }
+        val t = FakeTransport { url -> if (url.contains("/v1/terrain-tiles/")) ok(512.0) else ok(-5.0) }
+        assertEquals(512.0, metres(using(t) { tiles(decoder = counting).heights(k.first, k.second, k.third) }), 0.0)
+        assertEquals(1, decodes)
+        File(dir, "netz-tiles/dem-server/v-abc_def/12/2449/1666.png").delete()
+        val offline = FakeTransport { throw HostUnreachableException("offline") }
+        assertEquals(512.0, metres(using(offline) { tiles(decoder = counting).heights(k.first, k.second, k.third) }), 0.0)
+        assertEquals("not decoded again", 1, decodes)
+        assertEquals(emptyList<String>(), offline.asked)
+        // another terrain version is another tile
+        val other = FakeTransport { ok(9.0) }
+        assertEquals(9.0, metres(using(other) { tiles(key = "other", decoder = counting).heights(k.first, k.second, k.third) }), 0.0)
+        assertEquals(2, decodes)
+    }
+
     @Test
     fun pendingTileComesFromAwsThisTimeOnly() {
         val t = FakeTransport { url -> if (url.contains("/v1/terrain-tiles/")) notFound(pending = true) else ok(-5.0) }

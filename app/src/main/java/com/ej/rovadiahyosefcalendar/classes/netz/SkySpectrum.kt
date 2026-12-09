@@ -1,6 +1,5 @@
 package com.ej.rovadiahyosefcalendar.classes.netz
 
-import java.util.stream.IntStream
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -86,7 +85,7 @@ internal class SkySpectrum private constructor(o: Optics) {
     private val msDir = FloatArray(NHM * NMM * NL * FIELD_TERMS)
 
     init {
-        IntStream.range(0, NH).parallel().forEach { i ->
+        Visuals.parallelFor(NH) { i ->
             val h = hOf(i)
             for (j in 0 until NM) {
                 val mu = muOf(j)
@@ -135,7 +134,7 @@ internal class SkySpectrum private constructor(o: Optics) {
         // what each height's surroundings are, worked out once for every Sun angle and order
         val fineAround = arrayOfNulls<Around>(NHM)
         val evenAround = arrayOfNulls<Around>(NHM)
-        IntStream.range(0, NHM).parallel().forEach { fineAround[it] = around(it, FINE); evenAround[it] = around(it, SPHERE) }
+        Visuals.parallelFor(NHM) { fineAround[it] = around(it, FINE); evenAround[it] = around(it, SPHERE) }
         val fine = Array(NHM) { fineAround[it]!! }
         val even = Array(NHM) { evenAround[it]!! }
         for (order in 2..MS_ORDERS) {
@@ -224,7 +223,7 @@ internal class SkySpectrum private constructor(o: Optics) {
         val nd = dirs.d.size
         val row = NMM * NL
         val s = FIELD_STRIDE
-        IntStream.range(0, NHM * NMM).parallel().forEach { cell ->
+        Visuals.parallelFor(NHM * NMM) { cell ->
             val a = arounds[cell / NMM]
             val mu = -1 + 2.0 * (cell % NMM) / (NMM - 1)
             val sx = sqrt(max(0.0, 1 - mu * mu)); val sz = mu

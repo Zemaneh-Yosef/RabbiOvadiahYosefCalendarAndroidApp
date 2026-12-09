@@ -1,6 +1,5 @@
 package com.ej.rovadiahyosefcalendar.classes.netz
 
-import java.util.stream.IntStream
 import kotlin.math.PI
 import kotlin.math.atan
 import kotlin.math.cos
@@ -177,7 +176,7 @@ class PhysicalSky(
         val n = cols * rows
         val xyy = Array(n) { DoubleArray(3) }
         // the rows shared out among the device's cores
-        IntStream.range(0, rows).parallel().forEach { r ->
+        Visuals.parallelFor(rows) { r ->
             val y = (r + 0.5) * height / rows
             for (c in 0 until cols) {
                 val x = (c + 0.5) * width / cols

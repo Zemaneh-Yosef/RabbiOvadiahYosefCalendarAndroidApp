@@ -168,6 +168,9 @@ class NetzActivity : AppCompatActivity() {
     private var refractionDismissed = false
     private val statusListener = Runnable { runOnUiThread { updateRefractionStatus() } }
 
+    /** The place's data are still downloading (so the air at the sunrise may change again): the sky waits for the last air. */
+    private var dataDownloading by mutableStateOf(false)
+
     /** The failure message is showing instead (the download or the computation failed, or it took too long). */
     private var refractionFailed by mutableStateOf(false)
     private val hideFailed = Runnable { refractionFailed = false }
@@ -191,6 +194,7 @@ class NetzActivity : AppCompatActivity() {
         val today = LocalDate.now(geo.zoneId)
         val fullDisk = prefs.getString(PREF_KIND, null) == SunriseKind.FULL_REVEAL.pref// the kind counted down to
         val updating = ROZmanimCalendar.isUpdating(geo, today, fullDisk) || ROZmanimCalendar.isUpdating(geo, today.plusDays(1), fullDisk)
+        dataDownloading = RefractionStatus.isDownloading(geo.latitude, geo.longitude)
         statusHandler.removeCallbacks(showUpdating)
         when {
             refractionDismissed -> refractionUpdating = false
@@ -391,6 +395,19 @@ class NetzActivity : AppCompatActivity() {
             airState = withContext(Dispatchers.IO) { airAt(cal, data, riseDate, target) }
         }
         val skyAir = airState
+        // The sky's tables for an air take seconds to build, so while the data are still downloading a new air waits (the sky
+        // drawn for the last one stays up) until the download is done, and the tables are built once, for the air it brings.
+        // The first air is drawn as soon as it is worked out (typical air if that takes more than FIRST_AIR_WAIT_MS, as
+        // offline), not typical air first and then the day's. The panorama follows every air: redrawing its haze takes
+        // milliseconds.
+        var skyTablesAir by remember { mutableStateOf<SkyAir?>(null) }
+        LaunchedEffect(skyAir, dataDownloading) {
+            if (skyAir != null && (skyTablesAir == null || !dataDownloading)) skyTablesAir = skyAir
+        }
+        LaunchedEffect(Unit) {
+            delay(FIRST_AIR_WAIT_MS.milliseconds)
+            if (skyTablesAir == null) skyTablesAir = SkyAir.TYPICAL
+        }
 
         // the direction and height of the counted sunrise (the camera aims there)
         val riseAltAz = target?.let { StarNightfall.sunAltAz(it.toEpochMilli().toDouble(), lat, lon) }
@@ -429,13 +446,14 @@ class NetzActivity : AppCompatActivity() {
                 skyFade.snapTo(0f)
                 skyFade.animateTo(1f, tween(SKY_FADE_MS))
             }
-            LaunchedEffect(wPx, hPx, skyHeading, skyCentreAlt, skyFov, skyAir, lightPollution, skyElevation) {
+            LaunchedEffect(wPx, hPx, skyHeading, skyCentreAlt, skyFov, skyTablesAir, lightPollution, skyElevation) {
+                if (skyTablesAir == null) return@LaunchedEffect// (the night sky meanwhile)
                 var lastSecond = Long.MIN_VALUE
                 var everyMs = SKY_EVERY_S * 1000
                 while (isActive) {
                     val skySecond = latestSkyTime.epochSecond / SKY_EVERY_S * SKY_EVERY_S
                     if (skySecond != lastSecond) {
-                        val frame = withContext(Dispatchers.Default) { drawSky(skySecond, lat, lon, zone, skyAir, skyElevation, lightPollution, wPx, hPx, skyHeading, skyCentreAlt, skyFov) }
+                        val frame = withContext(Dispatchers.Default) { drawSky(skySecond, lat, lon, zone, skyTablesAir, skyElevation, lightPollution, wPx, hPx, skyHeading, skyCentreAlt, skyFov) }
                         if (frame != null) {
                             prevSky = skyImage?.first
                             skyImage = frame.image
@@ -808,6 +826,8 @@ class NetzActivity : AppCompatActivity() {
         private const val SKY_FADE_MS = 1_200
         /** setting up a sky longer than this (ms) was building its air's tables */
         private const val SKY_TABLES_MS = 150L
+        /** How long the sky waits for the day's air before it is drawn for typical air (see skyTablesAir). */
+        private const val FIRST_AIR_WAIT_MS = 3000L
         /** The sky until it is first worked out */
         private const val NIGHT_SKY = 0xFF04060C
         private const val OFFLINE_RETRY_MS = 60_000L

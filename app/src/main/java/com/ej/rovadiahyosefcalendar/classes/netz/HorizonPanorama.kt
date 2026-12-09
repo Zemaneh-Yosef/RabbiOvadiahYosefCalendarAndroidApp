@@ -16,7 +16,6 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
-import java.util.stream.IntStream
 
 /**
  * What to look at. eyeM: eye height above sea level, or null = ground height under (lat, lon) + 1.7 m. horizon: the server's
@@ -373,8 +372,9 @@ object PanoramaRenderer {
     private fun <T> inBands(w: Int, parallelism: Int, isCancelled: () -> Boolean, band: (from: Int, until: Int) -> T): List<T>? {
         val n = if (parallelism <= 1) 1 else min(w, parallelism * BANDS_PER_CORE)
         val results = arrayOfNulls<Any?>(n)
-        val bands = IntStream.range(0, n)
-        (if (n > 1) bands.parallel() else bands).forEach { b -> results[b] = band(w * b / n, w * (b + 1) / n) }
+        // on the low-priority Visuals pool, so the calculations and the screen come first
+        if (n > 1) Visuals.parallelFor(n) { b -> results[b] = band(w * b / n, w * (b + 1) / n) }
+        else results[0] = band(0, w)
         if (isCancelled()) return null
         @Suppress("UNCHECKED_CAST")
         return results.toList() as List<T>
