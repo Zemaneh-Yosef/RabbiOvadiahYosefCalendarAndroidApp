@@ -421,6 +421,8 @@ class NetzActivity : AppCompatActivity() {
         // the same, rounded, so the panorama isn't redrawn). Typical air when there are no data.
         val riseDate = target?.atZone(zone)?.toLocalDate()
         val data = cal.refractionData
+        // the haze's make-up, fetched while the sunrises are worked out
+        LaunchedEffect(data?.haze != null) { if (data?.haze != null) SkyAirClient.prefetch(lat, lon) }
         var airState by remember { mutableStateOf<SkyAir?>(null) }
         LaunchedEffect(data, riseDate) {
             if (riseDate == null) return@LaunchedEffect
