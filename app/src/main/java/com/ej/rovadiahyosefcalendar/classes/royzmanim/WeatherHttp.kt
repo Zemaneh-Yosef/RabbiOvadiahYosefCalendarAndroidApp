@@ -3,8 +3,6 @@ package com.ej.rovadiahyosefcalendar.classes.royzmanim
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -34,30 +32,23 @@ object WeatherHttp {
     /** GET a URL; returns the status, the body text and the response headers (names in lower case). */
     @JvmStatic
     fun getWithHeaders(url: String, timeoutMs: Int = 20000, accept: String = "application/json"): Triple<Int, String, Map<String, String>> {
-        val c = URL(url).openConnection() as HttpURLConnection
-        try {
-            c.connectTimeout = min(timeoutMs, 15000)
-            c.readTimeout = timeoutMs
-            c.setRequestProperty("User-Agent", USER_AGENT)
-            c.setRequestProperty("Accept", accept)
-            c.setRequestProperty("Accept-Encoding", "gzip")
-            val status = c.responseCode
-            val headers = HashMap<String, String>()
-            for ((k, v) in c.headerFields) if (k != null && !v.isNullOrEmpty()) headers[k.lowercase()] = v[0]
-            val stream = (if (status in 200..299) c.inputStream else c.errorStream) ?: return Triple(status, "", headers)
-            val input = if ("gzip".equals(c.contentEncoding, true)) java.util.zip.GZIPInputStream(stream) else stream
-            return Triple(status, input.bufferedReader().use { it.readText() }, headers)
-        } finally {
-            c.disconnect()
-        }
+        val r = DataEnvironment.transport.get(
+            url,
+            mapOf("User-Agent" to USER_AGENT, "Accept" to accept, "Accept-Encoding" to "gzip"),
+            min(timeoutMs, 15000), timeoutMs,
+        )
+        return Triple(r.status, if (r.body.isEmpty()) "" else String(r.body, Charsets.UTF_8), r.headers)
     }
 
     /** When Open-Meteo's last 429 said to ask again (epoch ms); 0 = no wait. */
     @Volatile private var openMeteoBlockedAt = 0L
 
+    /** Forgets Open-Meteo's last 429 (tests). */
+    internal fun resetRateLimitForTests() { openMeteoBlockedAt = 0L }
+
     /** When Open-Meteo's last 429 said to ask again (epoch ms), or 0 once that has passed. */
     @JvmStatic
-    fun openMeteoBlockedUntil(): Long = openMeteoBlockedAt.takeIf { it > System.currentTimeMillis() } ?: 0L
+    fun openMeteoBlockedUntil(): Long = openMeteoBlockedAt.takeIf { it > DataEnvironment.now() } ?: 0L
 
     /** A Retry-After at most this long is waited out within the request; a longer one fails it. */
     private const val MAX_INLINE_WAIT_S = 30
@@ -84,7 +75,7 @@ object WeatherHttp {
         while (true) {
             val blocked = openMeteoBlockedUntil()
             if (blocked > 0) throw OpenMeteoRateLimitException("Open-Meteo limit reached (waiting for its Retry-After)",
-                ((blocked - System.currentTimeMillis() + 999) / 1000).toInt())
+                ((blocked - DataEnvironment.now() + 999) / 1000).toInt())
             var retryable = true
             var wait = retryDelayMs * (attempt + 1)
             try {
@@ -93,7 +84,7 @@ object WeatherHttp {
                     val after = headers["retry-after"]?.trim()?.toIntOrNull()
                     val s = if (after != null && after > 0) after else 60
                     if (s > MAX_INLINE_WAIT_S || attempt >= retries) {
-                        openMeteoBlockedAt = System.currentTimeMillis() + s * 1000L
+                        openMeteoBlockedAt = DataEnvironment.now() + s * 1000L
                         throw OpenMeteoRateLimitException("Open-Meteo limit reached (HTTP 429; ask again in $s s)", s)
                     }
                     wait = s * 1000L
@@ -116,7 +107,7 @@ object WeatherHttp {
                 return j
             } catch (e: IOException) {
                 if (e is OpenMeteoRateLimitException || !retryable || attempt >= retries) throw e
-                Thread.sleep(wait)
+                DataEnvironment.sleep(wait)
                 attempt++
             }
         }

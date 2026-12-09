@@ -117,6 +117,8 @@ import com.ej.rovadiahyosefcalendar.classes.ROZmanimCalendar
 import com.kosherjava.zmanim.ZmanimCalendar
 import com.ej.rovadiahyosefcalendar.classes.Utils
 import com.ej.rovadiahyosefcalendar.classes.ZmanimNames
+import com.ej.rovadiahyosefcalendar.classes.netz.SunriseKind
+import com.ej.rovadiahyosefcalendar.classes.netz.NetzScene
 import com.ej.rovadiahyosefcalendar.classes.netz.Panorama
 import com.ej.rovadiahyosefcalendar.classes.netz.PanoramaRenderer
 import com.ej.rovadiahyosefcalendar.classes.netz.PanoramaView
@@ -152,7 +154,6 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 import kotlin.math.atan
-import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -254,9 +255,9 @@ class HorizonViewActivity : AppCompatActivity() {
         val rangeFrom: Instant?, val rangeTo: Instant?,
     )
 
-    private fun momentsOf(cal: ROZmanimCalendar, date: LocalDate, kind: NetzActivity.SunriseKind): Moments {
+    private fun momentsOf(cal: ROZmanimCalendar, date: LocalDate, kind: SunriseKind): Moments {
         cal.localDate = date
-        val visible = if (kind == NetzActivity.SunriseKind.FULL_REVEAL) cal.sunriseFullDisk else cal.haNetz
+        val visible = if (kind == SunriseKind.FULL_REVEAL) cal.sunriseFullDisk else cal.haNetz
         return Moments(
             cal.alotHashachar, visible ?: cal.haNetzFallback, visible != null, cal.seaLevelSunrise, cal.chatzot,
             cal.plagHaminchaYalkutYosef, cal.listedSunset, cal.seaLevelSunset, cal.tzeit,
@@ -466,7 +467,7 @@ class HorizonViewActivity : AppCompatActivity() {
         // there, the server's point drawn as the panorama would draw it (straight lines from the eye, the Earth's curvature less k)
         val d = km * 1000
         val hm = if (km == server.distanceKm) server.heightM else server.alternates.first { it[0] == km }[1]
-        val drawn = pano.skylineAltAt(sun[1]) ?: Math.toDegrees(atan2(hm - pano.eyeM - d * d * (1 - PANORAMA_K) / (2 * EARTH_RADIUS_M), d))
+        val drawn = pano.skylineAltAt(sun[1]) ?: NetzScene.elevationAngle(pano.eyeM, hm, d)
         return SunPlacement(t, sun[1], top, bottom, ridge, km, true, air.provided, drawnCentre, (top - bottom) / 2, drawnRidge = drawn)
     }
 
@@ -483,7 +484,7 @@ class HorizonViewActivity : AppCompatActivity() {
         val clock = remember { DateTimeFormatter.ofPattern(Utils.dateFormatPattern(this, true)) }
 
         var kind by remember {
-            mutableStateOf(if (prefs.getString(PREF_KIND, null) == NetzActivity.SunriseKind.FULL_REVEAL.pref) NetzActivity.SunriseKind.FULL_REVEAL else NetzActivity.SunriseKind.ANY_PEAK)
+            mutableStateOf(if (prefs.getString(PREF_KIND, null) == SunriseKind.FULL_REVEAL.pref) SunriseKind.FULL_REVEAL else SunriseKind.ANY_PEAK)
         }
         var showPicker by remember { mutableStateOf(false) }
         var date by remember { mutableStateOf(startDate) }
@@ -501,11 +502,11 @@ class HorizonViewActivity : AppCompatActivity() {
         var eyeExtra by remember { mutableStateOf(0.0) }
         SideEffect {
             shownDate = date
-            fullDisk = kind == NetzActivity.SunriseKind.FULL_REVEAL
+            fullDisk = kind == SunriseKind.FULL_REVEAL
         }
         LaunchedEffect(stamp, date, kind) { updateStatus() }
 
-        var moments by remember { mutableStateOf<Pair<Pair<LocalDate, NetzActivity.SunriseKind>, Moments>?>(null) }
+        var moments by remember { mutableStateOf<Pair<Pair<LocalDate, SunriseKind>, Moments>?>(null) }
         // each new calendar in turn, never cancelling the one under way (a burst of them after a start would keep restarting it)
         LaunchedEffect(date, kind) {
             snapshotFlow { calendarStamp }.conflate().collect {
@@ -517,7 +518,7 @@ class HorizonViewActivity : AppCompatActivity() {
         val day = moments?.takeIf { it.first.first == date }?.second
         // the visible sunrise computed afresh now, by the calendar's own calculator and options (the calendar may show one stored
         // by an earlier run): if the two differ, the stored one is stale
-        var fresh by remember { mutableStateOf<Pair<Pair<LocalDate, NetzActivity.SunriseKind>, Instant?>?>(null) }
+        var fresh by remember { mutableStateOf<Pair<Pair<LocalDate, SunriseKind>, Instant?>?>(null) }
         LaunchedEffect(date, kind) {
             snapshotFlow { calendarStamp }.conflate().collect {
                 val c = calendar ?: return@collect
@@ -527,7 +528,7 @@ class HorizonViewActivity : AppCompatActivity() {
                     try {
                         val calc = copy.royCalculator ?: return@withContext null
                         if (set == null) return@withContext null
-                        val options = if (kind == NetzActivity.SunriseKind.FULL_REVEAL) VisibleOptions(24, 10.0, null, false, Limb.FULL, null)
+                        val options = if (kind == SunriseKind.FULL_REVEAL) VisibleOptions(24, 10.0, null, false, Limb.FULL, null)
                             else VisibleOptions(24, 10.0, null, true, Limb.ANY, null)
                         val ms = calc.getVisibleSunrise(date, copy.geoLocation, set, options)
                         if (ms.isFinite()) Instant.ofEpochMilli(Math.round(ms)) else null
@@ -675,6 +676,7 @@ class HorizonViewActivity : AppCompatActivity() {
                     suspend fun renderOnce(preview: Boolean): Panorama? = try {
                         withContext(Dispatchers.IO) {
                             PanoramaRenderer.render(TerrainTiles(cacheDir, terrainKey = view.terrainKey), view, preview) { !isActive }
+                                ?.also { it.bitmap } // its bitmap made here, off the main thread
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -945,7 +947,7 @@ class HorizonViewActivity : AppCompatActivity() {
     /** The Netz screen's furniture over the picture: round buttons, white text with a soft shadow, the pulsing banner. */
     @Composable
     private fun androidx.compose.foundation.layout.BoxScope.PanoramaOverlays(
-        date: LocalDate, zone: ZoneId, kind: NetzActivity.SunriseKind, drawn: Boolean, serverCovers: Boolean,
+        date: LocalDate, zone: ZoneId, kind: SunriseKind, drawn: Boolean, serverCovers: Boolean,
         showReset: Boolean, markInfo: String?,
         onDate: (LocalDate) -> Unit, onKind: () -> Unit, onReset: () -> Unit, onClearMarker: () -> Unit,
     ) {
@@ -961,7 +963,7 @@ class HorizonViewActivity : AppCompatActivity() {
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    painterResource(if (kind == NetzActivity.SunriseKind.FULL_REVEAL) R.drawable.baseline_wb_sunny_24 else R.drawable.baseline_wb_twilight_24),
+                    painterResource(if (kind == SunriseKind.FULL_REVEAL) R.drawable.baseline_wb_sunny_24 else R.drawable.baseline_wb_twilight_24),
                     contentDescription = stringResource(R.string.netz_pick_sunrise), tint = Color.White, modifier = Modifier.size(22.dp),
                 )
             }
@@ -1041,7 +1043,7 @@ class HorizonViewActivity : AppCompatActivity() {
     @Composable
     private fun Controls(
         modifier: Modifier, day: Moments?, freshNetz: Instant?, t: Instant?, clock: DateTimeFormatter, names: ZmanimNames, ev: SolarEvent, follow: Boolean,
-        readoutsOpen: Boolean, kind: NetzActivity.SunriseKind, zone: ZoneId, eyeExtra: Double, vantageKnown: Boolean,
+        readoutsOpen: Boolean, kind: SunriseKind, zone: ZoneId, eyeExtra: Double, vantageKnown: Boolean,
         onEvent: (SolarEvent) -> Unit, onFollow: () -> Unit, onTime: (Instant) -> Unit, onReadouts: () -> Unit, onEye: (Double) -> Unit,
     ) {
         Surface(color = MaterialTheme.colorScheme.surface, modifier = modifier) {
@@ -1096,7 +1098,7 @@ class HorizonViewActivity : AppCompatActivity() {
 
     @Composable
     private fun Readouts(
-        day: Moments?, freshNetz: Instant?, ev: SolarEvent, clock: DateTimeFormatter, zone: ZoneId, names: ZmanimNames, kind: NetzActivity.SunriseKind,
+        day: Moments?, freshNetz: Instant?, ev: SolarEvent, clock: DateTimeFormatter, zone: ZoneId, names: ZmanimNames, kind: SunriseKind,
         open: Boolean, onToggle: () -> Unit, eyeExtra: Double, vantageKnown: Boolean, onEye: (Double) -> Unit,
     ) {
         val r = readout
@@ -1127,21 +1129,21 @@ class HorizonViewActivity : AppCompatActivity() {
                     if (abs(s.drawnRidge - s.ridge) > DRAWN_RIDGE_WARN_DEG) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                 )
                 // the limb the kind of sunrise is decided by: the top (Any Peak) or the bottom (Full Reveal)
-                val limb = if (s == null) null else if (kind == NetzActivity.SunriseKind.FULL_REVEAL) s.bottom else s.top
+                val limb = if (s == null) null else if (kind == SunriseKind.FULL_REVEAL) s.bottom else s.top
                 val diff = if (limb != null && s?.ridge != null) limb - s.ridge else null
                 Line(
-                    stringResource(if (kind == NetzActivity.SunriseKind.FULL_REVEAL) R.string.horizon_bottom_vs_ridge else R.string.horizon_top_vs_ridge),
+                    stringResource(if (kind == SunriseKind.FULL_REVEAL) R.string.horizon_bottom_vs_ridge else R.string.horizon_top_vs_ridge),
                     marginText(diff), marginColour(diff),
                 )
                 // the same limb by the calendar's own numbers: its Sun position, radius and thresholds, in true degrees
-                val calLimb = s?.calTrue?.let { c -> s.calRadius?.let { r -> if (kind == NetzActivity.SunriseKind.FULL_REVEAL) c - r else c + r } }
+                val calLimb = s?.calTrue?.let { c -> s.calRadius?.let { r -> if (kind == SunriseKind.FULL_REVEAL) c - r else c + r } }
                 val calDiff = if (calLimb != null && s?.calThreshold != null) calLimb - s.calThreshold else null
                 Line(
                     stringResource(R.string.horizon_calendar_test),
                     marginText(calDiff), marginColour(calDiff),
                 )
                 if (ev == SolarEvent.SUNRISE) {
-                    val kindName = stringResource(if (kind == NetzActivity.SunriseKind.FULL_REVEAL) R.string.netz_full_reveal else R.string.netz_any_peak)
+                    val kindName = stringResource(if (kind == SunriseKind.FULL_REVEAL) R.string.netz_full_reveal else R.string.netz_any_peak)
                     if (day?.netzVisible == true) Line("${names.haNetzString} ($kindName)", time(day.netz))
                     if (freshNetz != null) Line(stringResource(R.string.horizon_computed_now, "${names.haNetzString} ($kindName)"), time(freshNetz))
                     Line("${names.haNetzString} (${names.mishorString})", time(day?.seaRise))
@@ -1195,13 +1197,13 @@ class HorizonViewActivity : AppCompatActivity() {
 
     /** The Netz screen's picker: which sunrise the Sun is checked against. */
     @Composable
-    private fun SunrisePicker(selected: NetzActivity.SunriseKind, onPick: (NetzActivity.SunriseKind) -> Unit, onDismiss: () -> Unit) {
+    private fun SunrisePicker(selected: SunriseKind, onPick: (SunriseKind) -> Unit, onDismiss: () -> Unit) {
         AlertDialog(
             onDismissRequest = onDismiss,
             title = { Text(stringResource(R.string.netz_pick_sunrise)) },
             text = {
                 Column {
-                    for ((k, label) in listOf(NetzActivity.SunriseKind.ANY_PEAK to R.string.netz_any_peak, NetzActivity.SunriseKind.FULL_REVEAL to R.string.netz_full_reveal)) {
+                    for ((k, label) in listOf(SunriseKind.ANY_PEAK to R.string.netz_any_peak, SunriseKind.FULL_REVEAL to R.string.netz_full_reveal)) {
                         Row(
                             Modifier.fillMaxWidth().selectable(selected = k == selected, role = Role.RadioButton) { onPick(k) }.padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1270,8 +1272,5 @@ class HorizonViewActivity : AppCompatActivity() {
         private const val MAX_REDRAWS = 3
         private const val PREVIEW_AFTER_MS = 1500L
         private const val NIGHT_SKY = 0xFF04060C
-        /** The refraction coefficient and Earth radius the panorama's terrain is drawn with (PanoramaRenderer). */
-        private const val PANORAMA_K = 0.13
-        private const val EARTH_RADIUS_M = 6371008.8
     }
 }

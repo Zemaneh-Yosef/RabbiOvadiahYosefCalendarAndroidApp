@@ -2,11 +2,11 @@ package com.ej.rovadiahyosefcalendar.classes.netz
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import com.ej.rovadiahyosefcalendar.classes.royzmanim.DataEnvironment
+import com.ej.rovadiahyosefcalendar.classes.royzmanim.HostUnreachableException
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.RefractionRepository
 import java.io.File
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -28,7 +28,15 @@ class TerrainTiles @JvmOverloads constructor(
      * over, and a new terrain release replaces them; null (no horizon): the latest tiles, unversioned.
      */
     private val terrainKey: String? = null,
+    /** Turns tile image bytes into pixels; the default is Android's [BitmapFactory] (tests decode with a plain JVM's). */
+    private val decoder: TileDecoder = AndroidTileDecoder,
 ) {
+
+    /** A PNG / JPEG tile image decoded to 256x256 ARGB pixels, row-major (null: not a decodable 256x256 image). */
+    fun interface TileDecoder {
+        /** [premultiplied]: the pixels' alpha is applied to their colour (the imagery); false: the raw values (the DEM encodes in them). */
+        fun decode(bytes: ByteArray, premultiplied: Boolean): IntArray?
+    }
 
     /**
      * Tiles fetched by [prefetch], keyed by (z, x, y). Missing tiles are simply absent. [complete]: every height in the server's
@@ -149,7 +157,7 @@ class TerrainTiles @JvmOverloads constructor(
         if (serves) {
             readDem(file(demServer, z, x, y, "png"), false)?.let { return it }
             val none = file(demServer, z, x, y, "none")
-            val never = none.isFile && System.currentTimeMillis() - none.lastModified() < NONE_KEEP_MS
+            val never = none.isFile && DataEnvironment.now() - none.lastModified() < NONE_KEEP_MS
             if (!never && serverFails.get() < MAX_FAILS) {
                 val v = terrainKey?.let { "?v=$it" } ?: ""
                 val r = fetch("$server/v1/terrain-tiles/$z/$x/$y.png$v", 5000, SERVER_READ_TIMEOUT_MS, serverFails)
@@ -226,21 +234,7 @@ class TerrainTiles @JvmOverloads constructor(
 
     // ---- shared plumbing ----
 
-    private fun decodePixels(bytes: ByteArray, premultiplied: Boolean): IntArray? {
-        val opts = BitmapFactory.Options().apply {
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-            inPremultiplied = premultiplied
-        }
-        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
-        try {
-            if (bmp.width != TILE || bmp.height != TILE) return null
-            val px = IntArray(TILE * TILE)
-            bmp.getPixels(px, 0, TILE, 0, 0, TILE, TILE)
-            return px
-        } finally {
-            bmp.recycle()
-        }
-    }
+    private fun decodePixels(bytes: ByteArray, premultiplied: Boolean): IntArray? = decoder.decode(bytes, premultiplied)
 
     /** A download's body (on a 200), HTTP status (0 when none came back), and an error answer's "pending" (will be there later). */
     private class Got(val bytes: ByteArray?, val status: Int, val pending: Boolean = false,
@@ -255,20 +249,11 @@ class TerrainTiles @JvmOverloads constructor(
      * (no disconnect) so the next tile from the same host skips the TLS handshake.
      */
     private fun fetch(url: String, connectMs: Int, readMs: Int, fails: AtomicInteger?): Got {
-        var conn: HttpURLConnection? = null
-        var reached = false
         return try {
-            conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = connectMs
-                readTimeout = readMs
-                setRequestProperty("User-Agent", "ZemanehYosef-Android")
-            }
-            conn.connect()
-            reached = true
-            val status = conn.responseCode
+            val r = DataEnvironment.transport.get(url, mapOf("User-Agent" to "ZemanehYosef-Android"), connectMs, readMs)
+            val status = r.status
             if (status != 200) {
-                val err = try { conn.errorStream?.use { it.readBytes() } } catch (e: IOException) { conn.disconnect(); null } // drained: reusable
-                val body = err?.let { try { org.json.JSONObject(String(it)) } catch (e: Exception) { null } }
+                val body = try { org.json.JSONObject(String(r.body)) } catch (e: Exception) { null }
                 fails?.set(0)
                 if (status == 503 && body?.optBoolean("computing", false) == true) {
                     return Got(null, status, false, body.optInt("etaS", 0).takeIf { it > 0 },
@@ -276,15 +261,12 @@ class TerrainTiles @JvmOverloads constructor(
                 }
                 return Got(null, status, body?.optBoolean("pending", false) == true)
             }
-            val bytes = conn.inputStream.use { it.readBytes() }
             fails?.set(0)
-            Got(bytes, status)
-        } catch (e: IOException) {
-            if (!reached) fails?.incrementAndGet()
-            conn?.disconnect()
+            Got(r.body, status)
+        } catch (e: HostUnreachableException) {
+            fails?.incrementAndGet()
             Got(null, 0)
         } catch (e: Exception) {
-            conn?.disconnect()
             Got(null, 0)
         }
     }
@@ -363,5 +345,24 @@ class TerrainTiles @JvmOverloads constructor(
         private val SERVER_ZOOMS = 8..14
         /** A tile the server hasn't built yet can take it well over the connect timeout to answer. */
         private const val SERVER_READ_TIMEOUT_MS = 20_000
+    }
+}
+
+/** The device's decoder: [BitmapFactory], ARGB_8888. */
+internal object AndroidTileDecoder : TerrainTiles.TileDecoder {
+    override fun decode(bytes: ByteArray, premultiplied: Boolean): IntArray? {
+        val opts = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inPremultiplied = premultiplied
+        }
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+        try {
+            if (bmp.width != TerrainTiles.TILE || bmp.height != TerrainTiles.TILE) return null
+            val px = IntArray(TerrainTiles.TILE * TerrainTiles.TILE)
+            bmp.getPixels(px, 0, TerrainTiles.TILE, 0, 0, TerrainTiles.TILE, TerrainTiles.TILE)
+            return px
+        } finally {
+            bmp.recycle()
+        }
     }
 }

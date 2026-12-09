@@ -64,10 +64,13 @@ object ModelRuns {
 
     private val records = ConcurrentHashMap<String, Record>()
 
+    /** Tests: forget the run records read so far. */
+    internal fun forgetRecordsForTests() = records.clear()
+
     /** A domain's last run, or null (unreadable / not read yet without the network). */
     private fun lastRun(d: Domain, network: Boolean): Run? {
         val url = "${d.host}${d.domain}/static/meta.json"
-        val now = System.currentTimeMillis()
+        val now = DataEnvironment.now()
         val hit = records[url]
         if (hit != null && (!network || now - hit.at < RECORD_REUSE_MS)) return hit.run
         if (!network) return null
@@ -90,7 +93,7 @@ object ModelRuns {
      */
     @JvmStatic
     fun runState(domains: List<Domain>, fetchedAt: Long, fallbackTtlMs: Long, network: Boolean): State {
-        val now = System.currentTimeMillis()
+        val now = DataEnvironment.now()
         var current = true
         var nextCheckAt = Long.MAX_VALUE
         var anyRecord = false

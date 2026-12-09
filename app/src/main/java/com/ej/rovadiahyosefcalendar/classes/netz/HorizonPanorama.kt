@@ -1,7 +1,6 @@
 package com.ej.rovadiahyosefcalendar.classes.netz
 
 import android.graphics.Bitmap
-import android.graphics.PointF
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.DemHorizonPoint
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.HorizonProfile
 import kotlin.math.abs
@@ -36,13 +35,17 @@ data class PanoramaView(
     val air: SkyAir = SkyAir.TYPICAL,
 )
 
+/** A pixel position in a [Panorama] (px from its top-left corner). */
+data class ScreenPoint(val x: Float, val y: Float)
+
 /**
  * A rendered terrain skyline plus the pinhole projection it was drawn with, so the caller can place
  * the sun (apparent altitude) in exactly the same frame.
  */
 class Panorama(
     val view: PanoramaView,
-    val bitmap: Bitmap,          // width x height, ARGB_8888, sky pixels fully transparent
+    /** view.width x view.height ARGB pixels, row-major; sky pixels fully transparent. */
+    val pixels: IntArray,
     val skylineY: FloatArray,    // per column: y (px) of the top of the terrain; `height` where no terrain was hit
     val eyeM: Double,            // the eye height actually used
     /** All heights came from the server's terrain; false: some from AWS (the server slow or unreachable), worth redrawing. */
@@ -51,6 +54,9 @@ class Panorama(
     val preview: Boolean = false,
 ) {
     private val f = (view.width / 2.0) / tan(Math.toRadians(view.hFovDeg) / 2)
+
+    /** The picture as a bitmap (ARGB_8888), made the first time the screen asks for it. */
+    val bitmap: Bitmap by lazy { Bitmap.createBitmap(pixels, view.width, view.height, Bitmap.Config.ARGB_8888) }
 
     /** The apparent altitude (degrees) of the drawn ridge toward [azDeg]; null outside the image or where no terrain was hit. */
     fun skylineAltAt(azDeg: Double): Double? {
@@ -65,7 +71,7 @@ class Panorama(
     }
 
     /** Apparent az/alt (degrees) to pixel; null if behind the camera. */
-    fun project(azDeg: Double, altDeg: Double): PointF? {
+    fun project(azDeg: Double, altDeg: Double): ScreenPoint? {
         var daz = (azDeg - view.headingDeg) % 360.0
         if (daz > 180) daz -= 360 else if (daz <= -180) daz += 360
         if (abs(daz) >= 89.0) return null
@@ -74,7 +80,7 @@ class Panorama(
         val cy = view.horizonFraction * view.height + f * tan(Math.toRadians(view.centreAltDeg))
         val y = cy - f * tan(Math.toRadians(altDeg)) / cos(dr)
         if (!x.isFinite() || !y.isFinite()) return null
-        return PointF(x.toFloat(), y.toFloat())
+        return ScreenPoint(x.toFloat(), y.toFloat())
     }
 
     /** Azimuth (deg east of north) seen at pixel column [x]. */
@@ -96,8 +102,9 @@ class Panorama(
  * k = 0.13 baked in) to match how the sun is drawn.
  */
 object PanoramaRenderer {
-    private const val R = 6371008.8
-    private const val K = 0.13
+    /** Mean Earth radius (m) and standard air's refraction coefficient the terrain is drawn with (also NetzScene.elevationAngle). */
+    const val EARTH_RADIUS_M = 6371008.8
+    const val REFRACTION_K = 0.13
     private const val MIN_D = 5.0
     private const val MAX_D = 150_000.0
     private const val EQ = 40075016.686
@@ -150,10 +157,10 @@ object PanoramaRenderer {
             var d = MIN_D
             for (i in 0 until n) {
                 dist[i] = d
-                val dl = d / R
+                val dl = d / EARTH_RADIUS_M
                 sinD[i] = sin(dl)
                 cosD[i] = cos(dl)
-                curv[i] = d * d * (1 - K) / (2 * R)
+                curv[i] = d * d * (1 - REFRACTION_K) / (2 * EARTH_RADIUS_M)
                 hazeI[i] = (min(hazeMax, 1 - exp(-d / hazeScaleM)) * 256).toInt()
                 val footprint = d * hFovRad / w
                 val z = floor(ln(EQ * cosLat / (256 * footprint)) / LN2 + 0.5).toInt()
@@ -273,9 +280,7 @@ object PanoramaRenderer {
             skyline[x] = max(0f, yTopF)
         }
 
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        bmp.setPixels(pix, 0, w, 0, 0, w, h)
-        return Panorama(view, bmp, skyline, eye, fetched.complete && !preview, preview)
+        return Panorama(view, pix, skyline, eye, fetched.complete && !preview, preview)
     }
 
     /** The index of the first sample at or beyond [m] metres ([dist] ascending). */

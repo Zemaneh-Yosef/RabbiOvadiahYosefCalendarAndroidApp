@@ -190,7 +190,7 @@ object OpenMeteo {
     @JvmStatic
     @JvmOverloads
     fun fetchNormals(latitude: Double, longitude: Double, years: Int = 5, humidity: Boolean = false, timeoutMs: Int = 60000): EventNormals {
-        val endYear = LocalDate.now(ZoneOffset.UTC).year - 1
+        val endYear = DataEnvironment.today(ZoneOffset.UTC).year - 1
         val startYear = endYear - years + 1
         val url = "$ARCHIVE_URL?latitude=${f4(latitude)}&longitude=${f4(longitude)}&start_date=$startYear-01-01&end_date=$endYear-12-31" +
             "&hourly=temperature_2m${if (humidity) ",dew_point_2m" else ""}&timeformat=unixtime&timezone=GMT"
@@ -514,7 +514,7 @@ object OpenMeteoPath {
         private fun levelsFor(m: String) = (if (Regex("^(cmc_)?gem").containsMatchIn(m)) GEM_LEVELS_MB else DEFAULT_LEVELS_MB) + (if (high) HIGH_LEVELS_MB else IntArray(0))
 
         override fun refresh() {
-            val now = System.currentTimeMillis()
+            val now = DataEnvironment.now()
             val span = (days + 1) * 86400000.0
             val t0 = now - 86400000.0
             val pts = ArrayList<DoubleArray>()
@@ -695,7 +695,7 @@ class ServerPathAtmosphere(
     val eventCount get() = synchronized(byKey) { byKey.size }
 
     init {
-        val yesterday = Instant.ofEpochMilli(System.currentTimeMillis() - 86400000 + (longitude / 15 * 3600000).toLong()).atZone(ZoneOffset.UTC).toLocalDate()
+        val yesterday = Instant.ofEpochMilli(DataEnvironment.now() - 86400000 + (longitude / 15 * 3600000).toLong()).atZone(ZoneOffset.UTC).toLocalDate()
         ranges.add(Pair(yesterday, days))
         loadRange(yesterday, days)
     }

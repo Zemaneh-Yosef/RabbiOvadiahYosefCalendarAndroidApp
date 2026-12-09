@@ -94,6 +94,10 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.ej.rovadiahyosefcalendar.R
 import com.ej.rovadiahyosefcalendar.classes.ROZmanimCalendar
 import com.ej.rovadiahyosefcalendar.classes.ZmanimNames
+import com.ej.rovadiahyosefcalendar.classes.netz.NetzCountdown
+import com.ej.rovadiahyosefcalendar.classes.netz.NetzDay
+import com.ej.rovadiahyosefcalendar.classes.netz.NetzPhase
+import com.ej.rovadiahyosefcalendar.classes.netz.NetzScene
 import com.ej.rovadiahyosefcalendar.classes.netz.Panorama
 import com.ej.rovadiahyosefcalendar.classes.netz.PanoramaRenderer
 import com.ej.rovadiahyosefcalendar.classes.netz.PanoramaView
@@ -101,6 +105,7 @@ import com.ej.rovadiahyosefcalendar.classes.netz.PhysicalSky
 import com.ej.rovadiahyosefcalendar.classes.netz.SkyAir
 import com.ej.rovadiahyosefcalendar.classes.netz.SkyAirClient
 import com.ej.rovadiahyosefcalendar.classes.netz.SkyMoon
+import com.ej.rovadiahyosefcalendar.classes.netz.SunriseKind
 import com.ej.rovadiahyosefcalendar.classes.netz.SkyColors
 import com.ej.rovadiahyosefcalendar.classes.netz.TerrainTiles
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.HorizonSet
@@ -137,9 +142,6 @@ import androidx.core.content.edit
  * the next day's sunrise.
  */
 class NetzActivity : AppCompatActivity() {
-
-    /** Which sunrise is counted down to. */
-    enum class SunriseKind(val pref: String) { ANY_PEAK("anyPeak"), FULL_REVEAL("fullReveal") }
 
     private lateinit var prefs: SharedPreferences
     // a calendar equals another for the same place and date (KosherJava's equals), so the new one would not count as a change
@@ -278,36 +280,6 @@ class NetzActivity : AppCompatActivity() {
     // ------------------------------------------------------------------------------------------------ the day's moments
 
     /**
-     * One day's sunrise of the chosen kind, the chatzot after it and the hatzot halayla before it. partial: only the sunrise yet
-     * (chatzot and hatzot halayla follow: see dayOf).
-     */
-    private class Day(val sunrise: Instant?, val fromTerrain: Boolean, val chatzot: Instant?, val hatzotHalayla: Instant?, val partial: Boolean = false)
-
-    /** What is shown at an instant: counting down to (or up from, after it) a day's sunrise. */
-    private class Phase(val day: Day, val countingUp: Boolean)
-
-    /**
-     * A day's moments. Without full, only the sunrise: chatzot and hatzot halayla are traced through the day's air too, which
-     * the first time for a place takes a second or two each, and the countdown needn't wait for them.
-     */
-    private fun dayOf(cal: ROZmanimCalendar, date: LocalDate, kind: SunriseKind, full: Boolean = true): Day {
-        cal.localDate = date
-        val visibleSunrise = cal.haNetz// null without a terrain horizon: then both kinds are from sea level (mishor)
-        val sunrise = if (kind == SunriseKind.FULL_REVEAL) cal.sunriseFullDisk else visibleSunrise ?: cal.seaLevelSunrise
-        if (!full) return Day(sunrise, visibleSunrise != null, null, null, partial = true)
-        return Day(sunrise, visibleSunrise != null, cal.chatzot, cal.previousSolarMidnight)
-    }
-
-    /** beforeNoon: the Sun is still east of the meridian (stands in for chatzot until it is known). */
-    private fun phaseAt(today: Day, tomorrow: Day, now: Instant, beforeNoon: Boolean): Phase {
-        val rise = today.sunrise
-        if (rise != null && now.isBefore(rise)) return Phase(today, false)
-        if (rise != null && today.partial) return if (beforeNoon) Phase(today, true) else Phase(tomorrow, false)
-        if (rise != null && today.chatzot != null && now.isBefore(today.chatzot)) return Phase(today, true)
-        return Phase(tomorrow, false)
-    }
-
-    /**
      * The air at a date's sunrise: the haze (aerosol optical depth) when the Sun is rising through the horizon (the forecast's,
      * else the month's average there), what it is made of and how high it is mixed (with the haze data, and within the
      * forecast's days), the near-ground humidity and temperature of the weather the sunrise is computed with, and the ozone
@@ -329,16 +301,6 @@ class NetzActivity : AppCompatActivity() {
         return SkyAir.of(aod, spec, haze, ozone)
     }
 
-    /** The vantage point of the horizon set that wins the sunrise in this direction (as the website picks it). */
-    private fun vantageFor(set: HorizonSet?, azDeg: Double): HorizonSetPoint? {
-        if (set == null || set.points.isEmpty()) return null
-        for (p in set.points) for (w in p.wins[SolarEvent.SUNRISE] ?: emptyList()) {
-            val inside = if (w[0] <= w[1]) azDeg >= w[0] && azDeg <= w[1] else azDeg >= w[0] || azDeg <= w[1]
-            if (inside) return p
-        }
-        return set.points.firstOrNull { it.sunrise != null } ?: set.points[0]
-    }
-
     // ------------------------------------------------------------------------------------------------ the screen
 
     /** A drawn sky: the image, the ground's brightness and colour, and how long it took (ms; newTables: the air's tables were built). */
@@ -354,7 +316,7 @@ class NetzActivity : AppCompatActivity() {
         val ps = PhysicalSky(SkyColors.apparentAltitude(sunSky[0]), sunSky[1], air ?: SkyAir.TYPICAL, elevationM, lightPollution, year, moon)
         val t1 = SystemClock.elapsedRealtime()
         val rows = (SKY_COLS.toLong() * hPx / max(1, wPx)).toInt().coerceIn(SKY_COLS / 2, SKY_COLS * 3)
-        val im = ps.render(SKY_COLS, rows, max(1, wPx), max(1, hPx), headingDeg, centreAltDeg, HORIZON_FRACTION, fovDeg)
+        val im = ps.render(SKY_COLS, rows, max(1, wPx), max(1, hPx), headingDeg, centreAltDeg, NetzScene.HORIZON_FRACTION, fovDeg)
         val image = Triple(Bitmap.createBitmap(im.argb, im.cols, im.rows, Bitmap.Config.ARGB_8888).asImageBitmap(),
             (im.ground * 256).roundToInt() / 256f, (im.groundColour * 64).roundToInt() / 64f)
         val t2 = SystemClock.elapsedRealtime()
@@ -391,7 +353,7 @@ class NetzActivity : AppCompatActivity() {
         // Today's and tomorrow's moments, calculated on a background thread: with new weather data the calculator's caches are
         // empty and each sunrise is traced through the air. Kept with the kind and date they are for: new data for the same ones
         // leave the old times up until the new ones are ready, while another kind or date shows "calculating" until then.
-        var computed by remember { mutableStateOf<Pair<Pair<SunriseKind, LocalDate>, Pair<Day, Day>>?>(null) }
+        var computed by remember { mutableStateOf<Pair<Pair<SunriseKind, LocalDate>, Pair<NetzDay, NetzDay>>?>(null) }
         // Each new calendar is worked out in turn, never cancelling the one under way: a burst of them (as the visible sunrises
         // land after a start) would otherwise keep restarting it, and the first times would wait for the burst to end.
         LaunchedEffect(kind, today) {
@@ -399,15 +361,15 @@ class NetzActivity : AppCompatActivity() {
                 val copy = (calendar ?: return@collect).copy// a copy of its own (the date is set on it), sharing the calculator and its caches
                 // nothing up yet for this kind and date: the sunrises first, so the countdown starts at once
                 if (computed?.first != Pair(kind, today)) {
-                    val quick = withContext(Dispatchers.Default) { Pair(dayOf(copy, today, kind, false), dayOf(copy, today.plusDays(1), kind, false)) }
+                    val quick = withContext(Dispatchers.Default) { Pair(NetzCountdown.dayOf(copy, today, kind, false), NetzCountdown.dayOf(copy, today.plusDays(1), kind, false)) }
                     computed = Pair(Pair(kind, today), quick)
                 }
-                val d = withContext(Dispatchers.Default) { Pair(dayOf(copy, today, kind), dayOf(copy, today.plusDays(1), kind)) }
+                val d = withContext(Dispatchers.Default) { Pair(NetzCountdown.dayOf(copy, today, kind), NetzCountdown.dayOf(copy, today.plusDays(1), kind)) }
                 computed = Pair(Pair(kind, today), d)
             }
         }
         val days = computed?.takeIf { it.first == Pair(kind, today) }?.second
-        val phase = days?.let { phaseAt(it.first, it.second, now, StarNightfall.sunAltAz(now.toEpochMilli().toDouble(), lat, lon)[1] < 180.0) }
+        val phase = days?.let { NetzCountdown.phaseAt(it.first, it.second, now, StarNightfall.sunAltAz(now.toEpochMilli().toDouble(), lat, lon)[1] < 180.0) }
         val target = phase?.day?.sunrise
 
         // The sky follows the Sun, but never from earlier than the hatzot halayla before the counted sunrise: before it, the
@@ -441,24 +403,11 @@ class NetzActivity : AppCompatActivity() {
 
             // the panorama, rendered smaller than the screen and stretched (the terrain is soft at this scale anyway)
             val horizonSet = cal.refractionData?.horizon
-            val vantage = vantageFor(horizonSet, riseAltAz?.get(1) ?: 90.0)
-            val renderW = min(wPx, MAX_RENDER_WIDTH).coerceAtLeast(1)
-            val renderH = (hPx.toLong() * renderW / max(1, wPx)).toInt().coerceAtLeast(1)
-            val aspect = renderW.toDouble() / renderH
-            val view = if (riseAltAz == null || skyAir == null) null else PanoramaView(
-                lat = vantage?.lat ?: lat,
-                lon = vantage?.lon ?: lon,
-                eyeM = vantage?.height,
-                headingDeg = (riseAltAz[1] * 10).roundToInt() / 10.0,
-                centreAltDeg = (SkyColors.apparentAltitude(riseAltAz[0]) * 20).roundToInt() / 20.0,
-                horizonFraction = HORIZON_FRACTION,
-                hFovDeg = (BASE_FOV_DEG * aspect).coerceIn(MIN_FOV_DEG, MAX_FOV_DEG),
-                width = renderW,
-                height = renderH,
-                horizon = vantage?.sunrise,
-                terrainKey = horizonSet?.terrainKey,
-                air = skyAir,
-            )
+            val vantage = NetzCountdown.vantageFor(horizonSet, riseAltAz?.get(1) ?: 90.0)
+            val renderW = NetzScene.renderWidth(wPx)
+            val renderH = NetzScene.renderHeight(wPx, hPx)
+            val view = if (riseAltAz == null || skyAir == null) null else
+                NetzScene.view(lat, lon, horizonSet, vantage, riseAltAz[0], riseAltAz[1], wPx, hPx, skyAir)
             // The sky in every direction on the screen (see PhysicalSky), for the Sun at skyTime, the day's air, the light pollution
             // and the eye's height, seen as the panorama sees it: worked out on a small grid away from the main thread (the
             // countdown never waits for it: the last sky stays up until the next is ready) and stretched smoothly over the screen.
@@ -467,7 +416,7 @@ class NetzActivity : AppCompatActivity() {
             // (SKY_DUTY). Each frame's time is logged (tag NetzSky); the first for an air includes SkySpectrum's tables.
             val skyHeading = view?.headingDeg ?: riseAltAz?.get(1) ?: sunNow[1]
             val skyCentreAlt = view?.centreAltDeg ?: 0.0
-            val skyFov = (BASE_FOV_DEG * aspect).coerceIn(MIN_FOV_DEG, MAX_FOV_DEG)
+            val skyFov = NetzScene.hFovDeg(renderW, renderH)
             val skyElevation = vantage?.height ?: cal.geoLocation?.elevation ?: 0.0
             val lightPollution = data?.haze?.blpCdM2
             val latestSkyTime by rememberUpdatedState(skyTime)
@@ -516,6 +465,7 @@ class NetzActivity : AppCompatActivity() {
                 suspend fun renderOnce(preview: Boolean): Panorama? = try {
                     withContext(Dispatchers.IO) {
                         PanoramaRenderer.render(TerrainTiles(cacheDir, terrainKey = view.terrainKey), view, preview) { !isActive }
+                            ?.also { it.bitmap } // its bitmap made here, off the main thread
                     }
                 } catch (e: CancellationException) {
                     throw e// the screen was left: not a failure
@@ -558,14 +508,10 @@ class NetzActivity : AppCompatActivity() {
             // standard refraction, so they can disagree by a little: shift the drawn Sun by the difference, so that at the
             // counted moment its top (Any Peak) or bottom (Full Reveal) is exactly on the drawn ridge.
             val sunOffset = remember(pano, riseAltAz, kind, phase?.day?.fromTerrain) {
-                val ridge = if (phase?.day?.fromTerrain == true && riseAltAz != null) pano?.skylineAltAt(riseAltAz[1]) else null
-                if (ridge == null || riseAltAz == null) 0.0 else {
-                    val centre = if (kind == SunriseKind.FULL_REVEAL) ridge + SUN_RADIUS_DEG else ridge - SUN_RADIUS_DEG
-                    (centre - SkyColors.apparentAltitude(riseAltAz[0])).coerceIn(-MAX_SUN_OFFSET_DEG, MAX_SUN_OFFSET_DEG)
-                }
+                NetzScene.sunOffset(pano, riseAltAz?.get(0), riseAltAz?.get(1), kind, phase?.day?.fromTerrain == true)
             }
-            val horizonY = pano?.project(pano.view.headingDeg, 0.0)?.y?.times(scale) ?: (hPx * HORIZON_FRACTION)
-            val groundTopAt = { x: Float -> pano?.skylineAt(x / scale)?.times(scale) ?: (hPx * HORIZON_FRACTION) }
+            val horizonY = pano?.project(pano.view.headingDeg, 0.0)?.y?.times(scale) ?: (hPx * NetzScene.HORIZON_FRACTION)
+            val groundTopAt = { x: Float -> pano?.skylineAt(x / scale)?.times(scale) ?: (hPx * NetzScene.HORIZON_FRACTION) }
             // the terrain as lit now: dimmer, and greyer in night vision
             val darken = remember(ground, groundColour) {
                 ColorFilter.colorMatrix(ColorMatrix().apply {
@@ -601,13 +547,11 @@ class NetzActivity : AppCompatActivity() {
                 )
                 if (pano != null) {
                     val img = image
-                    val f = (pano.view.width / 2.0) / tan(Math.toRadians(pano.view.hFovDeg / 2))
                     // the Sun now, behind the terrain (drawn first, so the ridge hides what is below it), raised or lowered by
                     // sunOffset so it clears the drawn ridge when the countdown ends
-                    val app = SkyColors.apparentAltitude(sunNow[0]) + sunOffset
-                    if (app > -1.5) pano.project(sunNow[1], app)?.let { c ->
-                        val r = max(5.0, f * tan(Math.toRadians(SUN_RADIUS_DEG))).toFloat() * scale
-                        val centre = Offset(c.x * scale, c.y * scale)
+                    NetzScene.sunDisc(pano, sunNow[0], sunNow[1], sunOffset)?.let { disc ->
+                        val r = disc.radius.toFloat() * scale
+                        val centre = Offset(disc.x * scale, disc.y * scale)
                         drawCircle(
                             Brush.radialGradient(listOf(Color(0x99FFC861), Color(0x00FFC861)), centre, r * 4),
                             radius = r * 4, center = centre,
@@ -622,12 +566,8 @@ class NetzActivity : AppCompatActivity() {
                     // the horizon the Sun comes up over: a gold line along the drawn ridge (where no terrain was hit, the level
                     // horizon), with a thin dark edge for the sky and the ground
                     val ridge = Path()
-                    var x = 0f
-                    while (x <= size.width) {
-                        val top = pano.skylineAt(x / scale)
-                        val y = if (top >= pano.view.height - 0.5f) horizonY else top * scale
-                        if (x == 0f) ridge.moveTo(x, y) else ridge.lineTo(x, y)
-                        x += 2.dp.toPx()
+                    for ((i, pt) in NetzScene.ridge(pano, scale, size.width, 2.dp.toPx(), horizonY).withIndex()) {
+                        if (i == 0) ridge.moveTo(pt.x, pt.y) else ridge.lineTo(pt.x, pt.y)
                     }
                     drawPath(ridge, Color(0xCC7C2D12), style = Stroke(4.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
                     drawPath(ridge, Color(0xFFF5B400), style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
@@ -748,13 +688,10 @@ class NetzActivity : AppCompatActivity() {
 
     /** The label, the kind of sunrise, and the time in three columns, in the sky above the horizon. */
     @Composable
-    private fun Countdown(phase: Phase, now: Instant, kind: SunriseKind, heightPx: Float, widthPx: Float) {
+    private fun Countdown(phase: NetzPhase, now: Instant, kind: SunriseKind, heightPx: Float, widthPx: Float) {
         val density = LocalDensity.current
         val target = phase.day.sunrise
-        val seconds = if (target == null) null else abs(target.epochSecond - now.epochSecond).let {
-            // counting down shows the whole seconds left (ceil), so it reaches 00 at the moment itself
-            if (!phase.countingUp && target.toEpochMilli() - now.toEpochMilli() > it * 1000) it + 1 else it
-        }
+        val seconds = NetzCountdown.secondsShown(phase, now)
         // after sunrise the numbers dim: it has passed
         val textColor = if (phase.countingUp) Color.White.copy(alpha = 0.55f) else Color.White
         val shadow = Shadow(Color.Black.copy(alpha = 0.35f), Offset(0f, 2f), 8f)
@@ -833,17 +770,8 @@ class NetzActivity : AppCompatActivity() {
 
     companion object {
         private const val PREF_KIND = "netzCountdownSunriseKind"
-        /** Where the counted sunrise's height sits on the screen, from the top. */
-        private const val HORIZON_FRACTION = 0.82f
         /** The Sun's centre below the horizon at a sea-level sunrise (refraction + its radius), where the haze is taken. */
         private const val SUNRISE_DEPRESSION_DEG = 0.833
-        private const val MAX_RENDER_WIDTH = 720
-        /**
-         * Horizontal field of view per unit of aspect ratio: about 14 degrees top to bottom on any screen, so a ridge a few
-         * tenths of a degree high still reads, and the 18% below the horizon reaches about 2.5 degrees down (the near ground,
-         * which the imagery can't detail at this scale, kept to a strip).
-         */
-        private const val BASE_FOV_DEG = 14.0
         /** Columns of the grid the sky is worked out on (rows: as many as keep the cells square-ish) */
         private const val SKY_COLS = 24
         /** How often the sky is worked out again (s) */
@@ -857,16 +785,11 @@ class NetzActivity : AppCompatActivity() {
         private const val SKY_TABLES_MS = 150L
         /** The sky until it is first worked out */
         private const val NIGHT_SKY = 0xFF04060C
-        private const val MIN_FOV_DEG = 5.0
-        private const val MAX_FOV_DEG = 60.0
-        private const val SUN_RADIUS_DEG = 0.2666
         private const val OFFLINE_RETRY_MS = 60_000L
         /** How many times a picture drawn partly from AWS heights is redrawn, OFFLINE_RETRY_MS apart. */
         private const val MAX_REDRAWS = 3
         /** How long the picture may take before a rough preview is drawn in the meantime. */
         private const val PREVIEW_AFTER_MS = 1500L
-        /** The most the drawn Sun is moved to meet the drawn ridge; more means the picture is not of that horizon. */
-        private const val MAX_SUN_OFFSET_DEG = 1.0
         /** The longest the "updating" banner stays up: downloads time out well before this, so reaching it means something got stuck. */
         private const val MAX_UPDATING_MS = 120_000L
     }

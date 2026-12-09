@@ -62,7 +62,7 @@ object RefractionStatus {
         val p = place(lat, lon)
         downloads.compute(p) { _, n -> if (n == null || n <= 1) null else n - 1 }
         if (waitingForHorizon) horizonWaits[p] = true else horizonWaits.remove(p)
-        if (failed) failedAt[p] = System.currentTimeMillis()
+        if (failed) failedAt[p] = DataEnvironment.now()
         changed()
     }
 
@@ -74,7 +74,7 @@ object RefractionStatus {
 
     /** Computing with the place's data failed (e.g. a visible sunrise): reported like a failed download. */
     internal fun computeFailed(lat: Double, lon: Double) {
-        failedAt[place(lat, lon)] = System.currentTimeMillis()
+        failedAt[place(lat, lon)] = DataEnvironment.now()
         changed()
     }
 

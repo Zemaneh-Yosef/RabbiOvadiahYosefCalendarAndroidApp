@@ -1,5 +1,6 @@
 package com.ej.rovadiahyosefcalendar.classes.netz
 
+import com.ej.rovadiahyosefcalendar.classes.royzmanim.DataEnvironment
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.WeatherHttp
 import org.json.JSONObject
 import java.time.Instant
@@ -61,7 +62,7 @@ object SkyAirClient {
         val aq = try {
             hourly(WeatherHttp.getOpenMeteo("$AQ_URL?$q&hourly=${aqVars.joinToString(",")}") as JSONObject, aqVars)
         } catch (e: Exception) { null }
-        return Entry(System.currentTimeMillis(), blh.join(), aq)
+        return Entry(DataEnvironment.now(), blh.join(), aq)
     }
 
     /** The haze at a place at an instant (blocking: call off the main thread), or null when nothing is known. */
@@ -70,7 +71,7 @@ object SkyAirClient {
         val key = "${f2(Math.round(lat * 10) / 10.0)},${f2(Math.round(lon * 10) / 10.0)}"
         var mine = false
         val pending = synchronized(cache) {
-            cache[key]?.takeIf { System.currentTimeMillis() - it.at < KEEP_MS }?.let { return haze(it.blh, it.aq, instant.epochSecond) }
+            cache[key]?.takeIf { DataEnvironment.now() - it.at < KEEP_MS }?.let { return haze(it.blh, it.aq, instant.epochSecond) }
             loading.getOrPut(key) { mine = true; CompletableFuture() }
         }
         if (mine) {
@@ -85,7 +86,7 @@ object SkyAirClient {
     /** Starts fetching a place's forecasts (if not kept already) on a background thread, so that [at] finds them when asked. */
     @JvmStatic
     fun prefetch(lat: Double, lon: Double) {
-        CompletableFuture.runAsync { try { at(lat, lon, Instant.now()) } catch (e: Exception) { } }
+        CompletableFuture.runAsync { try { at(lat, lon, Instant.ofEpochMilli(DataEnvironment.now())) } catch (e: Exception) { } }
     }
 
     private fun haze(blh: Hourly?, aq: Hourly?, s: Long): Haze? {

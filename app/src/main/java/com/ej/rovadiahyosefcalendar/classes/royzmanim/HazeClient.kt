@@ -50,7 +50,7 @@ object HazeClient {
     /** CAMS's archive at a place, hourly (August 2022 to the end of last month), for the averages. */
     @JvmStatic
     fun fetchHazeNormals(latitude: Double, longitude: Double): HazeNormals {
-        val now = LocalDate.now(ZoneOffset.UTC)
+        val now = DataEnvironment.today(ZoneOffset.UTC)
         val end = now.withDayOfMonth(1).minusDays(1).toString()
         val url = "$AQ_URL?latitude=${f4(latitude)}&longitude=${f4(longitude)}&hourly=aerosol_optical_depth&start_date=$HAZE_HISTORY_START&end_date=$end&timeformat=unixtime&timezone=GMT"
         val j = WeatherHttp.getOpenMeteo(url, timeoutMs = 60000) as JSONObject
@@ -78,7 +78,7 @@ object HazeClient {
                 j = WeatherHttp.getJson(url, 30000, "GEFS-Aerosols request")
             } catch (e: Exception) {
                 if (attempt >= retries) throw e
-                Thread.sleep(2000L * (attempt + 1))
+                DataEnvironment.sleep(2000L * (attempt + 1))
                 attempt++
             }
         }
@@ -139,7 +139,7 @@ object HazeClient {
                 if (e.status != 503 || body == null || !body.optBoolean("computing", false)) throw e
                 val retryS = body.optInt("retryAfterS", 0).takeIf { it > 0 } ?: 15
                 if (waited + retryS > LIGHT_POLLUTION_MAX_WAIT_S) throw e
-                Thread.sleep(retryS * 1000L)
+                DataEnvironment.sleep(retryS * 1000L)
                 waited += retryS
             }
         }

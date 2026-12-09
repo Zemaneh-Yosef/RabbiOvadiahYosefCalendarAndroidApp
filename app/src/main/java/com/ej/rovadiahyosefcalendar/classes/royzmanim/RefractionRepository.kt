@@ -128,6 +128,20 @@ object RefractionRepository {
         }
     }
 
+    /** Tests: store in [folder] (null: nowhere, as before [init]) and forget everything held in memory. */
+    internal fun useStorageForTests(folder: File?) {
+        dir = folder
+        knownLoaded = false
+        known.clear()
+        cells.clear()
+        memory.clear()
+        referenceHaze.clear()
+        horizonRetries.clear()
+        lastAttempt.clear()
+        RefractionSupport.forgetVisibleSunrisesForTests()
+        ModelRuns.forgetRecordsForTests()
+    }
+
     /** The folder the data are stored in (null before [init]). */
     @JvmStatic
     internal fun storageDir(): File? = dir
@@ -447,7 +461,7 @@ object RefractionRepository {
     }
 
     private fun yesterdayAt(lon: Double): LocalDate =
-        Instant.ofEpochMilli(System.currentTimeMillis() + (lon / 15 * 3600000).toLong()).atZone(ZoneOffset.UTC).toLocalDate().minusDays(1)
+        Instant.ofEpochMilli(DataEnvironment.now() + (lon / 15 * 3600000).toLong()).atZone(ZoneOffset.UTC).toLocalDate().minusDays(1)
 
     // ------------------------------------------------------------------------------------- haze
 
@@ -456,7 +470,7 @@ object RefractionRepository {
         val normals = HazeClient.seriesFromJson(st.optJSONObject("normals")) ?: return null
         if (normals.aod.isEmpty()) return null
         val fetchedAt = if (st.isNull("forecastFetchedAt")) null else st.optLong("forecastFetchedAt", 0).takeIf { it > 0 }
-        val fresh = fetchedAt != null && System.currentTimeMillis() - fetchedAt < FORECAST_MAX_AGE_MS
+        val fresh = fetchedAt != null && DataEnvironment.now() - fetchedAt < FORECAST_MAX_AGE_MS
         val range = st.optJSONArray("normalsRange")
         return HazeData(
             normals = normals,
@@ -478,7 +492,7 @@ object RefractionRepository {
         val id = placeId(lat, lon)
         val file = if (reference) dir?.let { File(it, "reference_${id.replace(',', '_')}.haze.json") } else fileFor(id, "haze")
         val st = readJson(file)
-        val now = System.currentTimeMillis()
+        val now = DataEnvironment.now()
         val normalsOk = st != null && st.optJSONObject("normals") != null && now - st.optLong("normalsFetchedAt", 0) < HAZE_NORMALS_MAX_AGE_MS
         // CAMS's forecast: again once CAMS has a newer run (NOAA's stand-in: after HAZE_TTL_MS)
         val fetchedAt = if (st != null && st.has("forecastFetchedAt") && !st.isNull("forecastFetchedAt")) st.optLong("forecastFetchedAt", 0) else null
@@ -536,7 +550,7 @@ object RefractionRepository {
 
     /** Whether a haze forecast fetched then is still the newest (see [ModelRuns]; NOAA's stand-in: after HAZE_TTL_MS). */
     private fun hazeForecastState(source: String?, fetchedAt: Long, lat: Double, lon: Double, network: Boolean): ModelRuns.State =
-        if (source == "gefs") ModelRuns.State(System.currentTimeMillis() - fetchedAt < HAZE_TTL_MS, fetchedAt + HAZE_TTL_MS)
+        if (source == "gefs") ModelRuns.State(DataEnvironment.now() - fetchedAt < HAZE_TTL_MS, fetchedAt + HAZE_TTL_MS)
         else ModelRuns.runState(ModelRuns.hazeDomains(lat, lon), fetchedAt, HAZE_TTL_MS, network)
 
     /** Whether a forecast fetched then is still the newest the place's models have (see [ModelRuns]). */
@@ -574,7 +588,7 @@ object RefractionRepository {
         val st = readJson(climateFile(lat, lon)) ?: return false
         val e = ClimateEnvelope.parse(st.optJSONObject("envelope")) ?: return false
         ClimateEnvelope.set(e)
-        return System.currentTimeMillis() - st.optLong("fetchedAt") < CLIMATE_MAX_AGE_MS
+        return DataEnvironment.now() - st.optLong("fetchedAt") < CLIMATE_MAX_AGE_MS
     }
 
     /**
@@ -593,7 +607,7 @@ object RefractionRepository {
                     val e = ClimateEnvelope.parse(j)
                     if (e == null) "climate envelope: unusable answer" else {
                         ClimateEnvelope.set(e)
-                        climateFile(lat, lon)?.let { f -> writeJson(null, f, JSONObject().put("fetchedAt", System.currentTimeMillis()).put("envelope", j)) }
+                        climateFile(lat, lon)?.let { f -> writeJson(null, f, JSONObject().put("fetchedAt", DataEnvironment.now()).put("envelope", j)) }
                         null
                     }
                 }
@@ -618,7 +632,7 @@ object RefractionRepository {
             return null
         }
         val stat = readJson(fileFor(p.horizon.id, Kind.HORIZON.file))
-        val fc = readJson(fileFor(p.forecast.id, Kind.FORECAST.file))?.takeIf { System.currentTimeMillis() - it.optLong("fetchedAt") <= FORECAST_MAX_AGE_MS }
+        val fc = readJson(fileFor(p.forecast.id, Kind.FORECAST.file))?.takeIf { DataEnvironment.now() - it.optLong("fetchedAt") <= FORECAST_MAX_AGE_MS }
         val haze = hazeFromStored(readJson(fileFor(p.haze.id, Kind.HAZE.file)), readSky(p.sky.id))
         val normals = readNormals(p.normals.id)
         if (stat == null && fc == null && haze == null && normals == null) return null
@@ -695,7 +709,7 @@ object RefractionRepository {
         val p = places(rawLat, rawLon)
         inUse = p.ids
         val notes = ArrayList<String>()
-        val now = System.currentTimeMillis()
+        val now = DataEnvironment.now()
         // reading a place counts as using it, for the pruning by age
         for (s in p.ids) for (k in Kind.entries) fileFor(s, k.file)?.takeIf { it.isFile }?.setLastModified(now)
 
@@ -879,7 +893,7 @@ object RefractionRepository {
             val hazeOk = !RefractionSupport.hazeTzet || hazeStaleIn(stored, rawLat, rawLon) > 0
             if (stored != null && terrainOk && hazeOk) return false
         }
-        val now = System.currentTimeMillis()
+        val now = DataEnvironment.now()
         val last = lastAttempt[key]
         if (last != null && now - last < RETRY_MS) return false
         lastAttempt[key] = now
@@ -919,7 +933,7 @@ object RefractionRepository {
             else -> 0
         }
         val blocked = WeatherHttp.openMeteoBlockedUntil()
-        if (blocked > 0) return maxOf(MIN_RECHECK_MS, blocked - System.currentTimeMillis() + 1_000)
+        if (blocked > 0) return maxOf(MIN_RECHECK_MS, blocked - DataEnvironment.now() + 1_000)
         // stale now (a load is under way, or failed offline): look again after the retry interval
         return if (staleIn > 0) maxOf(MIN_RECHECK_MS, staleIn + 1_000) else RETRY_MS
     }
@@ -929,7 +943,7 @@ object RefractionRepository {
         val haze = data?.haze ?: return 0
         val at = haze.forecastFetchedAt ?: return 0
         val s = hazeForecastState(haze.forecastSource, at, lat, lon, network = !isMainThread())
-        return if (s.current) maxOf(0, s.nextCheckAt - System.currentTimeMillis()) else 0
+        return if (s.current) maxOf(0, s.nextCheckAt - DataEnvironment.now()) else 0
     }
 
     /**
@@ -941,6 +955,6 @@ object RefractionRepository {
         val at = cached(rawLat, rawLon)?.forecastFetchedAt ?: return 0
         val fc = places(rawLat, rawLon).forecast
         val s = forecastState(fc.lat, fc.lon, at, network = !isMainThread())
-        return if (s.current) maxOf(0, s.nextCheckAt - System.currentTimeMillis()) else 0
+        return if (s.current) maxOf(0, s.nextCheckAt - DataEnvironment.now()) else 0
     }
 }

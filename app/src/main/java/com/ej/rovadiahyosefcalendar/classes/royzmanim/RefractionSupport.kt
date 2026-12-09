@@ -270,6 +270,13 @@ object RefractionSupport {
      * The visible sunrises computed, kept in a file so that the next run of the app shows them at once instead of the sea-level
      * sunrise while they are computed again. Only today and later are kept.
      */
+    /** Tests: forget the visible sunrises held in memory (computed, pending, and those read from the storage folder). */
+    internal fun forgetVisibleSunrisesForTests() {
+        synchronized(visibleCache) { visibleCache.clear() }
+        synchronized(pending) { pending.clear() }
+        VisibleSunriseStore.forget()
+    }
+
     private object VisibleSunriseStore {
         private const val FILE = "visible-sunrises.json"
         private const val MAX_ENTRIES = 400
@@ -302,6 +309,13 @@ object RefractionSupport {
         @Synchronized
         fun get(key: String): Pair<String, Double>? = load()[key]
 
+        /** Writes what is waiting to be written, then forgets what was read, so the next use reads the storage folder again. */
+        @Synchronized
+        fun forget() {
+            if (writeQueued) save()
+            entries = null
+        }
+
         @Synchronized
         fun put(key: String, fingerprint: String, ms: Double) {
             val map = load()
@@ -318,7 +332,7 @@ object RefractionSupport {
             synchronized(this) {
                 writeQueued = false
                 val map = load()
-                val today = LocalDate.now().minusDays(1)// the time zone of the place may be a day behind
+                val today = DataEnvironment.today().minusDays(1)// the time zone of the place may be a day behind
                 map.entries.removeAll { e ->
                     val date = try { LocalDate.parse(e.key.substringAfterLast('|')) } catch (ex: Exception) { null }
                     date == null || date.isBefore(today)

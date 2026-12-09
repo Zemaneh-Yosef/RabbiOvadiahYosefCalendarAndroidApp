@@ -22,9 +22,7 @@ class RefractionRepositoryPlacesTest {
     @Before
     fun reset() {
         dir = tmp.newFolder("refraction-v2")
-        field("dir").set(null, dir)
-        field("knownLoaded").setBoolean(null, false)
-        for (m in listOf("known", "cells", "memory")) (field(m).get(null) as MutableMap<*, *>).clear()
+        RefractionRepository.useStorageForTests(dir)
     }
 
     private fun name(lat: Double, lon: Double, kind: String) = String.format(Locale.ROOT, "%.5f_%.5f.%s.json", lat, lon, kind)

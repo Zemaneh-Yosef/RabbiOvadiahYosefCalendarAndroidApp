@@ -389,7 +389,7 @@ class ROYSPACalculator @JvmOverloads constructor(
         return doubleArrayOf(t[0], t[2])
     }
 
-    private fun topocentric(jdUT: Double, latitude: Double, longitude: Double, elevationMeters: Double): DoubleArray {
+    internal fun topocentric(jdUT: Double, latitude: Double, longitude: Double, elevationMeters: Double): DoubleArray {
         val sc = solarCoords(jdUT)
         val alpha = sc[0]; val delta = sc[1]; val nu = sc[3]; val radius = sc[4]
         var h = (nu + longitude - alpha) % 360.0
@@ -448,7 +448,7 @@ class ROYSPACalculator @JvmOverloads constructor(
      * [RA, declination, true obliquity, apparent Greenwich sidereal time, distance (AU), apparent longitude] (degrees): the
      * place computed at 0h UT of each day and interpolated between the five nearest days (Meeus 3.8).
      */
-    private fun solarCoords(jdUT: Double): DoubleArray {
+    internal fun solarCoords(jdUT: Double): DoubleArray {
         val n0 = round(jdUT - 0.5) + 0.5
         val n = jdUT - n0
         val tag = if (applyDeltaT) (deltaTOverride?.toString() ?: "iers-ut1") else "none"
@@ -482,7 +482,7 @@ class ROYSPACalculator @JvmOverloads constructor(
     fun apparentSolarCoords(jdUT: Double): DoubleArray = solarCoords(jdUT)
 
     /** Equation of time in minutes (Meeus 28.1), from the apparent place above. */
-    private fun equationOfTime(jdUT: Double): Double {
+    internal fun equationOfTime(jdUT: Double): Double {
         val sc = solarCoords(jdUT)
         val jce = julianCenturiesTT(jdUT)
         val jme = jce / 10
