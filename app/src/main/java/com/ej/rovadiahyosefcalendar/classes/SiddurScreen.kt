@@ -776,7 +776,7 @@ private fun SiddurRow(
 		if (currentText.imageAttachment == HighlightString.ImageAttachment.MENORAH) {
 			Image(
 				painter = painterResource(id = AppR.drawable.menorah),
-				contentDescription = "Menorah",
+				contentDescription = stringResource(AppR.string.menorah),
 				modifier = Modifier
 					.align(Alignment.CenterHorizontally)
 					.padding(8.dp)

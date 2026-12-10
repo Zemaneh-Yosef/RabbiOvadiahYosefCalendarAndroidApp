@@ -107,7 +107,7 @@
     <LinearLayout
         android:id="@+id/date_buttons"
         android:layout_width="match_parent"
-        android:layout_height="40dp"
+        android:layout_height="48dp"
         android:layout_gravity="center"
         android:gravity="center"
         android:layoutDirection="ltr"
@@ -117,10 +117,10 @@
             android:id="@+id/prev_day"
             android:layout_width="0dp"
             android:layout_weight="1"
-            android:layout_height="44dp"
+            android:layout_height="48dp"
             android:padding="1dp"
             android:backgroundTint="?android:attr/colorBackground"
-            android:contentDescription="@string/left"
+            android:contentDescription="@string/previous_day"
             android:drawableLeft="@drawable/baseline_arrow_back_24"
             style="?android:attr/button" />
 
@@ -128,7 +128,7 @@
             android:id="@+id/calendar"
             android:layout_width="0dp"
             android:layout_weight="1"
-            android:layout_height="44dp"
+            android:layout_height="48dp"
             android:backgroundTint="?attr/colorPrimary"
             android:drawableTint="?attr/colorOnPrimary"
             android:contentDescription="@string/change_date"
@@ -138,10 +138,10 @@
             android:id="@+id/next_day"
             android:layout_width="0dp"
             android:layout_weight="1"
-            android:layout_height="44dp"
+            android:layout_height="48dp"
             android:padding="1dp"
             android:backgroundTint="?android:attr/colorBackground"
-            android:contentDescription="@string/right"
+            android:contentDescription="@string/next_day"
             android:drawableEnd="@drawable/baseline_arrow_forward_24"
             style="?android:attr/button" />
 

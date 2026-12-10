@@ -392,7 +392,7 @@ public class DailySummaryController {
     public void applyThemeColors() {
         if (!sSharedPreferences.getBoolean("useImage", false)) {
             int cardColor = sSharedPreferences.getBoolean("customBackgroundColor", false) && !sSharedPreferences.getBoolean("useDefaultBackgroundColor", false)
-                    ? sSharedPreferences.getInt("bColor", 0x32312C)
+                    ? sSharedPreferences.getInt("bColor", 0xFF32312C)
                     : MaterialColors.getColor(mContext, com.google.android.material.R.attr.colorSurfaceContainerHigh, ContextCompat.getColor(mContext, R.color.cardview_background));
             mBinding.dailyCard.setCardBackgroundColor(cardColor);
             mBinding.parshaCard.setCardBackgroundColor(cardColor);

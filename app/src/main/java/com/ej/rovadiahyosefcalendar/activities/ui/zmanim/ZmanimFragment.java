@@ -2152,7 +2152,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                 }
             } else if (sSharedPreferences.getBoolean("customBackgroundColor", false) &&
                     !sSharedPreferences.getBoolean("useDefaultBackgroundColor", false)) {
-                int bgColor = sSharedPreferences.getInt("bColor", 0x32312C);
+                int bgColor = sSharedPreferences.getInt("bColor", 0xFF32312C);
                 mLayout.setBackgroundColor(bgColor);
                 binding.nextDay.setBackgroundColor(bgColor);
                 binding.prevDay.setBackgroundColor(bgColor);

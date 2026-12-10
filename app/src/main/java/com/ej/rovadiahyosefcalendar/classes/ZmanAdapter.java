@@ -34,6 +34,7 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.content.res.AppCompatResources;
+import androidx.core.graphics.ColorUtils;
 import androidx.core.text.HtmlCompat;
 import androidx.preference.PreferenceManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -54,6 +55,9 @@ import java.time.Instant;
 import java.util.List;
 
 public class ZmanAdapter extends RecyclerView.Adapter<ZmanAdapter.ZmanViewHolder> {
+
+    /** About 65% opacity: visibly secondary, yet above WCAG's 4.5:1 contrast for the default text colour on the default surface. */
+    private static final int DIMMED_TEXT_ALPHA = 0xA6;
 
     private List<ZmanListEntry> zmanim;
     private final OnClickListeners.OnZmanClickListener onZmanClickListener;
@@ -313,7 +317,7 @@ public class ZmanAdapter extends RecyclerView.Adapter<ZmanAdapter.ZmanViewHolder
                 holder.itemView.setBackgroundResource(0);
             } else if (mSharedPreferences.getBoolean("customBackgroundColor", false) &&
                     !mSharedPreferences.getBoolean("useDefaultBackgroundColor", false)) {
-                holder.itemView.setBackgroundColor(mSharedPreferences.getInt("bColor", 0x32312C));
+                holder.itemView.setBackgroundColor(mSharedPreferences.getInt("bColor", 0xFF32312C));
             }
 
             if (mSharedPreferences.getBoolean("customTextColor", false)) {
@@ -323,8 +327,9 @@ public class ZmanAdapter extends RecyclerView.Adapter<ZmanAdapter.ZmanViewHolder
             }
 
             if (zmanim.get(position).isShouldBeDimmed()) {
-                holder.mLeftTextView.setTextColor(context.getResources().getColor(R.color.disabled_gray, context.getTheme()));
-                holder.mRightTextView.setTextColor(context.getResources().getColor(R.color.disabled_gray, context.getTheme()));
+                // Dim the row's own text colour rather than swap in a faint grey, so it stays readable on any background
+                holder.mLeftTextView.setTextColor(ColorUtils.setAlphaComponent(holder.mLeftTextView.getCurrentTextColor(), DIMMED_TEXT_ALPHA));
+                holder.mRightTextView.setTextColor(ColorUtils.setAlphaComponent(holder.mRightTextView.getCurrentTextColor(), DIMMED_TEXT_ALPHA));
             }
 
             if (zmanim.get(position).getZmanListEntryType() == ALOT_HASHACHAR_ZMAN) {
