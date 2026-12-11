@@ -30,14 +30,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.rememberSelectionState
-import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -87,6 +84,17 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.mutableIntStateOf
@@ -105,10 +113,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
 
 // 1. Define a type for our scroll event lambda
 typealias ScrollToPosition = (Int) -> Unit
@@ -197,8 +201,7 @@ private fun SiddurScreen(
 	val context = LocalContext.current
 	val sharedPreferences = remember { PreferenceManager.getDefaultSharedPreferences(context) }
 
-	var textSize by remember { mutableFloatStateOf(getMigratedTextSize(sharedPreferences)) }
-	var isJustified by remember { mutableStateOf(sharedPreferences.getBoolean("isJustified", false)) }
+	var textSize by remember { mutableFloatStateOf(getMigratedTextSize(sharedPreferences).coerceIn(TEXT_SIZES)) }
 	val fontPreference = remember { sharedPreferences.getString("font", "Guttman Keren") ?: "Guttman Keren" }
 
 	// The prayer, built again when the man / woman or the minyan switch changes; the section menu follows it.
@@ -229,6 +232,38 @@ private fun SiddurScreen(
 	LaunchedEffect(scrollToPosition) {
 		onScrollRequested(scrollToPosition)
 	}
+
+	// Changing the text size keeps the text at focalY (pixels from the top of the list) where it is: the row there stays at the same
+	// point under it, as a fraction of the row, while the text reflows around it.
+	var zoomAnchor by remember { mutableStateOf<ZoomAnchor?>(null) }
+	fun resize(newSize: Float, focalY: Float) {
+		val size = newSize.coerceIn(TEXT_SIZES)
+		if (size == textSize) return
+		val info = listState.layoutInfo
+		val row = info.visibleItemsInfo.firstOrNull { focalY < it.offset + it.size } ?: info.visibleItemsInfo.lastOrNull()
+		if (row != null && row.size > 0) {
+			val fraction = ((focalY - row.offset) / row.size).coerceIn(0f, 1f)
+			zoomAnchor = ZoomAnchor(row.index, fraction, focalY, info)
+			// Placed in the same frame as if the row grew with the square of the text size (lines as many and as tall), and exactly once
+			// it is measured, below
+			val ratio = size / textSize
+			listState.requestScrollToItem(row.index, (fraction * row.size * ratio * ratio - focalY).roundToInt())
+		}
+		textSize = size
+	}
+	LaunchedEffect(listState) {
+		snapshotFlow { listState.layoutInfo }.collect { info ->
+			val anchor = zoomAnchor ?: return@collect
+			if (info === anchor.before) return@collect
+			zoomAnchor = null
+			val row = info.visibleItemsInfo.firstOrNull { it.index == anchor.index } ?: return@collect
+			val drift = row.offset + anchor.fraction * row.size - anchor.focalY
+			if (abs(drift) >= 1f) listState.dispatchRawDelta(drift)
+		}
+	}
+	fun saveTextSize() = sharedPreferences.edit { putFloat("TextSize", textSize) }
+	val currentResize by rememberUpdatedState(::resize)
+	val currentSave by rememberUpdatedState(::saveTextSize)
 
 	// State for the category dropdown menu
 	var showCategoryMenu by remember { mutableStateOf(false) }
@@ -333,30 +368,31 @@ private fun SiddurScreen(
 				)
 			)
 		},
-		bottomBar = {
-			SiddurBottomBar(
-				currentTextSize = textSize,
-				isJustified = isJustified,
-				onTextSizeChange = { newSize ->
-					textSize = newSize
-					sharedPreferences.edit {
-						putFloat("TextSize", newSize)
-					}
-				},
-				onJustifyClick = {
-					isJustified = !isJustified
-					sharedPreferences.edit { putBoolean("isJustified", isJustified) }
-				}
-			)
-		}
 	) { innerPadding ->
 		var focusedRow by remember { mutableIntStateOf(-1) }
 		LazyColumn(
 			modifier = Modifier
 				.fillMaxWidth()
 				// Padding, not contentPadding: a list that reaches up behind the top bar isn't "below" its buttons, so the D-pad's down
-				// key would skip the whole prayer and land on the text size slider. The bars are opaque, so it looks the same.
+				// key would skip the whole prayer. The bar is opaque, so it looks the same.
 				.padding(innerPadding)
+				// Pinch to change the text size, around the point between the fingers; one finger still scrolls
+				.pointerInput(Unit) {
+					awaitEachGesture {
+						awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+						var pinched = false
+						do {
+							val event = awaitPointerEvent(PointerEventPass.Initial)
+							if (event.changes.count { it.pressed } >= 2) {
+								val zoom = event.calculateZoom()
+								if (zoom != 1f) currentResize(textSize * zoom, event.calculateCentroid().y)
+								event.changes.forEach { it.consume() }
+								pinched = true
+							}
+						} while (event.changes.any { it.pressed })
+						if (pinched) currentSave()
+					}
+				}
 				// D-pad: a row can be taller than the screen (a long paragraph). Up/down first scroll through the rest of the focused
 				// row, half a screen at a time, and only then move the focus to the next row, so no text is skipped.
 				.onPreviewKeyEvent { event ->
@@ -391,7 +427,6 @@ private fun SiddurScreen(
 					},
 					currentText = currentText,
 					textSize = textSize,
-					isJustified = isJustified,
 					fontPreference = fontPreference,
 					jewishDateInfo = jewishDateInfo,
 					context = context
@@ -414,53 +449,11 @@ fun getMigratedTextSize(sharedPreferences: SharedPreferences): Float {
     }
 }
 
-@Composable
-private fun SiddurBottomBar(
-    currentTextSize: Float,
-    isJustified: Boolean,
-    onTextSizeChange: (Float) -> Unit,
-    onJustifyClick: () -> Unit
-) {
-    BottomAppBar(
-        containerColor = getThemeColor(android.R.attr.windowBackground),
-        contentColor = getThemeColor(android.R.attr.textColorPrimary) // M3 uses contentColor
-    ) {
-        val focusManager = LocalFocusManager.current
-        val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-        val valueRange = 18f..45f
-        Slider(
-            value = currentTextSize,
-            onValueChange = onTextSizeChange,
-            valueRange = valueRange,
-            modifier = Modifier
-                .weight(1f)
-                .dpadFocusRing()
-                // D-pad: the slider would use every arrow key to change its value, so the focus could never leave it. Up and down
-                // move the focus instead, and left/right move on once the slider is at that end.
-                .onPreviewKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown) {
-                        return@onPreviewKeyEvent false
-                    }
-                    val atStart = currentTextSize <= valueRange.start
-                    val atEnd = currentTextSize >= valueRange.endInclusive
-                    when (event.key) {
-                        Key.DirectionUp -> focusManager.moveFocus(FocusDirection.Up).let { true }
-                        Key.DirectionDown -> focusManager.moveFocus(FocusDirection.Down).let { true }
-                        Key.DirectionRight -> if ((!isRtl && atEnd) || (isRtl && atStart)) focusManager.moveFocus(FocusDirection.Right) else false
-                        Key.DirectionLeft -> if ((!isRtl && atStart) || (isRtl && atEnd)) focusManager.moveFocus(FocusDirection.Left) else false
-                        else -> false
-                    }
-                }
-        )
-        IconButton(onClick = onJustifyClick, modifier = Modifier.dpadFocusRing(cornerRadius = null)) {
-            Icon(
-                painter = painterResource(id = if (isJustified) AppR.drawable.baseline_format_align_justify_24 else AppR.drawable.baseline_format_align_right_24),
-                contentDescription = stringResource(AppR.string.justify_text),
-                tint = LocalContentColor.current
-            )
-        }
-    }
-}
+/** The text sizes pinching goes between. */
+private val TEXT_SIZES = 18f..45f
+
+/** Where a change of text size keeps the text: [fraction] of the way down row [index] stays at [focalY] (measured on [before]). */
+private class ZoomAnchor(val index: Int, val fraction: Float, val focalY: Float, val before: LazyListLayoutInfo)
 
 @Composable
 private fun Compass(instructionalText: String) {
@@ -594,7 +587,6 @@ private fun SiddurRow(
 	onFocusChange: (Boolean) -> Unit,
 	currentText: HighlightString,
 	textSize: Float,
-	isJustified: Boolean,
 	fontPreference: String,
 	jewishDateInfo: JewishDateInfo,
 	context: Context
@@ -717,8 +709,7 @@ private fun SiddurRow(
 
 		val textAlign = when {
 			isCategory || isInstruction -> TextAlign.Center
-			isJustified -> TextAlign.Justify
-			else -> TextAlign.Right
+			else -> TextAlign.Justify
 		}
 
 		val textStyle = TextStyle(
