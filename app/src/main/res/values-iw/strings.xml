@@ -782,6 +782,8 @@
     <string name="siddur_for_woman">סידור לאשה</string>
     <string name="siddur_with_minyan">תפילה במניין</string>
     <string name="siddur_alone">תפילה ביחיד: החלקים שנאמרים רק במניין מוסתרים</string>
+    <string name="siddur_text_size">גודל הטקסט</string>
+    <string name="siddur_go_to_section">מעבר לחלק בתפילה</string>
     <string name="horizon_view">הצג אופק</string>
     <string name="title_activity_horizon_view">אופק</string>
     <string name="horizon_loading">משרטט את פני השטח…</string>

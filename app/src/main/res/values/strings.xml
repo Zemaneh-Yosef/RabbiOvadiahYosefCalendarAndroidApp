@@ -559,6 +559,8 @@
     <string name="siddur_for_woman">Siddur for a woman</string>
     <string name="siddur_with_minyan">Praying with a minyan</string>
     <string name="siddur_alone">Praying alone: the parts said only with a minyan are hidden</string>
+    <string name="siddur_text_size">Text size</string>
+    <string name="siddur_go_to_section">Go to a section</string>
     <string name="horizon_view">View Horizon</string>
     <string name="title_activity_horizon_view">Horizon</string>
     <string name="horizon_loading">Drawing the terrain…</string>

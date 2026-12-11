@@ -45,6 +45,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
@@ -107,6 +108,15 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.unit.Dp
+import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyListItemInfo
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.platform.LocalConfiguration
 
 // 1. Define a type for our scroll event lambda
 typealias ScrollToPosition = (Int) -> Unit
@@ -138,7 +148,7 @@ fun SiddurScreenEntry(
  * @param cornerRadius the ring's corners, or null for a round ring (icon buttons)
  */
 @Composable
-private fun Modifier.dpadFocusRing(cornerRadius: Dp? = 12.dp, onFocusChange: (Boolean) -> Unit = {}): Modifier {
+internal fun Modifier.dpadFocusRing(cornerRadius: Dp? = 12.dp, onFocusChange: (Boolean) -> Unit = {}): Modifier {
 	val inputModeManager = LocalInputModeManager.current
 	var hasFocus by remember { mutableStateOf(false) }
 	val ringColor = MaterialTheme.colorScheme.secondary
@@ -249,7 +259,102 @@ private fun SiddurScreen(
 	// State for the category dropdown menu
 	var showCategoryMenu by remember { mutableStateOf(false) }
 
+	fun toggleWoman() {
+		isWoman = !isWoman
+		sharedPreferences.edit { putBoolean(SiddurMaker.PREF_IS_WOMAN, isWoman) }
+		content = reloadContent()
+		showSwitchSnackbar(if (isWoman) AppR.string.siddur_for_woman else AppR.string.siddur_for_man)
+	}
+	fun toggleMinyan() {
+		withMinyan = !withMinyan
+		sharedPreferences.edit { putBoolean(SiddurMaker.PREF_WITH_MINYAN, withMinyan) }
+		content = reloadContent()
+		showSwitchSnackbar(if (withMinyan) AppR.string.siddur_with_minyan else AppR.string.siddur_alone)
+	}
+
+	// The row with the D-pad's focus (-1: none), and a way to give the focus back to a row
+	var focusedRow by remember { mutableIntStateOf(-1) }
+	val rowFocus = remember { mutableMapOf<Int, FocusRequester>() }
+
+	// A step of the text size from the keys (the TV panel, Ctrl + and -): the text at the top of the reading row, or at the top of the
+	// screen, stays where it is
+	fun stepTextSize(newSize: Float, readingRow: Int) {
+		val row = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == readingRow }
+		resize(newSize, row?.offset?.coerceAtLeast(0)?.toFloat() ?: 0f)
+		saveTextSize()
+	}
+
+	// TV: the man / woman and minyan switches, the text size and the sections are in one panel, opened from the top bar or the
+	// remote's menu key
+	val isTv = LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
+	var panel by remember { mutableStateOf(TvPanelPage.CLOSED) }
+	var readingRow by remember { mutableIntStateOf(-1) }// the row that had the focus when the panel opened
+	var focusBack by remember { mutableStateOf<(() -> Unit)?>(null) }
+	val panelButtonFocus = remember { FocusRequester() }
+	fun openPanel() {
+		readingRow = focusedRow
+		panel = TvPanelPage.MAIN
+	}
+	// Gives the focus back to the reading place without scrolling: to the reading row if it is all on screen (or fills it), else
+	// to the first row that is
+	fun focusReadingPlace() {
+		val info = listState.layoutInfo
+		val viewport = info.viewportEndOffset
+		fun fits(it: LazyListItemInfo) = (it.offset >= 0 && it.offset + it.size <= viewport) || (it.offset <= 0 && it.offset + it.size >= viewport)
+		val target = info.visibleItemsInfo.firstOrNull { it.index == readingRow && fits(it) }
+			?: info.visibleItemsInfo.firstOrNull { fits(it) && rowFocus.containsKey(it.index) }
+		if (target == null || runCatching { rowFocus[target.index]?.requestFocus() }.getOrNull() == null) {
+			runCatching { panelButtonFocus.requestFocus() }
+		}
+	}
+	fun closePanel() {
+		panel = TvPanelPage.CLOSED
+		focusBack = if (readingRow >= 0) ::focusReadingPlace else ({ runCatching { panelButtonFocus.requestFocus() } })
+	}
+	fun jumpTo(position: Int) {
+		if (panel == TvPanelPage.CLOSED) {
+			coroutineScope.launch { listState.animateScrollToItem(position) }
+			return
+		}
+		panel = TvPanelPage.CLOSED
+		coroutineScope.launch {
+			listState.scrollToItem(position)
+			withFrameNanos { }
+			readingRow = position
+			focusReadingPlace()
+		}
+	}
+	LaunchedEffect(panel, focusBack) {
+		val back = focusBack ?: return@LaunchedEffect
+		if (panel == TvPanelPage.CLOSED) {
+			withFrameNanos { }
+			focusBack = null
+			back()
+		}
+	}
+	BackHandler(enabled = panel != TvPanelPage.CLOSED) {
+		if (panel == TvPanelPage.SECTIONS) panel = TvPanelPage.MAIN_FROM_SECTIONS else closePanel()
+	}
+
 	Scaffold(
+		modifier = Modifier.onPreviewKeyEvent { event ->
+			when {
+				isTv && event.key == Key.Menu -> {
+					if (event.type == KeyEventType.KeyUp) {
+						if (panel == TvPanelPage.CLOSED) openPanel() else closePanel()
+					}
+					true
+				}
+				// Ctrl + / Ctrl - / Ctrl 0 change the text size, as zooming does elsewhere
+				event.isCtrlPressed && event.type == KeyEventType.KeyDown -> when (event.key) {
+					Key.Equals, Key.Plus, Key.NumPadAdd -> { stepTextSize(textSize * TEXT_STEP, focusedRow); true }
+					Key.Minus, Key.NumPadSubtract -> { stepTextSize(textSize / TEXT_STEP, focusedRow); true }
+					Key.Zero, Key.NumPad0 -> { stepTextSize(DEFAULT_TEXT_SIZE, focusedRow); true }
+					else -> false
+				}
+				else -> false
+			}
+		},
 		snackbarHost = { SnackbarHost(snackbarHostState) },
 		topBar = {
 			CenterAlignedTopAppBar(
@@ -271,31 +376,24 @@ private fun SiddurScreen(
 					}
 				},
 				actions = {
+					if (isTv) {
+						IconButton(
+							onClick = ::openPanel,
+							modifier = Modifier.focusRequester(panelButtonFocus).dpadFocusRing(cornerRadius = null)
+						) {
+							Icon(painter = painterResource(id = AppR.drawable.baseline_menu_24), contentDescription = stringResource(AppR.string.settings))
+						}
+						return@CenterAlignedTopAppBar
+					}
 					// man / woman: the woman's forms, and no tallit, tefillin or blessings women don't say
-					IconButton(
-						onClick = {
-							isWoman = !isWoman
-							sharedPreferences.edit { putBoolean(SiddurMaker.PREF_IS_WOMAN, isWoman) }
-							content = reloadContent()
-							showSwitchSnackbar(if (isWoman) AppR.string.siddur_for_woman else AppR.string.siddur_for_man)
-						},
-						modifier = Modifier.dpadFocusRing(cornerRadius = null)
-					) {
+					IconButton(onClick = ::toggleWoman, modifier = Modifier.dpadFocusRing(cornerRadius = null)) {
 						Icon(
 							painter = painterResource(id = if (isWoman) AppR.drawable.baseline_woman_24 else AppR.drawable.baseline_man_24),
 							contentDescription = stringResource(if (isWoman) AppR.string.siddur_for_woman else AppR.string.siddur_for_man)
 						)
 					}
 					// with a minyan (10+) or alone: alone hides the parts said only with a minyan
-					IconButton(
-						onClick = {
-							withMinyan = !withMinyan
-							sharedPreferences.edit { putBoolean(SiddurMaker.PREF_WITH_MINYAN, withMinyan) }
-							content = reloadContent()
-							showSwitchSnackbar(if (withMinyan) AppR.string.siddur_with_minyan else AppR.string.siddur_alone)
-						},
-						modifier = Modifier.dpadFocusRing(cornerRadius = null)
-					) {
+					IconButton(onClick = ::toggleMinyan, modifier = Modifier.dpadFocusRing(cornerRadius = null)) {
 						Icon(
 							painter = painterResource(id = if (withMinyan) AppR.drawable.baseline_groups_24 else AppR.drawable.baseline_person_24),
 							contentDescription = stringResource(if (withMinyan) AppR.string.siddur_with_minyan else AppR.string.siddur_alone)
@@ -317,11 +415,7 @@ private fun SiddurScreen(
 									text = { Text(name) },
 									onClick = {
 										showCategoryMenu = false
-										if (index in categoryPositions.indices) {
-											coroutineScope.launch {
-												listState.animateScrollToItem(categoryPositions[index])
-											}
-										}
+										if (index in categoryPositions.indices) jumpTo(categoryPositions[index])
 									}
 								)
 							}
@@ -331,13 +425,12 @@ private fun SiddurScreen(
 			)
 		},
 	) { innerPadding ->
-		var focusedRow by remember { mutableIntStateOf(-1) }
+		// Padding, not contentPadding: a list that reaches up behind the top bar isn't "below" its buttons, so the D-pad's down
+		// key would skip the whole prayer. The bar is opaque, so it looks the same.
+		Box(Modifier.fillMaxSize().padding(innerPadding)) {
 		LazyColumn(
 			modifier = Modifier
-				.fillMaxWidth()
-				// Padding, not contentPadding: a list that reaches up behind the top bar isn't "below" its buttons, so the D-pad's down
-				// key would skip the whole prayer. The bar is opaque, so it looks the same.
-				.padding(innerPadding)
+				.fillMaxSize()
 				// Pinch to change the text size, around the point between the fingers; one finger still scrolls
 				.pointerInput(Unit) {
 					awaitEachGesture {
@@ -379,7 +472,13 @@ private fun SiddurScreen(
 			state = listState
 		) {
 			itemsIndexed(content) { index, currentText ->
+				val focusRequester = remember { FocusRequester() }
+				DisposableEffect(index, focusRequester) {
+					rowFocus[index] = focusRequester
+					onDispose { if (rowFocus[index] === focusRequester) rowFocus.remove(index) }
+				}
 				SiddurRow(
+					focusRequester = focusRequester,
 					onFocusChange = { focused ->
 						if (focused) {
 							focusedRow = index
@@ -394,6 +493,25 @@ private fun SiddurScreen(
 					context = context
 				)
 			}
+		}
+		if (panel != TvPanelPage.CLOSED) {
+			val firstVisible = listState.firstVisibleItemIndex
+			TvPanel(
+				page = panel,
+				isWoman = isWoman,
+				withMinyan = withMinyan,
+				textSize = textSize,
+				sections = categoryNames,
+				currentSection = categoryPositions.indexOfLast { it <= firstVisible }.coerceAtLeast(0),
+				onToggleWoman = ::toggleWoman,
+				onToggleMinyan = ::toggleMinyan,
+				onTextSize = { bigger -> stepTextSize(if (bigger) textSize * TEXT_STEP else textSize / TEXT_STEP, readingRow) },
+				onOpenSections = { panel = TvPanelPage.SECTIONS },
+				onSection = { index -> if (index in categoryPositions.indices) jumpTo(categoryPositions[index]) },
+				// on the left, where the prayer's (Hebrew) lines end, whatever the app's language
+				modifier = Modifier.align(AbsoluteAlignment.TopLeft),
+			)
+		}
 		}
 	}
 }
@@ -413,6 +531,12 @@ fun getMigratedTextSize(sharedPreferences: SharedPreferences): Float {
 
 /** The text sizes pinching goes between. */
 private val TEXT_SIZES = 18f..45f
+
+/** A key's step of the text size (the TV panel, Ctrl + and -): 10 steps from the smallest to the largest. */
+private const val TEXT_STEP = 1.1f
+
+/** The text size Ctrl 0 goes back to (as a new install has). */
+private const val DEFAULT_TEXT_SIZE = 24f
 
 /** Where a change of text size keeps the text: [fraction] of the way down row [index] stays at [focalY] (measured on [before]). */
 private class ZoomAnchor(val index: Int, val fraction: Float, val focalY: Float, val before: LazyListLayoutInfo)
@@ -546,6 +670,7 @@ private fun Compass(instructionalText: String) {
 
 @Composable
 private fun SiddurRow(
+	focusRequester: FocusRequester,
 	onFocusChange: (Boolean) -> Unit,
 	currentText: HighlightString,
 	textSize: Float,
@@ -620,6 +745,7 @@ private fun SiddurRow(
 				false
 			}
 		}
+		.focusRequester(focusRequester)
 		.focusable()
 	) {
 		val isParagraph = currentText.bigWordsStart > 0
