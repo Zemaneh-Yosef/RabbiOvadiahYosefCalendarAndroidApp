@@ -600,4 +600,5 @@
     <string name="app_log_tags_shown">Show… (%1$d of %2$d lines)</string>
     <string name="app_log_choose_tags">Show these tags</string>
     <string name="app_log_app_tags">The app\'s only</string>
+    <string name="based_on_yalkut_yosef_purim_halachot_of_purim_meshulash_siman_688_halachot_31_and_32">Based on Yalkut Yosef Purim, Halachot of Purim Meshulash, Siman 688, Halachot 31 and 32.</string>
 </resources>
