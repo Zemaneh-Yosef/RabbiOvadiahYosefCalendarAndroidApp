@@ -218,7 +218,7 @@ private fun layOutBigWords(text: AnnotatedString, count: Int, style: TextStyle, 
 }
 
 /** How much bigger a paragraph's first words are than the rest of it. */
-private const val BIG_WORDS_SCALE = 1.4f
+internal const val BIG_WORDS_SCALE = 1.4f
 
 /**
  * Makes the first [count] words of every paragraph (paragraphs are split by a blank line) bigger, the way a printed siddur opens a

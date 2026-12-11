@@ -17,6 +17,16 @@ public class HighlightString {
     private boolean isHighlighted = false;
     private int bigWordsStart = 0;
     private ImageAttachment imageAttachment = ImageAttachment.NONE;
+    /** A song the Sefer Torah writes in its own layout, shown that way when the screen is wide enough */
+    private TorahSong torahSong = TorahSong.NONE;
+
+	public TorahSong getTorahSong() {
+		return torahSong;
+	}
+
+	public void setTorahSong(TorahSong torahSong) {
+		this.torahSong = torahSong;
+	}
 
 	public ImageAttachment getImageAttachment() {
 		return imageAttachment;
@@ -45,6 +55,12 @@ public class HighlightString {
         INFO,
         INVERSE_INFO,
         INSTRUCTION
+    }
+
+    public enum TorahSong {
+        NONE,
+        HAAZINU,
+        AZ_YASHIR
     }
 
     public enum ImageAttachment {

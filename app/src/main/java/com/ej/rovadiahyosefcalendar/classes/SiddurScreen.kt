@@ -752,7 +752,17 @@ private fun SiddurRow(
 				)
 				.fillMaxWidth()
 				.padding(horizontal = 16.dp, vertical = verticalPadding)
-			if (isParagraph) {
+			if (isParagraph && currentText.torahSong != HighlightString.TorahSong.NONE) {
+				TorahSongText(
+					text = text,
+					song = currentText.torahSong,
+					bigWordCount = currentText.bigWordsStart,
+					style = textStyle,
+					isRtl = textDirection == TextDirection.Rtl,
+					selectionState = selectionState,
+					modifier = rowModifier
+				)
+			} else if (isParagraph) {
 				BigFirstWordsText(
 					text = text,
 					bigWordCount = currentText.bigWordsStart,
