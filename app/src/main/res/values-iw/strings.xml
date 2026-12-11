@@ -824,4 +824,5 @@
     <string name="app_log_tags_shown">הצג… (%1$d מתוך %2$d שורות)</string>
     <string name="app_log_choose_tags">הצג את התגים האלה</string>
     <string name="app_log_app_tags">של האפליקציה בלבד</string>
+    <string name="based_on_yalkut_yosef_purim_halachot_of_purim_meshulash_siman_688_halachot_31_and_32">על פי ילקוט יוסף,פורים ,דיני פורים משולש, סימן תרפ\"ח, הלכות ל\"א–ל\"ב.</string>
 </resources>

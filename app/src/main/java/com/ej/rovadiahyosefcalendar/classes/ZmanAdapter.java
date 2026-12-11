@@ -192,8 +192,10 @@ public class ZmanAdapter extends RecyclerView.Adapter<ZmanAdapter.ZmanViewHolder
                             showOmerDialog();
                             break;
                         case TACHANUN:
-                        case PURIM_MESHULASH:
                             showTachanunDialog();
+                            break;
+                        case PURIM_MESHULASH:
+                            showPurimMeshulashDialog();
                             break;
                         case HALLEL_OR_CHATZI_HALLEL:
                             showHallelDialog();
@@ -705,6 +707,13 @@ public class ZmanAdapter extends RecyclerView.Adapter<ZmanAdapter.ZmanViewHolder
     private void showTekufaDialog() {
         AlertDialog alertDialog = dialogBuilder.setTitle("Tekufa - Season - תקופה")
                 .setMessage(Utils.isLocaleHebrew(context) ? loadContentFromFile("tekufa-hb.md") : loadContentFromFile("tekufot-en.md"))
+                .create();
+        alertDialog.show();
+    }
+
+    private void showPurimMeshulashDialog() {
+        AlertDialog alertDialog = dialogBuilder.setTitle("Purim Meshulash - פורים משולש")
+                .setMessage(R.string.based_on_yalkut_yosef_purim_halachot_of_purim_meshulash_siman_688_halachot_31_and_32)
                 .create();
         alertDialog.show();
     }
