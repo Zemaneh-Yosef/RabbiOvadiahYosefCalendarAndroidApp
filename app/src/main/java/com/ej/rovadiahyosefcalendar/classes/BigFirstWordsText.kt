@@ -27,11 +27,14 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import kotlin.math.max
+import kotlin.math.min
 
 /*
  * A siddur paragraph opens with its first word or two in big letters, with the first two lines of text beside them.
@@ -147,6 +150,59 @@ private fun layOutBigWords(text: AnnotatedString, count: Int, style: TextStyle, 
 	)
 	val result = buildAnnotatedString {
 		append(text)
+		// Justified text leaves a paragraph's last line as it is. The first lines made their own paragraphs are not the end of the
+		// paragraph, so they are filled out like the lines after them, by widening their spaces: this gives the letter spacing for
+		// the characters [from, to) of [line] to fill [available] pixels (a little short of it, so the line never wraps).
+		fun filling(line: AnnotatedString, from: Int, to: Int, available: Float): List<AnnotatedString.Range<SpanStyle>> {
+			var end = to
+			while (end > from && line.text[end - 1].isWhitespace()) end--
+			val spaces = (from until end).filter { line.text[it] == ' ' }
+			if (spaces.isEmpty()) return emptyList()
+			val words = line.subSequence(from, end).let { AnnotatedString(it.text, it.spanStyles) }
+			val natural = measurer.measure(words, style.copy(textAlign = TextAlign.Start), softWrap = false).multiParagraph.getLineWidth(0)
+			val extra = available - natural - 2f
+			if (extra <= 0f) return emptyList()
+			val each = SpanStyle(letterSpacing = with(density) { (extra / spaces.size).toSp() })
+			return spaces.map { AnnotatedString.Range(each, it, it + 1) }
+		}
+		/**
+		 * Adds [lineStyle] on each of [lines] (in [paragraph], which starts at [offset] in the text), each filled out with [fills]
+		 * when that keeps every one of them on one line (widened spaces can move a line's break); otherwise [lineStyle] on all of
+		 * them together, as they were measured.
+		 */
+		fun addLines(paragraph: AnnotatedString, offset: Int, lineStyle: ParagraphStyle, lines: List<IntRange>, fills: List<AnnotatedString.Range<SpanStyle>>) {
+			val filled = fills.isNotEmpty() && run {
+				val check = buildAnnotatedString {
+					append(paragraph.subSequence(0, lines.last().last + 1))
+					lines.forEach { addStyle(lineStyle, it.first, it.last + 1) }
+					fills.forEach { addStyle(it.item, it.start, it.end) }
+				}
+				val layout = measurer.measure(check, style, constraints = Constraints(maxWidth = width))
+				lines.all { layout.getLineForOffset(it.first) == layout.getLineForOffset(it.last) }
+			}
+			if (filled) {
+				lines.forEach { addStyle(lineStyle, offset + it.first, offset + it.last + 1) }
+				fills.forEach { addStyle(it.item, offset + it.start, offset + it.end) }
+			} else {
+				addStyle(lineStyle, offset + lines.first().first, offset + lines.last().last + 1)
+			}
+		}
+		val justify = style.textAlign == TextAlign.Justify
+		/**
+		 * Lays out only as much of [paragraph] as [enough] needs: with Simple line breaking each line depends only on the text before
+		 * it, so the lines before the last one laid out are as they will be in the whole paragraph. Laying out a whole long paragraph
+		 * on every resize step is what made resizing slow.
+		 */
+		// About four lines' worth of characters to start with (a pointed letter is about three characters)
+		val fourLines = (4 * 4 * width / with(density) { style.fontSize.toPx() }).toInt().coerceAtLeast(40)
+		fun measureStart(paragraph: AnnotatedString, enough: (TextLayoutResult) -> Boolean): TextLayoutResult {
+			var length = min(paragraph.length, fourLines)
+			while (true) {
+				val layout = measurer.measure(paragraph.subSequence(0, length), style, constraints = Constraints(maxWidth = width))
+				if (length == paragraph.length || enough(layout)) return layout
+				length = min(paragraph.length, length * 2)
+			}
+		}
 		var paragraphStart = 0
 		while (paragraphStart < text.length) {
 			val paragraphEnd = text.text.indexOf("\n\n", paragraphStart).let { if (it == -1) text.length else it }
@@ -171,9 +227,10 @@ private fun layOutBigWords(text: AnnotatedString, count: Int, style: TextStyle, 
 					addStyle(bigStyle, big.first - start, bigEnd - start)
 					addStyle(firstLineStyle, 0, paragraphEnd - start)
 				}
-				val firstLineEnd = measurer.measure(candidate, style, constraints = Constraints(maxWidth = width)).getLineEnd(0)
+				val firstLineEnd = measureStart(candidate) { it.lineCount > 1 }.getLineEnd(0)
 				addStyle(bigStyle, big.first, bigEnd)
-				addStyle(firstLineStyle, start, start + firstLineEnd)
+				val fills = if (justify && start + firstLineEnd < paragraphEnd) filling(candidate, 0, firstLineEnd, width.toFloat()) else emptyList()
+				addLines(AnnotatedString(candidate.text, candidate.spanStyles), start, firstLineStyle, listOf(0 until firstLineEnd), fills)
 			}
 			if (indentPx > width / 2f) {
 				inline()
@@ -193,8 +250,10 @@ private fun layOutBigWords(text: AnnotatedString, count: Int, style: TextStyle, 
 				addStyle(HIDDEN, big.first - start, hiddenEnd - start)
 				addStyle(besideStyle, 0, paragraphEnd - start)
 			}
-			val measured = measurer.measure(candidate, style, constraints = Constraints(maxWidth = width))
-			val besideLines = (0 until measured.lineCount).count { measured.getLineTop(it) < bigLayout.size.height }
+			val bigHeight = bigLayout.size.height
+			// laid out until a line starts below the big words, so the lines beside them are complete
+			val measured = measureStart(candidate) { it.getLineTop(it.lineCount - 1) >= bigHeight }
+			val besideLines = (0 until measured.lineCount).count { measured.getLineTop(it) < bigHeight }
 			// A paragraph of one line (such as Hodu): its line is made as tall as the big words, with the text at the top, so it starts
 			// level with their top like the lines beside the other big words, and what comes after starts below them.
 			val oneLine = measured.lineCount == 1
@@ -210,7 +269,18 @@ private fun layOutBigWords(text: AnnotatedString, count: Int, style: TextStyle, 
 					lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Top, LineHeightStyle.Trim.None, LineHeightStyle.Mode.Fixed),
 				)
 			} else besideStyle
-			addStyle(paragraphStyle, start, start + measured.getLineEnd(besideLines - 1))
+			val besideEnd = measured.getLineEnd(besideLines - 1)
+			if (justify && !oneLine) {
+				// each line beside the big words its own paragraph, filled out (the last only if the paragraph goes on after it)
+				val lines = (0 until besideLines).map { measured.getLineStart(it) until measured.getLineEnd(it) }
+				val fills = lines.flatMapIndexed { i, line ->
+					if (i == besideLines - 1 && start + besideEnd >= paragraphEnd) emptyList()
+					else filling(candidate, if (i == 0) max(line.first, hiddenEnd - start) else line.first, line.last + 1, width - indentPx)
+				}
+				addLines(AnnotatedString(candidate.text, candidate.spanStyles), start, paragraphStyle, lines, fills)
+			} else {
+				addStyle(paragraphStyle, start, start + besideEnd)
+			}
 			bigWords += BigWords(big.first, bigLayout)
 		}
 	}
