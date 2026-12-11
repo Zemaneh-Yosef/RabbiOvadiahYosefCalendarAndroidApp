@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.rememberSelectionState
 import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.Icon
@@ -84,6 +85,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MenuItemColors
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.mutableIntStateOf
@@ -724,52 +727,42 @@ private fun SiddurRow(
 			fontFamily = fontFamily,
 			textAlign = textAlign,
 			lineHeight = (finalSize * 1.2).sp,
+			// PerLine: the line with a paragraph's big first words grows to fit them, and no line is squeezed below the font's own height
+			lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Proportional, LineHeightStyle.Trim.None, LineHeightStyle.Mode.PerLine),
 			textDirection = textDirection
 		)
+		// The space above and below a row grows with the text: 16dp at the default size (24), like before. Sideways it stays 16dp, as
+		// the width is better spent on the text when it is big.
+		val verticalPadding = with(LocalDensity.current) { (textSize * 2f / 3f).sp.toDp() }
 
-		// Rest of the composable is unchanged from your original.
-		if (isParagraph) {
-			Box {
-				AdvancedText(
+		val textToDisplay = when {
+			isInfo -> if (isInfoExpanded) AnnotatedString("▼ ${currentText.summary}${text}") else AnnotatedString("▲ ${currentText.summary}")
+			isInverseInfo -> if (isInfoExpanded) AnnotatedString("▲ ${currentText.summary}") else AnnotatedString("▼ ${currentText.summary}${text}")
+			else -> text
+		}
+
+		// One Text for the whole row, big first words included: what is selected and copied is exactly what is drawn, in reading order.
+		val selectionState = rememberSelectionState()
+		SelectionContainer(state = selectionState) {
+			val rowModifier = Modifier
+				.clickable(
+					interactionSource = remember { MutableInteractionSource() },
+					indication = null,
+					onClick = onRowClick
+				)
+				.fillMaxWidth()
+				.padding(horizontal = 16.dp, vertical = verticalPadding)
+			if (isParagraph) {
+				BigFirstWordsText(
 					text = text,
+					bigWordCount = currentText.bigWordsStart,
 					style = textStyle,
-					isJustified = isJustified,
-					largeWordCount = currentText.bigWordsStart,
-					modifier = Modifier
-						.fillMaxWidth()
-						.padding(16.dp),
+					isRtl = textDirection == TextDirection.Rtl,
+					selectionState = selectionState,
+					modifier = rowModifier
 				)
-				SelectionContainer {
-					Text(
-						text = text,
-						style = textStyle,
-						color = Color.Transparent,
-						modifier = Modifier
-							.fillMaxWidth()
-							.padding(16.dp)
-					)
-				}
-			}
-		} else {
-			val textToDisplay = when {
-				isInfo -> if (isInfoExpanded) AnnotatedString("▼ ${currentText.summary}${text}") else AnnotatedString("▲ ${currentText.summary}")
-				isInverseInfo -> if (isInfoExpanded) AnnotatedString("▲ ${currentText.summary}") else AnnotatedString("▼ ${currentText.summary}${text}")
-				else -> text
-			}
-
-			SelectionContainer {
-				Text(
-					text = textToDisplay,
-					style = textStyle,
-					modifier = Modifier
-						.clickable(
-							interactionSource = remember { MutableInteractionSource() },
-							indication = null,
-							onClick = onRowClick
-						)
-						.fillMaxWidth()
-						.padding(16.dp)
-				)
+			} else {
+				Text(text = textToDisplay, style = textStyle, modifier = rowModifier)
 			}
 		}
 
