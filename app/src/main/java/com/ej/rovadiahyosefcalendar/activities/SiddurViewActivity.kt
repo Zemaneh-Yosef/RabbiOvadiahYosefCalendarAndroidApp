@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat
 import androidx.preference.PreferenceManager
 import com.ej.rovadiahyosefcalendar.R
 import com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.SHARED_PREF
+import com.ej.rovadiahyosefcalendar.classes.AppTheme
 import com.ej.rovadiahyosefcalendar.classes.HighlightString
 import com.ej.rovadiahyosefcalendar.classes.JewishDateInfo
 import com.ej.rovadiahyosefcalendar.classes.SiddurMaker
@@ -108,7 +109,7 @@ class SiddurViewActivity : AppCompatActivity() {
 
 		// --- 7. SET COMPOSE CONTENT ---
 		// Toolbar, category menu, and siddur content are all handled inside Compose.
-		setContent {
+		setContent { AppTheme {
 			SiddurScreenEntry(
 				siddurContent = prayers,
 				reloadContent = { loadPrayers() },
@@ -123,7 +124,7 @@ class SiddurViewActivity : AppCompatActivity() {
 					}
 				}
 			)
-		}
+		} }
 	}
 
 	private fun requestScroll(position: Int) {

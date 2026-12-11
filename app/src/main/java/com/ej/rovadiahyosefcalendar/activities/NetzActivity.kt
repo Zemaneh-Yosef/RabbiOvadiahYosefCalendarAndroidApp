@@ -92,6 +92,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.ej.rovadiahyosefcalendar.R
+import com.ej.rovadiahyosefcalendar.classes.AppTheme
 import com.ej.rovadiahyosefcalendar.classes.ROZmanimCalendar
 import com.ej.rovadiahyosefcalendar.classes.ZmanimNames
 import com.ej.rovadiahyosefcalendar.classes.netz.NetzCountdown
@@ -244,7 +245,7 @@ class NetzActivity : AppCompatActivity() {
         }
         prefs = getSharedPreferences(MainFragmentManagerActivity.SHARED_PREF, MODE_PRIVATE)
         calendar = newCalendar()
-        setContent { NetzScreen() }
+        setContent { AppTheme { NetzScreen() } }
     }
 
     override fun onStart() {

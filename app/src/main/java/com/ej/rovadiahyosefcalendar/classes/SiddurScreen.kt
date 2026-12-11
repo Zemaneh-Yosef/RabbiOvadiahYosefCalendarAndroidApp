@@ -8,7 +8,6 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.text.SpannableString
-import android.util.TypedValue
 import android.widget.Toast
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -18,7 +17,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
@@ -52,7 +50,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -63,7 +60,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.preference.PreferenceManager
@@ -79,8 +75,6 @@ import com.ej.rovadiahyosefcalendar.R as AppR
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MenuItemColors
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.platform.LocalDensity
@@ -136,19 +130,6 @@ fun SiddurScreenEntry(
 	)
 }
 
-@Composable
-fun getThemeColor(colorAttr: Int): Color {
-    val context = LocalContext.current
-    val typedValue = remember { TypedValue() }
-    context.theme.resolveAttribute(colorAttr, typedValue, true)
-    val colorInt = if (typedValue.type >= TypedValue.TYPE_FIRST_COLOR_INT && typedValue.type <= TypedValue.TYPE_LAST_COLOR_INT) {
-        typedValue.data
-    } else {
-        ContextCompat.getColor(context, typedValue.resourceId)
-    }
-    return Color(colorInt)
-}
-
 /**
  * The Material 3 focus ring that the rest of the app gets from DpadSupport (which can't see inside Compose): a 3dp ring in colorSecondary
  * with a thin colorSurface ring inside it. It shows when this element or something inside it has the focus, and only while the user is
@@ -160,8 +141,8 @@ fun getThemeColor(colorAttr: Int): Color {
 private fun Modifier.dpadFocusRing(cornerRadius: Dp? = 12.dp, onFocusChange: (Boolean) -> Unit = {}): Modifier {
 	val inputModeManager = LocalInputModeManager.current
 	var hasFocus by remember { mutableStateOf(false) }
-	val ringColor = getThemeColor(com.google.android.material.R.attr.colorSecondary)
-	val innerColor = getThemeColor(com.google.android.material.R.attr.colorSurface)
+	val ringColor = MaterialTheme.colorScheme.secondary
+	val innerColor = MaterialTheme.colorScheme.surface
 	return this
 		.onFocusChanged {
 			if (hasFocus != it.hasFocus) {
@@ -268,11 +249,7 @@ private fun SiddurScreen(
 	// State for the category dropdown menu
 	var showCategoryMenu by remember { mutableStateOf(false) }
 
-	val defaultBackgroundColor = getThemeColor(android.R.attr.colorBackground)
-	val defaultTextColor: Color = getThemeColor(android.R.attr.textColorPrimary)
-
 	Scaffold(
-		containerColor = defaultBackgroundColor,
 		snackbarHost = { SnackbarHost(snackbarHostState) },
 		topBar = {
 			CenterAlignedTopAppBar(
@@ -334,19 +311,10 @@ private fun SiddurScreen(
 						DropdownMenu(
 							expanded = showCategoryMenu,
 							onDismissRequest = { showCategoryMenu = false },
-                            modifier = Modifier.background(defaultBackgroundColor)
 						) {
 							categoryNames.forEachIndexed { index, name ->
 								DropdownMenuItem(
 									text = { Text(name) },
-                                    colors = MenuItemColors(
-                                        textColor = defaultTextColor,
-                                        leadingIconColor = defaultTextColor,
-                                        trailingIconColor = defaultTextColor,
-                                        disabledTextColor = defaultTextColor,
-                                        disabledLeadingIconColor = defaultTextColor,
-                                        disabledTrailingIconColor = defaultTextColor
-                                    ),
 									onClick = {
 										showCategoryMenu = false
 										if (index in categoryPositions.indices) {
@@ -360,12 +328,6 @@ private fun SiddurScreen(
 						}
 					}
 				},
-				colors = TopAppBarDefaults.topAppBarColors(
-					containerColor = getThemeColor(android.R.attr.windowBackground),
-					titleContentColor = getThemeColor(android.R.attr.textColorPrimary),
-					navigationIconContentColor = getThemeColor(android.R.attr.textColorPrimary),
-					actionIconContentColor = getThemeColor(android.R.attr.textColorPrimary),
-				)
 			)
 		},
 	) { innerPadding ->
@@ -596,7 +558,7 @@ private fun SiddurRow(
 		return
 	}
 
-	val isNightMode = isSystemInDarkTheme()
+	val colors = MaterialTheme.colorScheme
 	val currentTextType = currentText.type
 
 	val text = remember(currentText.content, textSize) {
@@ -604,21 +566,20 @@ private fun SiddurRow(
 	}
 
 	if (text.text == "[break here]") {
-		val color = if (isNightMode) Color.White else Color.Black
 		Box(
 			modifier = Modifier
 				.fillMaxWidth()
 				.padding(vertical = 8.dp)
 				.height(1.dp)
-				.background(color)
+				.background(colors.onBackground)
 		)
 		return
 	}
 
 	val rowBackgroundColor = when {
 		(currentTextType == HighlightString.StringType.INFO || currentTextType == HighlightString.StringType.INVERSE_INFO) ->
-			if (isNightMode) Color.DarkGray else Color.LightGray
-		currentText.isHighlighted -> colorResource(if (isNightMode) AppR.color.goldenrod else AppR.color.mainly_BLUE)
+			colors.surfaceContainerHighest
+		currentText.isHighlighted -> colors.primaryContainer
 		else -> Color.Transparent
 	}
 
@@ -665,10 +626,7 @@ private fun SiddurRow(
 		val isCategory = currentTextType == HighlightString.StringType.CATEGORY
 		val isInstruction = currentTextType == HighlightString.StringType.INSTRUCTION
 
-		val textColor = when {
-			currentText.isHighlighted -> Color.Black
-			else -> getThemeColor(android.R.attr.textColorPrimary)
-		}
+		val textColor = if (currentText.isHighlighted) colors.onPrimaryContainer else colors.onBackground
 
 		val fontFamily = when {
 			isCategory -> FontFamily(Font(AppR.font.mantb_2))

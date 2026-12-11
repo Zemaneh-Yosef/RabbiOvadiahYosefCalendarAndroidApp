@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Bitmap
-import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.compose.setContent
@@ -20,7 +19,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -53,10 +51,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -98,7 +92,6 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -113,6 +106,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import com.ej.rovadiahyosefcalendar.R
+import com.ej.rovadiahyosefcalendar.classes.AppTheme
 import com.ej.rovadiahyosefcalendar.classes.ROZmanimCalendar
 import com.kosherjava.zmanim.ZmanimCalendar
 import com.ej.rovadiahyosefcalendar.classes.Utils
@@ -230,19 +224,6 @@ class HorizonViewActivity : AppCompatActivity() {
         val translated = !hebrew && prefs.getBoolean("isZmanimEnglishTranslated", false)
         val americanized = !hebrew && !translated && prefs.getBoolean("isZmanimAmericanized", false)
         return ZmanimNames(hebrew, translated, americanized)
-    }
-
-    /** The app's Material 3 look: its light or dark mode, with the wallpaper's colours where Android has them (as the main screen). */
-    @Composable
-    private fun AppTheme(content: @Composable () -> Unit) {
-        val dark = isSystemInDarkTheme()
-        val context = LocalContext.current
-        val scheme = when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            dark -> darkColorScheme()
-            else -> lightColorScheme()
-        }
-        MaterialTheme(colorScheme = scheme, content = content)
     }
 
     // ------------------------------------------------------------------------------------------------ the day's moments
