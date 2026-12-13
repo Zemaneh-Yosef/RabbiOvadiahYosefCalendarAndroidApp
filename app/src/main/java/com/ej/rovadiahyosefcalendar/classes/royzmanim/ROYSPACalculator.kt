@@ -506,13 +506,49 @@ class ROYSPACalculator @JvmOverloads constructor(
     @JvmOverloads
     fun getVisibleSunset(date: LocalDate, geoLocation: GeoLocation, horizon: Horizon, options: VisibleOptions = VisibleOptions()) = visible(date, geoLocation, horizon, SolarEvent.SUNSET, options)
 
-    private fun visible(date: LocalDate, geo: GeoLocation, horizon: Horizon, event: SolarEvent, options: VisibleOptions): Double = when (horizon) {
-        is HorizonProfile -> visibleEvent(date, geo, horizon, event, options, options.observerHeightM, null)
-        is HorizonSet -> fromSet(date, geo, horizon, event, options).firstOrNull()?.epochMs ?: Double.NaN
+    private fun visible(date: LocalDate, geo: GeoLocation, horizon: Horizon, event: SolarEvent, options: VisibleOptions): Double = timed(date, event) {
+        when (horizon) {
+            is HorizonProfile -> visibleEvent(date, geo, horizon, event, options, options.observerHeightM, null)
+            is HorizonSet -> fromSet(date, geo, horizon, event, options).firstOrNull()?.epochMs ?: Double.NaN
+        }
+    }
+
+    /** What one visible sunrise / sunset cost, for its line in the app log (Settings > Debug > App log). */
+    private class Timing {
+        var points = 0// profiles traced (vantage points), or 1
+        var ofPoints = 0// of the set's
+        var computed = 0// thresholds traced now
+        var cached = 0// thresholds already traced
+        var raysMs = 0L// tracing the thresholds' rays
+        var rays = 0// ridges and sea horizons traced through the air
+        var cores = 1
+    }
+    private val timing = ThreadLocal<Timing?>()
+
+    /**
+     * [body], logging how long it took and where the time went. Only the outermost call on a thread logs: a nested one (a
+     * vantage set's points) adds to it.
+     */
+    private fun <T> timed(date: LocalDate, event: SolarEvent, body: () -> T): T {
+        if (timing.get() != null) return body()
+        val t = Timing()
+        timing.set(t)
+        val t0 = System.nanoTime() // clock-read-ok: a duration, for the log
+        try {
+            return body()
+        } finally {
+            val ms = (System.nanoTime() - t0) / 1_000_000 // clock-read-ok
+            timing.set(null)
+            val what = if (event == SolarEvent.SUNRISE) "sunrise" else "sunset"
+            val pts = if (t.ofPoints > 0) "${t.points} of ${t.ofPoints} vantage points" else "1 profile"
+            val th = if (t.computed == 0) "thresholds all cached" else "thresholds: ${t.computed} traced (${t.rays} ridges and sea horizons, ${t.raysMs} ms on ${t.cores} " +
+                (if (t.cores == 1) "core" else "cores") + ")" + (if (t.cached > 0) ", ${t.cached} cached" else "")
+            Log.i(TAG, "Visible $what $date: $ms ms, $pts; $th")
+        }
     }
 
     /** Visible sunrise or sunset from every relevant point of a HorizonSet, best first. */
-    fun getVisibleEvents(date: LocalDate, geo: GeoLocation, set: HorizonSet, event: SolarEvent, options: VisibleOptions = VisibleOptions()) = fromSet(date, geo, set, event, options)
+    fun getVisibleEvents(date: LocalDate, geo: GeoLocation, set: HorizonSet, event: SolarEvent, options: VisibleOptions = VisibleOptions()) = timed(date, event) { fromSet(date, geo, set, event, options) }
 
     /** Sea-level and elevated sunrise for a date (epoch ms, NaN where none), from the same refraction model and air. */
     fun getSunrises(date: LocalDate, geo: GeoLocation): DoubleArray {
@@ -581,6 +617,7 @@ class ROYSPACalculator @JvmOverloads constructor(
                 if (near.isNotEmpty()) pts = near
             }
         }
+        timing.get()?.let { it.ofPoints = set.points.size; it.points = pts.size }
         val out = ArrayList<VisibleEvent>()
         for (p in pts) {
             var ms = Double.NaN
@@ -712,8 +749,11 @@ class ROYSPACalculator @JvmOverloads constructor(
         }
         val byProfile = synchronized(thresholdCache) { thresholdCache.getOrPut(profile) { lruMap(64) } }
         val key = listOf(atm.key, scale, ho, floorM, R, terrainRays, terrainImages, earlySunImages).joinToString("|")
-        synchronized(byProfile) { byProfile[key] }?.let { return it }
+        val log = timing.get()
+        synchronized(byProfile) { byProfile[key] }?.let { log?.let { l -> l.cached++ }; return it }
+        val t0 = System.nanoTime() // clock-read-ok: a duration, for the log
         val th = computeThresholds(profile, atm, ho, floorM, R, scale)
+        log?.let { it.computed++; it.raysMs += (System.nanoTime() - t0) / 1_000_000 } // clock-read-ok
         synchronized(byProfile) { byProfile[key] = th }
         return th
     }
@@ -812,6 +852,7 @@ class ROYSPACalculator @JvmOverloads constructor(
         val floorSeas = onCores(floors.size, atm) { m, i -> m.seaHorizon(ho, R, floors[i]) }
         for (i in floors.indices) seaAlts[floors[i]] = floorSeas[i]
         val points = profile.points
+        timing.get()?.let { t -> t.rays += floors.size + points.sumOf { p -> if (p is DemHorizonPoint) 1 + p.alternates.size else 0 } }
         val apps = onCores(points.size, atm) { m, i ->
             when (val p = points[i]) {
                 is ObservedHorizonPoint -> p.elevationDeg
@@ -881,6 +922,7 @@ class ROYSPACalculator @JvmOverloads constructor(
      */
     private fun <T> onCores(n: Int, atm: Medium, work: (Medium, Int) -> T): List<T> {
         val k = if (n < 2 || atm.sibling(1) == null) 1 else min(n, min(parallelism, Calculations.pool.size))
+        timing.get()?.let { it.cores = max(it.cores, k) }
         if (k <= 1) return List(n) { work(atm, it) }
         val out = arrayOfNulls<Any?>(n)
         Calculations.pool.parallelFor(k) { c ->

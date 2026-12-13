@@ -202,6 +202,7 @@ object RefractionSupport {
         val fingerprint = fingerprint(data)
         val stored = VisibleSunriseStore.get(storeKey)
         if (stored != null && stored.first == fingerprint) {
+            Log.i(TAG, "Visible sunrise $date: kept from an earlier run (same data), not recalculated")
             synchronized(visibleCache) { visibleCache[key + date] = stored.second }
             return Pair(stored.second, false)
         }
