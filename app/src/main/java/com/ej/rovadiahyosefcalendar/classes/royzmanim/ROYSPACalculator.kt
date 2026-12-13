@@ -9,6 +9,8 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.Collections
 import java.util.WeakHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -522,8 +524,14 @@ class ROYSPACalculator @JvmOverloads constructor(
         var raysMs = 0L// tracing the thresholds' rays
         var rays = 0// ridges and sea horizons traced through the air
         var cores = 1
+        /** CPU time the tracing took on all its cores together (ns); negative where the platform can't tell. */
+        val cpuNs = AtomicLong()
+        fun addCpu(from: Long, to: Long) { if (from < 0 || to < 0) cpuNs.set(Long.MIN_VALUE) else cpuNs.addAndGet(to - from) }
     }
     private val timing = ThreadLocal<Timing?>()
+
+    /** This thread's CPU time (ns), for the log; -1 off Android (the unit tests). */
+    private fun threadCpuNanos(): Long = try { android.os.Debug.threadCpuTimeNanos() } catch (e: Throwable) { -1 }
 
     /**
      * [body], logging how long it took and where the time went. Only the outermost call on a thread logs: a nested one (a
@@ -542,7 +550,8 @@ class ROYSPACalculator @JvmOverloads constructor(
             val what = if (event == SolarEvent.SUNRISE) "sunrise" else "sunset"
             val pts = if (t.ofPoints > 0) "${t.points} of ${t.ofPoints} vantage points" else "1 profile"
             val th = if (t.computed == 0) "thresholds all cached" else "thresholds: ${t.computed} traced (${t.rays} ridges and sea horizons, ${t.raysMs} ms on ${t.cores} " +
-                (if (t.cores == 1) "core" else "cores") + ")" + (if (t.cached > 0) ", ${t.cached} cached" else "")
+                (if (t.cores == 1) "core" else "cores") + (if (t.cpuNs.get() >= 0) ", ${t.cpuNs.get() / 1_000_000} ms CPU" else "") + ")" +
+                (if (t.cached > 0) ", ${t.cached} cached" else "")
             Log.i(TAG, "Visible $what $date: $ms ms, $pts; $th")
         }
     }
@@ -752,8 +761,9 @@ class ROYSPACalculator @JvmOverloads constructor(
         val log = timing.get()
         synchronized(byProfile) { byProfile[key] }?.let { log?.let { l -> l.cached++ }; return it }
         val t0 = System.nanoTime() // clock-read-ok: a duration, for the log
+        val c0 = threadCpuNanos()// this thread's own share (the cores' is added by onCores; this one waits meanwhile)
         val th = computeThresholds(profile, atm, ho, floorM, R, scale)
-        log?.let { it.computed++; it.raysMs += (System.nanoTime() - t0) / 1_000_000 } // clock-read-ok
+        log?.let { it.computed++; it.raysMs += (System.nanoTime() - t0) / 1_000_000; it.addCpu(c0, threadCpuNanos()) } // clock-read-ok
         synchronized(byProfile) { byProfile[key] = th }
         return th
     }
@@ -916,18 +926,30 @@ class ROYSPACalculator @JvmOverloads constructor(
     }
 
     /**
-     * [work] for 0 until [n], shared out in contiguous runs among up to [parallelism] cores of the [Calculations] pool, each run
-     * with its own copy of [atm] ([Medium.sibling]); on this thread with [atm] itself when the medium has no copies or there is
-     * one item. The results in order, the same either way.
+     * [work] for 0 until [n], shared out among up to [parallelism] cores of the [Calculations] pool, each core with its own copy
+     * of [atm] ([Medium.sibling]); on this thread with [atm] itself when the medium has no copies or there is one item. The
+     * results in order, the same either way.
+     *
+     * Each core takes the next item as soon as it is done with one, rather than a fixed share: a phone's cores are not alike (a
+     * few fast, the rest slower, power-saving ones) nor are the items (a far ridge's ray is longer), and a fixed share would
+     * have the whole wait for the slowest core's. Which core traces an item doesn't change its answer.
      */
     private fun <T> onCores(n: Int, atm: Medium, work: (Medium, Int) -> T): List<T> {
         val k = if (n < 2 || atm.sibling(1) == null) 1 else min(n, min(parallelism, Calculations.pool.size))
-        timing.get()?.let { it.cores = max(it.cores, k) }
-        if (k <= 1) return List(n) { work(atm, it) }
+        val log = timing.get()
+        log?.let { it.cores = max(it.cores, k) }
+        if (k <= 1) return List(n) { work(atm, it) }// on this thread: getHorizonThresholds counts its CPU
         val out = arrayOfNulls<Any?>(n)
+        val next = AtomicInteger()
         Calculations.pool.parallelFor(k) { c ->
+            val c0 = threadCpuNanos()
             val m = atm.sibling(c)!!
-            for (i in n * c / k until n * (c + 1) / k) out[i] = work(m, i)
+            while (true) {
+                val i = next.getAndIncrement()
+                if (i >= n) break
+                out[i] = work(m, i)
+            }
+            log?.addCpu(c0, threadCpuNanos())
         }
         @Suppress("UNCHECKED_CAST")
         return out.toList() as List<T>
