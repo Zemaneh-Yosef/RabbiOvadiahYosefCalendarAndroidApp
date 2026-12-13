@@ -13,7 +13,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.drawable.Icon;
-import android.media.AudioAttributes;
+import android.os.Bundle;
 import android.media.RingtoneManager;
 import android.os.Build;
 
@@ -21,7 +21,6 @@ import androidx.core.app.NotificationCompat;
 
 import com.EJ.ROvadiahYosefCalendar.R;
 import com.EJ.ROvadiahYosefCalendar.presentation.MainActivity;
-import com.EJ.ROvadiahYosefCalendar.presentation.ZmanAlarmActivity;
 import com.kosherjava.zmanim.hebrewcalendar.JewishCalendar;
 
 import java.time.Instant;
@@ -57,25 +56,7 @@ public class ZmanNotification extends BroadcastReceiver {
         channel.setImportance(NotificationManager.IMPORTANCE_HIGH);
         notificationManager.createNotificationChannel(channel);
 
-        NotificationChannel alarmChannel = new NotificationChannel(
-                "ZmanimAlarms",
-                "Zmanim Alarms",
-                NotificationManager.IMPORTANCE_HIGH
-        );
-        alarmChannel.setDescription("Alarm-style alerts for upcoming zmanim. Bypasses Do Not Disturb.");
-        alarmChannel.enableLights(true);
-        alarmChannel.enableVibration(true);
-        alarmChannel.setBypassDnd(true);  // the key line — bypasses DND
-        alarmChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-        alarmChannel.setLightColor(Color.BLUE);
-        alarmChannel.setSound(
-                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
-                new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-        );
-        notificationManager.createNotificationChannel(alarmChannel);
+        notificationManager.deleteNotificationChannel("ZmanimAlarms");// the old alarm channel, replaced by ZmanAlarmService
 
         Intent notificationIntent = new Intent(context, MainActivity.class);
 
@@ -117,26 +98,28 @@ public class ZmanNotification extends BroadcastReceiver {
                 displayedText = zmanName + " is at " + time;
             }
 
-            boolean isAlarmMode = mSharedPreferences.getBoolean("zmanim_alarm_mode", false);
-
             long notificationID = Long.parseLong(zmanTime);//the notification ID is the time of the zman
-            
-            PendingIntent contentIntent;// Build the tap/content intent based on mode
-            if (isAlarmMode) {
-                Intent alarmIntent = new Intent(context, ZmanAlarmActivity.class);
-                alarmIntent.putExtra("zmanName", zmanName);
-                alarmIntent.putExtra("zmanTime", zmanTime);
-                alarmIntent.putExtra("secondsTreatment", secondsTreatment);
-                alarmIntent.putExtra("notificationId", (int) (notificationID % Integer.MAX_VALUE));
-                contentIntent = PendingIntent.getActivity(context, (int) (notificationID % Integer.MAX_VALUE), alarmIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            } else {
-                contentIntent = PendingIntent.getActivity(context, 0,
-                        new Intent(context, MainActivity.class),
-                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            if (mSharedPreferences.getString("lastNotifiedZman", "").equals(zman + notificationID)) {
+                return;// just in case, so we don't get two of the same zman
             }
 
-            NotificationCompat.Builder builder = new NotificationCompat.Builder(context, isAlarmMode ? "ZmanimAlarms" : "Zmanim")
+            if (mSharedPreferences.getBoolean("zmanim_alarm_mode", false)) {
+                // rings and vibrates like an alarm clock until dismissed (a notification can't, on Wear OS)
+                Bundle extras = new Bundle();
+                extras.putString("zmanName", zmanName);
+                extras.putString("zmanTime", zmanTime);
+                extras.putInt("secondsTreatment", secondsTreatment);
+                extras.putString("text", displayedText);
+                ZmanAlarmService.start(context, extras);
+                mSharedPreferences.edit().putString("lastNotifiedZman", zman + notificationID).apply();
+                return;
+            }
+
+            PendingIntent contentIntent = PendingIntent.getActivity(context, 0,
+                    new Intent(context, MainActivity.class),
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+            NotificationCompat.Builder builder = new NotificationCompat.Builder(context, "Zmanim")
                     .setLargeIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
                     .setSmallIcon(R.drawable.baseline_av_timer_24)
                     .setContentTitle(zmanName)
@@ -146,27 +129,17 @@ public class ZmanNotification extends BroadcastReceiver {
                             .setSummaryText(mSharedPreferences.getString("locationNameFN", ""))
                             .bigText(displayedText))
                     .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                    .setCategory(isAlarmMode
-                            ? NotificationCompat.CATEGORY_ALARM
-                            : NotificationCompat.CATEGORY_REMINDER)
+                    .setCategory(NotificationCompat.CATEGORY_REMINDER)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
-                    .setSound(isAlarmMode
-                            ? RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                            : RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
+                    .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
                     .setColor(0xFFC6AA14)
                     .setAutoCancel(true)
                     .setWhen(System.currentTimeMillis())
                     .extend(new NotificationCompat.WearableExtender()
                             .setDismissalId(zman + notificationID))
                     .setContentIntent(contentIntent);
-            if (isAlarmMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && notificationManager.canUseFullScreenIntent()) {
-                builder.setFullScreenIntent(contentIntent, true);
-            }
             if (mSharedPreferences.getInt("autoDismissNotifications", -1) != -1) {
                 builder.setTimeoutAfter((mSharedPreferences.getInt("autoDismissNotifications", -1) * MINUTE_MILLI) + 3000); // add 3 seconds because 0 milliseconds doesn't do anything
-            }
-            if (mSharedPreferences.getString("lastNotifiedZman", "").equals(zman + notificationID)) {
-                return;// just in case, so we don't get two of the same zman
             }
             //the notification ID cannot be a long so we convert it to an int
             //however, the notification ID will lose precision if it is too large
