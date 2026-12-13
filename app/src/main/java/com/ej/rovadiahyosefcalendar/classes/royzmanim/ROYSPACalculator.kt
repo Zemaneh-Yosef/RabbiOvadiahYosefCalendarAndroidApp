@@ -633,7 +633,7 @@ class ROYSPACalculator @JvmOverloads constructor(
             try {
                 // A GeoLocation cannot be below sea level; the real height goes to the horizon model separately
                 val pointGeo = GeoLocation(geo.locationName, p.lat, p.lon, max(0.0, p.height), geo.zoneId)
-                ms = visibleEvent(date, pointGeo, p.profile(event)!!, event, opts, p.height, p.ground)
+                ms = visibleEvent(date, pointGeo, p.profile(event)!!, event, opts, p.height, p.ground, (set.minKm ?: 1.0) * 1000)
             } catch (e: Exception) {
                 Log.e(TAG, "Visible $event failed for vantage point ${p.lat}, ${p.lon}", e)
             }
@@ -736,16 +736,23 @@ class ROYSPACalculator @JvmOverloads constructor(
     class Thresholds(val azimuthDeg: DoubleArray, val apparentDeg: DoubleArray, val thresholdDeg: DoubleArray)
     private class RefractionTable(val a: DoubleArray, val refr: DoubleArray, val rough: BooleanArray)
 
-    /** The profile reduced to the true (unrefracted) altitude the Sun must reach at each azimuth (cached, read-only). */
-    fun getHorizonThresholds(date: LocalDate, geo: GeoLocation, profile: HorizonProfile, event: SolarEvent, observerHeightM: Double? = null, groundM: Double? = null): Thresholds {
+    /**
+     * The profile reduced to the true (unrefracted) altitude the Sun must reach at each azimuth (cached, read-only). [nearM]: the
+     * distance (m) from which the profile's floorM hold (the server's min_km; 1 km, its default, when not given).
+     */
+    fun getHorizonThresholds(date: LocalDate, geo: GeoLocation, profile: HorizonProfile, event: SolarEvent, observerHeightM: Double? = null, groundM: Double? = null, nearM: Double? = null): Thresholds {
         val ho = if (observerHeightM != null && observerHeightM.isFinite()) observerHeightM else max(0.0, geo.elevation)
         var floorM = 0.0
         if (ho < 0) {
             floorM = min(if (groundM != null && groundM.isFinite()) groundM else ho, ho)
             for (p in profile.points) if (p is DemHorizonPoint && p.heightM.isFinite()) floorM = min(floorM, p.heightM)
         }
+        // Those floors hold from the server's min_km out (it leaves out the terrain nearer, and from a hill what lies beyond can all
+        // be above the eye); nearer the eye, rays come down to the surface they would without them (sea level, or the basin floor)
         val floors = profile.points.mapNotNull { (it as? DemHorizonPoint)?.floorM }.filter { it.isFinite() }
+        val base = floorM
         if (floors.size == profile.points.size) floorM = min(if (ho < 0) floorM else Double.POSITIVE_INFINITY, floors.min())
+        val nearDist = if (floors.isNotEmpty()) (if (nearM != null && nearM.isFinite()) nearM else 1000.0) else 0.0
         val R = earthRadius * 1000
         val provided = atmosphereFor(date, event, geo, ho)
         val atm = provided ?: Refraction.atmosphereFromSpec(ho, null)
@@ -757,12 +764,12 @@ class ROYSPACalculator @JvmOverloads constructor(
             refraction / isa[1]
         }
         val byProfile = synchronized(thresholdCache) { thresholdCache.getOrPut(profile) { lruMap(64) } }
-        val key = listOf(atm.key, scale, ho, floorM, R, terrainRays, terrainImages, earlySunImages).joinToString("|")
+        val key = listOf(atm.key, scale, ho, floorM, base, nearDist, R, terrainRays, terrainImages, earlySunImages).joinToString("|")
         val log = timing.get()
         synchronized(byProfile) { byProfile[key] }?.let { log?.let { l -> l.cached++ }; return it }
         val t0 = System.nanoTime() // clock-read-ok: a duration, for the log
         val c0 = threadCpuNanos()// this thread's own share (the cores' is added by onCores; this one waits meanwhile)
-        val th = computeThresholds(profile, atm, ho, floorM, R, scale)
+        val th = computeThresholds(profile, atm, ho, floorM, R, scale, base, nearDist)
         log?.let { it.computed++; it.raysMs += (System.nanoTime() - t0) / 1_000_000; it.addCpu(c0, threadCpuNanos()) } // clock-read-ok
         synchronized(byProfile) { byProfile[key] = th }
         return th
@@ -803,7 +810,7 @@ class ROYSPACalculator @JvmOverloads constructor(
      * the refraction there. Traces rays the first time: not on the main thread.
      */
     @JvmOverloads
-    fun getRefractionFor(date: LocalDate, geo: GeoLocation, event: SolarEvent, observerHeightM: Double? = null, groundM: Double? = null): AirRefraction {
+    fun getRefractionFor(date: LocalDate, geo: GeoLocation, event: SolarEvent, observerHeightM: Double? = null, groundM: Double? = null, nearM: Double? = null): AirRefraction {
         val ho = if (observerHeightM != null && observerHeightM.isFinite()) observerHeightM else max(0.0, geo.elevation)
         val floorM = if (ho < 0) min(if (groundM != null && groundM.isFinite()) groundM else ho, ho) else 0.0
         val R = earthRadius * 1000
@@ -835,8 +842,11 @@ class ROYSPACalculator @JvmOverloads constructor(
         }
         val terrainRays = terrainRays
         val terrainImages = terrainImages
+        // a point's own floor holds from nearM out (as getHorizonThresholds: the server's min_km, 1 km when not given)
+        val nearDist = if (nearM != null && nearM.isFinite()) nearM else 1000.0
+        fun nearFor(fl: Double): NearFloor? = if (nearDist > 0 && fl > floorM) NearFloor(nearDist, floorM) else null
         fun elevationOver(fl: Double, hm: Double, dm: Double) =
-            if (terrainRays) Refraction.terrainElevation(atm, ho, hm, dm, R, fl, terrainImages)
+            if (terrainRays) Refraction.terrainElevation(atm, ho, hm, dm, R, fl, terrainImages, nearFor(fl))
             else Refraction.geometricElevation(ho, hm, dm, R) + Refraction.terrestrialRefraction(atm, ho, hm, kotlin.math.hypot(dm, (R + hm) * cos(dm / R) - (R + ho)))
         val seaOver = HashMap<Double, Double>()
         // as computeThresholds reduces a DEM point
@@ -844,14 +854,18 @@ class ROYSPACalculator @JvmOverloads constructor(
             val fl = p.floorM?.takeIf { it.isFinite() } ?: floorM
             var a = elevationOver(fl, p.heightM, p.distanceKm * 1000)
             for (alt in p.alternates) a = max(a, elevationOver(fl, alt[1], alt[0] * 1000))
-            val sea = synchronized(seaOver) { seaOver.getOrPut(fl) { atm.seaHorizon(ho, R, fl) } }
+            val sea = synchronized(seaOver) { seaOver.getOrPut(fl) { atm.seaHorizon(ho, R, fl, nearFor(fl)) } }
             return max(a, sea)
         }
         return AirRefraction(provided != null, ::refr, { hm, dm -> elevationOver(floorM, hm, dm) }, ::ridge, getApparentSolarRadius(date))
     }
 
-    private fun computeThresholds(profile: HorizonProfile, atm: Medium, ho: Double, floorM: Double, R: Double, scale: Double): Thresholds {
-        val seaAlt = atm.seaHorizon(ho, R, floorM)
+    /** [base]: the surface rays come down to within [nearM] of the eye. */
+    private fun computeThresholds(profile: HorizonProfile, atm: Medium, ho: Double, floorM: Double, R: Double, scale: Double, base: Double = floorM, nearM: Double = 0.0): Thresholds {
+        /** a floor's NearFloor: the base surface within nearM, where the floor is higher */
+        fun nearFor(fl: Double): NearFloor? = if (nearM > 0 && fl > base) NearFloor(nearM, base) else null
+        val near = nearFor(floorM)
+        val seaAlt = atm.seaHorizon(ho, R, floorM, near)
         fun floorOf(p: DemHorizonPoint) = p.floorM?.takeIf { it.isFinite() } ?: floorM
         // Each DEM point's ridge, and the sea horizon over each floor the points have, is a ray traced through the air: most of
         // a visible sunrise's time. They are shared out among the cores (each core with its own copy of the air, which gives
@@ -859,23 +873,33 @@ class ROYSPACalculator @JvmOverloads constructor(
         val floors = profile.points.mapNotNull { (it as? DemHorizonPoint)?.let(::floorOf) }.distinct().filter { it != floorM }
         val seaAlts = HashMap<Double, Double>()
         seaAlts[floorM] = seaAlt
-        val floorSeas = onCores(floors.size, atm) { m, i -> m.seaHorizon(ho, R, floors[i]) }
+        val floorSeas = onCores(floors.size, atm) { m, i -> m.seaHorizon(ho, R, floors[i], nearFor(floors[i])) }
         for (i in floors.indices) seaAlts[floors[i]] = floorSeas[i]
         val points = profile.points
         timing.get()?.let { t -> t.rays += floors.size + points.sumOf { p -> if (p is DemHorizonPoint) 1 + p.alternates.size else 0 } }
-        val apps = onCores(points.size, atm) { m, i ->
-            when (val p = points[i]) {
-                is ObservedHorizonPoint -> p.elevationDeg
-                is DemHorizonPoint -> {
-                    val fl = floorOf(p)
-                    fun elevation(hm: Double, dm: Double) = if (terrainRays) Refraction.terrainElevation(m, ho, hm, dm, R, fl, terrainImages)
-                    else Refraction.geometricElevation(ho, hm, dm, R) + Refraction.terrestrialRefraction(m, ho, hm, kotlin.math.hypot(dm, (R + hm) * cos(dm / R) - (R + ho)))
-                    var a = elevation(p.heightM, p.distanceKm * 1000)
-                    for (alt in p.alternates) a = max(a, elevation(alt[1], alt[0] * 1000))
-                    a
+        // Each ridge's search starts from its neighbour's correction (terrainElevation), within fixed runs of RIDGE_RUN azimuths, each
+        // run traced in order by one core with a hint of its own, so the rays are the same however the runs are shared out.
+        val runs = onCores((points.size + RIDGE_RUN - 1) / RIDGE_RUN, atm) { m, c ->
+            val hint = RidgeHint()
+            val from = c * RIDGE_RUN
+            val to = min(points.size, from + RIDGE_RUN)
+            List(to - from) { k ->
+                val i = from + k
+                if (i % RIDGE_RUN == 0) hint.corr = null
+                when (val p = points[i]) {
+                    is ObservedHorizonPoint -> p.elevationDeg
+                    is DemHorizonPoint -> {
+                        val fl = floorOf(p)
+                        fun elevation(hm: Double, dm: Double, main: Boolean = false) = if (terrainRays) Refraction.terrainElevation(m, ho, hm, dm, R, fl, terrainImages, nearFor(fl), if (main) hint else null)
+                        else Refraction.geometricElevation(ho, hm, dm, R) + Refraction.terrestrialRefraction(m, ho, hm, kotlin.math.hypot(dm, (R + hm) * cos(dm / R) - (R + ho)))
+                        var a = elevation(p.heightM, p.distanceKm * 1000, true)
+                        for (alt in p.alternates) a = max(a, elevation(alt[1], alt[0] * 1000))
+                        a
+                    }
                 }
             }
         }
+        val apps = runs.flatten()
         class P(val az: Double, val app: Double)
         val pts = points.mapIndexed { i, p ->
             val sea = if (p is DemHorizonPoint) seaAlts.getValue(floorOf(p)) else seaAlt
@@ -883,7 +907,7 @@ class ROYSPACalculator @JvmOverloads constructor(
         }.sortedBy { it.az }
         require(pts.size >= 2) { "Horizon profile needs at least two points" }
         val maxApp = pts.maxOf { it.app }
-        val table = refractionTable(atm, ho, R, seaAlt, maxApp, floorM)
+        val table = refractionTable(atm, ho, R, seaAlt, maxApp, floorM, near)
         val A = table.a
         val tab = table.refr
         val N = tab.size
@@ -901,13 +925,13 @@ class ROYSPACalculator @JvmOverloads constructor(
             else if (a >= A[N - 1]) i = N - 2
             else while (j - i > 1) { val k = (i + j) shr 1; if (A[k] <= a) i = k else j = k }
             i = min(i, N - 2)
-            if (table.rough[i]) return scale * atm.refraction(ho, a, R, floorM)
+            if (table.rough[i]) return scale * atm.refraction(ho, a, R, floorM, near)
             val h = A[i + 1] - A[i]
             val t = (a - A[i]) / h
             val t2 = t * t
             val t3 = t2 * t
             val v = (2 * t3 - 3 * t2 + 1) * tab[i] + (t3 - 2 * t2 + t) * h * slope(i) + (-2 * t3 + 3 * t2) * tab[i + 1] + (t3 - t2) * h * slope(i + 1)
-            return scale * (if (v.isFinite()) v else atm.refraction(ho, a, R, floorM))
+            return scale * (if (v.isFinite()) v else atm.refraction(ho, a, R, floorM, near))
         }
         var lowestAbove: DoubleArray? = null
         if (earlySunImages) {
@@ -956,17 +980,17 @@ class ROYSPACalculator @JvmOverloads constructor(
     }
 
     /** Refraction versus apparent altitude from the sea horizon up, every 0.1 deg, refined near the horizon. */
-    private fun refractionTable(atm: Medium, ho: Double, R: Double, seaAlt: Double, maxApp: Double, floorM: Double): RefractionTable {
+    private fun refractionTable(atm: Medium, ho: Double, R: Double, seaAlt: Double, maxApp: Double, floorM: Double, near: NearFloor? = null): RefractionTable {
         val step = 0.1
         val top = max(maxApp, seaAlt) + 0.5
         val n = kotlin.math.ceil((top - seaAlt) / step).toInt() + 1
-        val key = listOf(atm.key, ho, R, n, floorM).joinToString("|")
+        val key = listOf(atm.key, ho, R, n, floorM, near?.m, near?.floorM).joinToString("|")
         synchronized(refrTableCache) { refrTableCache[key] }?.let { return it }
         // Every node, and the refinement of every gap between two, is rays of its own: shared out among the cores like the
         // ridges (onCores), the same table as on one
         val nodes = onCores(n, atm) { m, i ->
-            val a = if (i == 0 && ho > floorM) seaAlt + 1e-7 else seaAlt + i * step
-            doubleArrayOf(a, m.refraction(ho, a, R, floorM))
+            val a = if (i == 0 && (ho > floorM || near != null)) seaAlt + 1e-7 else seaAlt + i * step
+            doubleArrayOf(a, m.refraction(ho, a, R, floorM, near))
         }
         // The gaps near the sea horizon are halved until the refraction is linear across them (at most 5 times). Each round
         // halves all the gaps still open at once, so the rays of a round (most in a few gaps, the ones nearest the horizon)
@@ -977,7 +1001,7 @@ class ROYSPACalculator @JvmOverloads constructor(
         while (true) {
             val open = gaps.filter { !it.done }
             if (open.isEmpty()) break
-            val mids = onCores(open.size, atm) { m, i -> val am = (open[i].p[0] + open[i].q[0]) / 2; doubleArrayOf(am, m.refraction(ho, am, R, floorM)) }
+            val mids = onCores(open.size, atm) { m, i -> val am = (open[i].p[0] + open[i].q[0]) / 2; doubleArrayOf(am, m.refraction(ho, am, R, floorM, near)) }
             refined += open.size
             val next = ArrayList<Gap>(gaps.size + open.size)
             var k = 0
@@ -1011,8 +1035,8 @@ class ROYSPACalculator @JvmOverloads constructor(
         return table
     }
 
-    private fun visibleEvent(date: LocalDate, geo: GeoLocation, profile: HorizonProfile, event: SolarEvent, options: VisibleOptions, observerHeightM: Double?, groundM: Double?): Double {
-        val th = getHorizonThresholds(date, geo, profile, event, observerHeightM, groundM)
+    private fun visibleEvent(date: LocalDate, geo: GeoLocation, profile: HorizonProfile, event: SolarEvent, options: VisibleOptions, observerHeightM: Double?, groundM: Double?, nearM: Double? = null): Double {
+        val th = getHorizonThresholds(date, geo, profile, event, observerHeightM, groundM, nearM)
         val sd = getApparentSolarRadius(date)
         val single = when (options.limb) { Limb.TOP -> PI / 2; Limb.BOTTOM -> -PI / 2; else -> null }
         val nLimb = if (single != null) 1 else options.limbPoints
@@ -1140,6 +1164,8 @@ class ROYSPACalculator @JvmOverloads constructor(
         const val ROY_REFRACTION_ARCMIN = 34.478885263888294
         private const val TAG = "ROYSPACalculator"
         private const val GEOMETRIC_ZENITH = 90.0
+        /** how many consecutive azimuths one ridge hint (RidgeHint) runs over: the JS calculator resets its hint every 16 */
+        private const val RIDGE_RUN = 16
         private const val DEG = PI / 180
         const val JD_UNIX_EPOCH = 2440587.5
         /** Seconds by which the inversion correction advances the sunrise (Keller & Hall 2022). */

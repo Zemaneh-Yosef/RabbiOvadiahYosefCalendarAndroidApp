@@ -98,17 +98,31 @@ internal fun airKey(spec: AtmosphereSpec?): String = when (spec) {
     is SurfaceAir -> spec.key ?: spec.copy(source = null).toString()
 }
 
+/**
+ * The surface rays come down to near the eye, where it differs from floorM: within [m] metres (ground distance) of the eye rays
+ * come down no lower than [floorM], and the call's floorM holds only from there out. The server's floorM (DemHorizonPoint.floorM)
+ * describes the terrain from its min_km out only, and from a hill that can all be higher than the eye; from the eye it would
+ * put every ray underground.
+ */
+class NearFloor(val m: Double, val floorM: Double)
+
+/**
+ * The previous ridge's correction to the one-curvature estimate (traced minus estimate, degrees), written back by
+ * [Refraction.terrainElevation]; null before any. One per run of ridges traced in order, never shared between threads.
+ */
+class RidgeHint { var corr: Double? = null }
+
 /** The common interface over the 1D (spherically symmetric) atmosphere and the path atmosphere. */
 interface Medium {
     val key: String
     fun nm1(h: Double): Double
     fun dndh(h: Double): Double
     /** Total refraction (degrees) of the ray leaving ho at apparent altitude aDeg; NaN if it meets the surface. */
-    fun refraction(ho: Double, aDeg: Double, R: Double, floorM: Double = 0.0): Double
+    fun refraction(ho: Double, aDeg: Double, R: Double, floorM: Double = 0.0, near: NearFloor? = null): Double
     /** Apparent altitude (degrees, <= 0) of the lowest direction the Sun can be seen in. */
-    fun seaHorizon(ho: Double, R: Double, floorM: Double = 0.0): Double
+    fun seaHorizon(ho: Double, R: Double, floorM: Double = 0.0, near: NearFloor? = null): Double
     /** Path media only: the ray's height at ground distance distM (see terrainElevation); null for 1D air. */
-    fun heightAt(ho: Double, aDeg: Double, R: Double, distM: Double, floorM: Double = 0.0): Double? = null
+    fun heightAt(ho: Double, aDeg: Double, R: Double, distM: Double, floorM: Double = 0.0, near: NearFloor? = null): Double? = null
     fun maxCurvature(zLo: Double, zHi: Double): Double? = null
     fun trapLimit(ho: Double, aDeg: Double, R: Double): Double? = null
     val hasHeightAt: Boolean get() = false
@@ -411,7 +425,7 @@ object Refraction {
     }
 
     /** Height at distM of the ray traced through a refractivity field (RK4); -Infinity if it comes down before it. */
-    internal fun rayHeightAt(field: (Double, Double, DoubleArray) -> Unit, ho: Double, aDeg: Double, R: Double, distM: Double, floorM: Double): Double {
+    internal fun rayHeightAt(field: (Double, Double, DoubleArray) -> Unit, ho: Double, aDeg: Double, R: Double, distM: Double, floorM: Double, near: NearFloor? = null): Double {
         val F = DoubleArray(3)
         val D = DoubleArray(3)
         fun deriv(r: Double, th: Double, b: Double) {
@@ -435,7 +449,7 @@ object Refraction {
             th += s / 6 * (t1 + 2 * t2 + 2 * t3 + D[1])
             b += s / 6 * (b1 + 2 * b2 + 2 * b3 + D[2])
             if (th >= thEnd) return r0 + (r - r0) * (thEnd - th0) / (th - th0) - R
-            if (r - R < floorM) return Double.NEGATIVE_INFINITY
+            if (r - R < (if (near != null && R * th < near.m) near.floorM else floorM)) return Double.NEGATIVE_INFINITY
         }
         return Double.NEGATIVE_INFINITY
     }
@@ -445,14 +459,22 @@ object Refraction {
     /**
      * Apparent elevation (degrees) of a terrain point: the ray from the observer that reaches it, traced through the air
      * (path media) or the one-curvature estimate (1D air). See the website file for the image search's choices.
+     *
+     * [near]: the surface near the eye (see [NearFloor]). [hint]: the previous ridge's correction to the one-curvature estimate
+     * (traced minus estimate, degrees). Where it is within 0.05 deg (a choice: neighbouring azimuths see much the same air, and
+     * a bigger one may be another image) the search starts there, which often lands within the 1 cm the secant stops at on the
+     * first ray; this ridge's correction is written back.
      */
     @JvmStatic
-    fun terrainElevation(atm: Medium, ho: Double, targetM: Double, distM: Double, R: Double, floorM: Double = 0.0, images: ImageSearch = ImageSearch.OFF): Double {
+    fun terrainElevation(atm: Medium, ho: Double, targetM: Double, distM: Double, R: Double, floorM: Double = 0.0, images: ImageSearch = ImageSearch.OFF,
+                         near: NearFloor? = null, hint: RidgeHint? = null): Double {
         val geo = geometricElevation(ho, targetM, distM, R)
         val chord = hypot(distM, (R + targetM) * cos(distM / R) - (R + ho))
-        val est = geo + terrestrialRefraction(atm, ho, targetM, chord)
+        val est0 = geo + terrestrialRefraction(atm, ho, targetM, chord)
+        val hc = hint?.corr
+        val est = if (hc != null && kotlin.math.abs(hc) <= 0.05) est0 + hc else est0
         if (!atm.hasHeightAt) return est
-        val f = { a: Double -> atm.heightAt(ho, a, R, distM, floorM)!! - targetM }
+        val f = { a: Double -> atm.heightAt(ho, a, R, distM, floorM, near)!! - targetM }
         val slope = distM * DEG
         if (images == ImageSearch.SCAN) {
             val sag = distM * distM / (8 * R)
@@ -463,6 +485,7 @@ object Refraction {
             }
         }
         val first = firstSolution(f, est, slope)
+        if (hint != null) hint.corr = first - est0
         if (images != ImageSearch.AUTO) return first
         val top = atm.trapLimit(ho, first, R) ?: return first
         return scanBetween(f, first, top)
@@ -503,6 +526,7 @@ object Refraction {
         var i = 0
         while (i < 20 && f0 == Double.NEGATIVE_INFINITY) { a0 += 0.05; f0 = f(a0); i++ }
         if (f0 == Double.NEGATIVE_INFINITY) return null
+        if (kotlin.math.abs(f0) <= 0.01) return a0 // the start already meets it to 1 cm
         var a1 = a0 - f0 / slope
         var f1 = f(a1)
         i = 0
@@ -553,6 +577,11 @@ object Refraction {
     // ------------------------------------------------------------------------------------------------
     private const val SURFACE_Z0H = 1e-4
     private const val PATH_TOP_M = 60000.0
+    /**
+     * How far below the surface the sea horizon's probes follow a ray that reaches it (run, clear): enough for its clearance to say
+     * how far it missed, near the edge where that matters (a choice)
+     */
+    private const val CLEAR_DEPTH_M = 50.0
     private const val WAVE_CLEARANCE_M = 0.5
     private const val COL_Z1 = 3000.0
     private const val COL_D1 = 2.0
@@ -767,8 +796,15 @@ object Refraction {
             return if (water[j]) WAVE_CLEARANCE_M else 0.0
         }
 
-        private fun run(ho: Double, aDeg: Double, R: Double, floorM: Double, probe: Boolean): Double {
-            val zSafe = if (probe) safeHeight(R) else Double.POSITIVE_INFINITY
+        /**
+         * The ray integration; see the website file. With [clear], a probe that measures as well: it returns the ray's least clearance
+         * above the surface (m) at the ends of its steps, as far as the probe would trace it, negative for a ray that comes down to
+         * it (traced on past it until it turns up again or is CLEAR_DEPTH_M below it). Negative exactly where the probe gives NaN,
+         * and it changes smoothly with aDeg, so the sea horizon is found in a few rays (seaHorizon).
+         */
+        private fun run(ho: Double, aDeg: Double, R: Double, floorM: Double, probe: Boolean, near: NearFloor? = null, clear: Boolean = false): Double {
+            val zSafe = if (probe || clear) safeHeight(R) else Double.POSITIVE_INFINITY
+            var least = Double.POSITIVE_INFINITY
             var r = R + ho
             var th = 0.0
             var b = aDeg * DEG
@@ -782,14 +818,19 @@ object Refraction {
                 r += s / 6 * (r1 + 2 * r2 + 2 * r3 + D[0])
                 th += s / 6 * (t1 + 2 * t2 + 2 * t3 + D[1])
                 b += s / 6 * (b1 + 2 * b2 + 2 * b3 + D[2])
-                if (r - R < (if (floorM < 0) floorM else floorM + (if (anyWater) clearance(R * th) else 0.0))) return Double.NaN
-                if (b > 0 && b < 1 && r - R >= zSafe && R * th >= dLast) return 0.0
+                val fl = if (near != null && R * th < near.m) near.floorM else floorM
+                val c = r - R - (if (fl < 0) fl else fl + (if (anyWater) clearance(R * th) else 0.0))
+                if (clear) {
+                    if (c < least) least = c
+                    if (least < 0 && (b > 0 || c < -CLEAR_DEPTH_M)) return least
+                } else if (c < 0) return Double.NaN
+                if (b > 0 && b < 1 && r - R >= zSafe && R * th >= dLast) return if (clear) least else 0.0
                 i++
             }
-            return aDeg - (b - th) / DEG
+            return if (clear) least else aDeg - (b - th) / DEG
         }
 
-        private fun near(z: Double): DoubleArray { val o = DoubleArray(2); columnInto(tabs[0], z, o, 0); return o }
+        private fun nearCol(z: Double): DoubleArray { val o = DoubleArray(2); columnInto(tabs[0], z, o, 0); return o }
 
         /** Siblings 1, 2, ...: the same air built again, so each has its own scratch arrays and lazily filled tables. */
         private val siblings = ArrayList<Medium>()
@@ -802,14 +843,14 @@ object Refraction {
             }
         }
 
-        @Synchronized override fun nm1(h: Double) = near(h)[0]
-        @Synchronized override fun dndh(h: Double) = near(h)[1]
-        @Synchronized override fun refraction(ho: Double, aDeg: Double, R: Double, floorM: Double) = run(ho, aDeg, R, floorM, false)
+        @Synchronized override fun nm1(h: Double) = nearCol(h)[0]
+        @Synchronized override fun dndh(h: Double) = nearCol(h)[1]
+        @Synchronized override fun refraction(ho: Double, aDeg: Double, R: Double, floorM: Double, near: NearFloor?) = run(ho, aDeg, R, floorM, false, near)
         override val hasHeightAt get() = true
 
         @Synchronized
-        override fun heightAt(ho: Double, aDeg: Double, R: Double, distM: Double, floorM: Double): Double =
-            rayHeightAt({ z, d, out -> fieldAt(z, d); out[0] = F[0]; out[1] = F[1]; out[2] = F[2] }, ho, aDeg, R, distM, floorM)
+        override fun heightAt(ho: Double, aDeg: Double, R: Double, distM: Double, floorM: Double, near: NearFloor?): Double =
+            rayHeightAt({ z, d, out -> fieldAt(z, d); out[0] = F[0]; out[1] = F[1]; out[2] = F[2] }, ho, aDeg, R, distM, floorM, near)
 
         @Synchronized
         override fun maxCurvature(zLo: Double, zHi: Double): Double {
@@ -868,20 +909,45 @@ object Refraction {
         }
 
         @Synchronized
-        override fun seaHorizon(ho: Double, R: Double, floorM: Double): Double {
-            if (ho <= floorM) return 0.0
+        override fun seaHorizon(ho: Double, R: Double, floorM: Double, near: NearFloor?): Double {
+            // With [near] (see NearFloor) the surface beyond near.m can be above the eye: the lowest ray is then the one that
+            // climbs over it at near.m.
+            if (ho <= floorM && near == null) return 0.0
+            // Each ray's least clearance above the surface (see run: negative for one that reaches it), and a direction already
+            // traced isn't traced again (the bracket loops end on one)
             val seen = HashMap<Double, Double>()
-            fun tr(a: Double): Double = seen.getOrPut(a) { run(ho, a, R, floorM, true) }
-            val n0 = 1 + near(floorM)[0]
-            val no = 1 + near(ho)[0]
-            val est = -acos(min(1.0, n0 * (R + floorM) / (no * (R + ho)))) / DEG
-            val geo = acos((R + floorM) / (R + ho)) / DEG
+            fun clr(a: Double): Double = seen.getOrPut(a) { run(ho, a, R, floorM, true, near, true) }
+            fun blocked(a: Double) = !(clr(a) >= 0)
+            // bracket around the estimate for an atmosphere like the observer's column, widening if needed
+            // (over a surface above the eye: the geometric angle to it at near.m)
+            val n0 = 1 + nearCol(floorM)[0]
+            val no = 1 + nearCol(ho)[0]
+            val above = ho <= floorM
+            val est = if (above) geometricElevation(ho, floorM, near!!.m, R)
+            else -acos(min(1.0, n0 * (R + floorM) / (no * (R + ho)))) / DEG
+            val geo = if (above) 0.0 else acos((R + floorM) / (R + ho)) / DEG
             var lo = est - 0.005
             var hi = est + 0.005
-            while (tr(hi).isNaN() && hi < 0.5) { lo = hi; hi += 0.1 }
-            while (!tr(lo).isNaN() && lo > -2 * geo - 1) { hi = lo; lo -= 0.1 }
-            if (!tr(lo).isNaN()) return lo
-            while (hi - lo > 1e-5) { val m = (lo + hi) / 2; if (tr(m).isNaN()) lo = m else hi = m }
+            while (blocked(hi) && hi < max(0.5, est + 1)) { lo = hi; hi += 0.1 }
+            while (!blocked(lo) && lo > -2 * geo - 1) { hi = lo; lo -= 0.1 }
+            if (!blocked(lo)) return lo // nothing reaches the surface
+            // Narrowed to 1e-5 deg (0.04", far below anything visible) by false position on the clearance, which is nearly linear
+            // in the angle there (the Illinois variant: an end that stays put has its value halved, so both ends close in), kept
+            // 0.45e-5 deg inside the bracket so its last step straddles the edge. Bisection on blocked / clear took ~10 rays from
+            // the bracket; this takes ~3-4.
+            val tol = 0.45e-5
+            var glo = clr(lo)
+            var ghi = clr(hi)
+            var side = 0
+            var it = 0
+            while (it < 60 && hi - lo > 1e-5) {
+                var m = if (glo.isFinite() && ghi.isFinite() && ghi != glo) hi - ghi * (hi - lo) / (ghi - glo) else (lo + hi) / 2
+                m = min(hi - tol, max(lo + tol, m))
+                if (!(m > lo && m < hi)) m = (lo + hi) / 2
+                if (blocked(m)) { lo = m; glo = clr(m); if (side < 0) ghi /= 2; side = -1 }
+                else { hi = m; ghi = clr(m); if (side > 0) glo /= 2; side = 1 }
+                it++
+            }
             val aHit = hi + 1e-7
             if (!warmWater || floorM < 0) return aHit
             fun trueAlt(a: Double): Double { val x = run(ho, a, R, 0.0, false); return if (x.isNaN()) Double.POSITIVE_INFINITY else a - x }
@@ -913,8 +979,17 @@ object Refraction {
         override val key = atm.key
         override fun nm1(h: Double) = atm.nm1(h)
         override fun dndh(h: Double) = atm.dndh(h)
-        override fun refraction(ho: Double, aDeg: Double, R: Double, floorM: Double) = rayRefraction(atm, ho, aDeg, R, 600, floorM)
-        override fun seaHorizon(ho: Double, R: Double, floorM: Double) = seaHorizonAltitude(atm, ho, R, floorM)
+        // A surface above the eye from near.m out (NearFloor): no ray aimed down clears it, and the lowest that does is the
+        // one-curvature estimate of the climb to it at near.m (as this air's terrain points are, see terrainElevation). One below
+        // the eye: its own tangent ray (beyond near.m but for an eye within ~0.1 m of it).
+        override fun refraction(ho: Double, aDeg: Double, R: Double, floorM: Double, near: NearFloor?): Double =
+            if (near != null && ho <= floorM) (if (aDeg < 0) Double.NaN else rayRefraction(atm, ho, aDeg, R, 600, near.floorM))
+            else rayRefraction(atm, ho, aDeg, R, 600, floorM)
+        override fun seaHorizon(ho: Double, R: Double, floorM: Double, near: NearFloor?): Double {
+            if (near == null || ho > floorM) return seaHorizonAltitude(atm, ho, R, floorM)
+            val chord = hypot(near.m, (R + floorM) * cos(near.m / R) - (R + ho))
+            return geometricElevation(ho, floorM, near.m, R) + terrestrialRefraction(this, ho, floorM, chord)
+        }
     }
 
     /** The medium for a spec (the standard atmosphere when null). */
