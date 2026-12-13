@@ -664,7 +664,7 @@ class MainActivity : ComponentActivity() {
 
         zmanim.add(ZmanListEntry(mJewishDateInfo.thisWeeksParsha))
         
-        val haftorah = mJewishDateInfo.thisWeeksHaftarah.toString()
+        val haftorah = mJewishDateInfo.thisWeeksHaftarah.toString().replace(": ", ":\n")
         if (haftorah.isNotEmpty()) {
             zmanim.add(ZmanListEntry(haftorah))
         }
@@ -687,7 +687,7 @@ class MainActivity : ComponentActivity() {
                 ZmanListEntry(
                     (mROZmanimCalendar.localDate.dayOfWeek
                         .getDisplayName(TextStyle.FULL, Locale.getDefault())
-                        ?.plus(" / ") ?: "") +
+                        ?.plus("\n") ?: "") +
                             mROZmanimCalendar.localDate.dayOfWeek
                                 .getDisplayName(TextStyle.FULL, Locale.Builder().setLanguage("he").setRegion("IL").build()
                             )
