@@ -522,7 +522,7 @@ class ROYSPACalculator @JvmOverloads constructor(
         var computed = 0// thresholds traced now
         var cached = 0// thresholds already traced
         var raysMs = 0L// tracing the thresholds' rays
-        var rays = 0// ridges and sea horizons traced through the air
+        var rays = 0// rays traced through the air: ridges, sea horizons and the refraction table
         var cores = 1
         /** CPU time the tracing took on all its cores together (ns); negative where the platform can't tell. */
         val cpuNs = AtomicLong()
@@ -549,7 +549,7 @@ class ROYSPACalculator @JvmOverloads constructor(
             timing.set(null)
             val what = if (event == SolarEvent.SUNRISE) "sunrise" else "sunset"
             val pts = if (t.ofPoints > 0) "${t.points} of ${t.ofPoints} vantage points" else "1 profile"
-            val th = if (t.computed == 0) "thresholds all cached" else "thresholds: ${t.computed} traced (${t.rays} ridges and sea horizons, ${t.raysMs} ms on ${t.cores} " +
+            val th = if (t.computed == 0) "thresholds all cached" else "thresholds: ${t.computed} traced (${t.rays} rays, ${t.raysMs} ms on ${t.cores} " +
                 (if (t.cores == 1) "core" else "cores") + (if (t.cpuNs.get() >= 0) ", ${t.cpuNs.get() / 1_000_000} ms CPU" else "") + ")" +
                 (if (t.cached > 0) ", ${t.cached} cached" else "")
             Log.i(TAG, "Visible $what $date: $ms ms, $pts; $th")
@@ -962,28 +962,48 @@ class ROYSPACalculator @JvmOverloads constructor(
         val n = kotlin.math.ceil((top - seaAlt) / step).toInt() + 1
         val key = listOf(atm.key, ho, R, n, floorM).joinToString("|")
         synchronized(refrTableCache) { refrTableCache[key] }?.let { return it }
-        fun at(a: Double) = atm.refraction(ho, a, R, floorM)
-        val nodes = ArrayList<DoubleArray>()
-        for (i in 0 until n) {
+        // Every node, and the refinement of every gap between two, is rays of its own: shared out among the cores like the
+        // ridges (onCores), the same table as on one
+        val nodes = onCores(n, atm) { m, i ->
             val a = if (i == 0 && ho > floorM) seaAlt + 1e-7 else seaAlt + i * step
-            nodes.add(doubleArrayOf(a, at(a)))
+            doubleArrayOf(a, m.refraction(ho, a, R, floorM))
+        }
+        // The gaps near the sea horizon are halved until the refraction is linear across them (at most 5 times). Each round
+        // halves all the gaps still open at once, so the rays of a round (most in a few gaps, the ones nearest the horizon)
+        // are shared out among the cores too. The same table as halving them one gap at a time, depth first.
+        class Gap(val p: DoubleArray, val q: DoubleArray, val depth: Int) { var mid: DoubleArray? = null; var rough = false; var done = false }
+        var gaps: List<Gap> = (0 until n - 1).map { Gap(nodes[it], nodes[it + 1], 0).apply { done = !(p[0] < seaAlt + 1) } }
+        var refined = 0
+        while (true) {
+            val open = gaps.filter { !it.done }
+            if (open.isEmpty()) break
+            val mids = onCores(open.size, atm) { m, i -> val am = (open[i].p[0] + open[i].q[0]) / 2; doubleArrayOf(am, m.refraction(ho, am, R, floorM)) }
+            refined += open.size
+            val next = ArrayList<Gap>(gaps.size + open.size)
+            var k = 0
+            for (g in gaps) {
+                if (g.done) { next.add(g); continue }
+                val m = mids[k++]
+                val lin = (g.p[1] + g.q[1]) / 2
+                when {
+                    abs(m[1] - lin) <= 1e-4 -> next.add(g.apply { done = true })
+                    g.depth < 5 -> {
+                        next.add(Gap(g.p, m, g.depth + 1).apply { done = !(p[0] < seaAlt + 1) })
+                        next.add(Gap(m, g.q, g.depth + 1).apply { done = !(p[0] < seaAlt + 1) })
+                    }
+                    else -> next.add(g.apply { mid = m; rough = true; done = true })
+                }
+            }
+            gaps = next
         }
         val out = ArrayList<DoubleArray>()
         out.add(nodes[0])
         val rough = ArrayList<Int>()
-        fun refine(p: DoubleArray, q: DoubleArray, depth: Int) {
-            if (p[0] < seaAlt + 1) {
-                val am = (p[0] + q[0]) / 2
-                val m = doubleArrayOf(am, at(am))
-                val lin = (p[1] + q[1]) / 2
-                if (!(abs(m[1] - lin) <= 1e-4)) {
-                    if (depth < 5) { refine(p, m, depth + 1); refine(m, q, depth + 1); return }
-                    out.add(m); rough.add(out.size - 2); rough.add(out.size - 1)
-                }
-            }
-            out.add(q)
+        for (g in gaps) {
+            if (g.rough) { rough.add(out.size - 1); out.add(g.mid!!); rough.add(out.size - 1) }
+            out.add(g.q)
         }
-        for (i in 0 until n - 1) refine(nodes[i], nodes[i + 1], 0)
+        timing.get()?.let { it.rays += n + refined }
         val flags = BooleanArray(out.size)
         for (i in rough) flags[i] = true
         val table = RefractionTable(DoubleArray(out.size) { out[it][0] }, DoubleArray(out.size) { out[it][1] }, flags)
