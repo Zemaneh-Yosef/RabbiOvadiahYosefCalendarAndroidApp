@@ -37,7 +37,7 @@ class SiddurKahalStringBuilder(
     }
 
     fun appendAmen(): SiddurKahalStringBuilder {
-        return appendSmallText(" [אמן] ")
+        return appendSmallText(" [אָמֵן] ")
     }
 
     fun addRepeatedKahalChorusSmallText(
