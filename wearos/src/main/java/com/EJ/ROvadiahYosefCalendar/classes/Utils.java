@@ -40,6 +40,16 @@ public class Utils {
     }
 
     /**
+     * The time without seconds, whatever the settings: complications have no room for them. The visible sunrise (always shown
+     * with seconds elsewhere) is rounded later, like the elevated sunrise.
+     */
+    public static String formatZmanTimeWithoutSeconds(Context context, ZmanListEntry zmanListEntry) {
+        SecondTreatment treatment = zmanListEntry.getSecondTreatment() == SecondTreatment.ALWAYS_DISPLAY
+                ? SecondTreatment.ROUND_LATER : zmanListEntry.getSecondTreatment();
+        return formatZmanTime(context, zmanListEntry.getZman(), treatment, false);
+    }
+
+    /**
      * Formats the zman time to a string formatted this: "12:30 AM" or "5:30 PM".
      * If the context is Hebrew, the time will be in military time, I.E. "0:30" or "17:30".
      * Note that this method does not handle null dates, it should be checked before calling this method.
@@ -50,8 +60,12 @@ public class Utils {
      * @return the formatted time as a string
      */
     public static String formatZmanTime(Context context, Instant zman, SecondTreatment secondTreatment) {
+        return formatZmanTime(context, zman, secondTreatment,
+                context.getSharedPreferences(SHARED_PREF, MODE_PRIVATE).getBoolean("ShowSeconds", false));
+    }
+
+    private static String formatZmanTime(Context context, Instant zman, SecondTreatment secondTreatment, boolean showSeconds) {
         SharedPreferences sharedPreferences = context.getSharedPreferences(SHARED_PREF, MODE_PRIVATE);
-        boolean showSeconds = sharedPreferences.getBoolean("ShowSeconds", false);
         ZoneId timezone = LocationResolver.getLastGeoLocation(sharedPreferences).getZoneId();
         Locale contextLocale = context
                 .getResources()

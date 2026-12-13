@@ -32,7 +32,7 @@ class NextZmanTextComplicationService : BaseZmanComplicationService() {
 
     private fun buildLongTextData(): LongTextComplicationData {
         val zman = getNextUpcomingZman(applicationContext)
-        val timeStr = zman?.let { Utils.formatZmanTime(baseContext, it) } ?: ""
+        val timeStr = zman?.let { Utils.formatZmanTimeWithoutSeconds(baseContext, it) } ?: ""
         val zmanName = zman?.title ?: ""
 
         return LongTextComplicationData.Builder(
@@ -61,7 +61,7 @@ class NextZmanTextComplicationService : BaseZmanComplicationService() {
 
     private fun buildShortTextData(): ShortTextComplicationData {
         val zman = getNextUpcomingZman(applicationContext)
-        val timeStr = zman?.let { Utils.formatZmanTime(baseContext, it) } ?: ""
+        val timeStr = zman?.let { Utils.formatZmanTimeWithoutSeconds(baseContext, it) } ?: ""
         val shortName = zman?.let { shortenTitle(it.title) } ?: ""
 
         return ShortTextComplicationData.Builder(

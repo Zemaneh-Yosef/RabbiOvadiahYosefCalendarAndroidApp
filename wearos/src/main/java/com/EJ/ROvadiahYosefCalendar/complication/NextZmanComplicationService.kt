@@ -74,7 +74,7 @@ class NextZmanComplicationService : BaseZmanComplicationService() {
             text = getString(R.string.complete_until_next_zman, minutesLeft.coerceAtLeast(0))
         ).build()
 
-        val timeStr = Utils.formatZmanTime(baseContext, zman)
+        val timeStr = Utils.formatZmanTimeWithoutSeconds(baseContext, zman)
 
         val builder = RangedValueComplicationData.Builder(
             value = arcValue,
