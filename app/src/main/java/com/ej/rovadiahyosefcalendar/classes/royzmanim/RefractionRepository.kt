@@ -387,7 +387,8 @@ object RefractionRepository {
     /** The places the location being loaded draws on (each kind may come from a different one): never pruned. */
     @Volatile private var inUse: Set<String> = emptySet()
 
-    /** Keep the files of the last MAX_LOCATIONS places (by last write). */
+    /** Keep the files of the last MAX_LOCATIONS places (by last write); the parts of a load store side by side. */
+    @Synchronized
     private fun prune(keepId: String) {
         val d = dir ?: return
         // only the places' own files ("<lat>_<lon>.<kind>.json"): not the reference haze, nor RefractionSupport's visible-sunrises.json
@@ -485,31 +486,58 @@ object RefractionRepository {
     }
 
     /**
-     * Haze for a place: stored parts reused while fresh, the rest fetched (reference: normals and calibration only). The light
-     * pollution comes from `sky`, which may be a different stored place (see [SKY_M]).
+     * Haze for a place: stored parts reused while fresh, the rest fetched (reference: normals and calibration only), side by side.
+     * The light pollution comes from `sky`, which may be a different stored place (see [SKY_M]).
      */
-    private fun loadHaze(lat: Double, lon: Double, sky: Spot?, notes: MutableList<String>, force: Boolean, reference: Boolean): HazeData? {
+    private fun loadHaze(lat: Double, lon: Double, sky: Spot?, notes: MutableList<String>, force: Boolean, reference: Boolean, times: LoadTimes? = null): HazeData? {
+        fun <T> timed(name: String, body: () -> T): T = if (times != null) times.time(name, body) else body()
         val id = placeId(lat, lon)
         val file = if (reference) dir?.let { File(it, "reference_${id.replace(',', '_')}.haze.json") } else fileFor(id, "haze")
         val st = readJson(file)
         val now = DataEnvironment.now()
         val normalsOk = st != null && st.optJSONObject("normals") != null && now - st.optLong("normalsFetchedAt", 0) < HAZE_NORMALS_MAX_AGE_MS
-        // CAMS's forecast: again once CAMS has a newer run (NOAA's stand-in: after HAZE_TTL_MS)
         val fetchedAt = if (st != null && st.has("forecastFetchedAt") && !st.isNull("forecastFetchedAt")) st.optLong("forecastFetchedAt", 0) else null
-        val forecastOk = reference || (!force && fetchedAt != null && hazeForecastState(st?.optString("forecastSource"), fetchedAt, lat, lon, network = true).current)
         val calibrationOk = st != null && st.has("calibratedAt") && now - st.optLong("calibratedAt", 0) < HAZE_CALIBRATION_MAX_AGE_MS
-        val normals = if (normalsOk) null else try { HazeClient.fetchHazeNormals(lat, lon) } catch (e: Exception) { notes.add("haze normals: ${e.message}"); null }
-        var fcSrc: String? = null
-        val fc = if (forecastOk) null else try {
-            HazeClient.fetchHazeForecast(lat, lon).also { fcSrc = "cams" }
-        } catch (e: Exception) {
-            notes.add("haze forecast (Open-Meteo): ${e.message}")
-            try { HazeClient.fetchGefsHazeForecast(lat, lon).also { fcSrc = "gefs" } } catch (e2: Exception) { notes.add("haze forecast (NOAA GEFS-Aerosols): ${e2.message}"); null }
+        // each part its own notes, put together in one order
+        val normalsNotes = ArrayList<String>()
+        val forecastNotes = ArrayList<String>()
+        val skyNotes = ArrayList<String>()
+        val calibrationNotes = ArrayList<String>()
+        val normalsTask = fetch {
+            if (normalsOk) null else timed("haze normals") { try { HazeClient.fetchHazeNormals(lat, lon) } catch (e: Exception) { normalsNotes.add("haze normals: ${e.message}"); null } }
+        }
+        // CAMS's forecast: again once CAMS has a newer run (NOAA's stand-in: after HAZE_TTL_MS)
+        val forecastTask = fetch {
+            val forecastOk = reference || (!force && fetchedAt != null && timed("haze run check") { hazeForecastState(st?.optString("forecastSource"), fetchedAt, lat, lon, network = true).current })
+            if (forecastOk) null else timed("haze forecast") {
+                try {
+                    Pair(HazeClient.fetchHazeForecast(lat, lon), "cams")
+                } catch (e: Exception) {
+                    forecastNotes.add("haze forecast (Open-Meteo): ${e.message}")
+                    try { Pair(HazeClient.fetchGefsHazeForecast(lat, lon), "gefs") } catch (e2: Exception) { forecastNotes.add("haze forecast (NOAA GEFS-Aerosols): ${e2.message}"); null }
+                }
+            }
         }
         val storedBlp = sky?.let { readSky(it.id) }
-        val blp = if (reference || sky == null || storedBlp != null) null else try { HazeClient.fetchLightPollution(REFRACTION_SERVER, sky.lat, sky.lon) } catch (e: Exception) { notes.add("light pollution: ${e.message}"); null }
-        if (blp != null && sky != null) { writeJson(sky.id, fileFor(sky.id, Kind.SKY.file), JSONObject().put("blpCdM2", blp)); remember(Kind.SKY, sky) }
-        val scale = if (calibrationOk) null else try { HazeClient.fetchHazeCalibration(REFRACTION_SERVER, lat, lon) } catch (e: Exception) { notes.add("haze calibration: ${e.message}"); null }
+        val skyTask = fetch {
+            val blp = if (reference || sky == null || storedBlp != null) null else timed("light pollution") {
+                try { HazeClient.fetchLightPollution(REFRACTION_SERVER, sky.lat, sky.lon) } catch (e: Exception) { skyNotes.add("light pollution: ${e.message}"); null }
+            }
+            if (blp != null && sky != null) { writeJson(sky.id, fileFor(sky.id, Kind.SKY.file), JSONObject().put("blpCdM2", blp)); remember(Kind.SKY, sky) }
+            blp
+        }
+        val scaleTask = fetch {
+            if (calibrationOk) null else timed("haze calibration") {
+                try { HazeClient.fetchHazeCalibration(REFRACTION_SERVER, lat, lon) } catch (e: Exception) { calibrationNotes.add("haze calibration: ${e.message}"); null }
+            }
+        }
+        val normals = normalsTask.await()
+        val fetchedFc = forecastTask.await()
+        val blp = skyTask.await()
+        val scale = scaleTask.await()
+        notes.addAll(normalsNotes + forecastNotes + skyNotes + calibrationNotes)
+        val fc = fetchedFc?.first
+        val fcSrc = fetchedFc?.second
         val baseNormals = normals?.let { HazeClient.seriesToJson(it.normals) } ?: st?.optJSONObject("normals") ?: return null
         val out = JSONObject().apply {
             put("normals", baseNormals)
@@ -673,7 +701,8 @@ object RefractionRepository {
             var data: RefractionData? = null
             try {
                 val before = if (dir == null) null else memory[places(lat, lon).key]
-                data = load(lat, lon, force)
+                // the screens are redrawn with the times as soon as they are in, without waiting for the haze
+                data = load(lat, lon, force) { notifyListeners(lat, lon) }
                 if (data !== before) {
                     notifyListeners(lat, lon)
                     dataListeners.forEach { try { it(lat, lon) } catch (e: Exception) { Log.e(TAG, "data listener failed", e) } }
@@ -702,13 +731,20 @@ object RefractionRepository {
      * Load everything for one spot (blocking). Never throws for network failures: missing pieces come back null and are
      * listed in `notes`. With a fresh stored forecast no forecast request is made at all. Each kind of data is read from, and
      * fetched for, the stored place that serves this spot for it (see [places]).
+     *
+     * The parts (the forecast, the server's profiles, the horizon, the normals, the climate envelope, the haze) don't depend on
+     * one another, so they are fetched side by side: a load takes as long as its slowest part, not all of them one after another.
+     * The haze and its light pollution are only for Tzet by the stars and the horizon views, so the times don't wait for them:
+     * when they are still loading once the rest is in, `onEarly` gets the data with the stored haze (the screens are redrawn with
+     * it), and the call returns once the haze is in too.
+     * @param onEarly runs on the calling thread with the data without the new haze, only when the haze is still loading
      */
     @JvmStatic
     @JvmOverloads
-    fun load(rawLat: Double, rawLon: Double, force: Boolean = false): RefractionData {
+    fun load(rawLat: Double, rawLon: Double, force: Boolean = false, onEarly: ((RefractionData) -> Unit)? = null): RefractionData {
+        val times = LoadTimes()
         val p = places(rawLat, rawLon)
         inUse = p.ids
-        val notes = ArrayList<String>()
         val now = DataEnvironment.now()
         // reading a place counts as using it, for the pruning by age
         for (s in p.ids) for (k in Kind.entries) fileFor(s, k.file)?.takeIf { it.isFile }?.setLastModified(now)
@@ -722,17 +758,152 @@ object RefractionRepository {
         val storedForecast = readJson(fileFor(p.forecast.id, Kind.FORECAST.file))
         val fcLat = p.forecast.lat
         val fcLon = p.forecast.lon
-        // current: no model behind it has published a newer run since it was fetched (ModelRuns)
-        // a forecast stored without humidity is fetched again when humidity is wanted
-        val fresh = !force && storedForecast != null && (!useHumidity || storedForecast.optBoolean("humidity"))
-            && forecastState(fcLat, fcLon, storedForecast.optLong("fetchedAt"), network = true).current
-        // in place before the provider is used (the guardrails read it then)
-        if (useWeather) loadClimateEnvelope(rawLat, rawLon)?.let { notes.add(it) }
         val geo = GeoLocation(p.forecast.id, fcLat, fcLon, 0.0, java.time.ZoneOffset.UTC)
 
-        val haze = if (useHaze) loadHaze(p.haze.lat, p.haze.lon, p.sky, notes, force, reference = false) else null
+        // each part keeps its own notes: they are put together in one order whichever finishes first
+        val climateNotes = ArrayList<String>()
+        val hazeNotes = ArrayList<String>()
+        val horizonNotes = ArrayList<String>()
+        val normalsNotes = ArrayList<String>()
+        val forecastNotes = ArrayList<String>()
+
+        // in place before the provider is used (the guardrails read it then): waited for before the forecast is stored
+        val climate = fetch { if (useWeather) times.time("climate envelope") { loadClimateEnvelope(rawLat, rawLon) }?.let { climateNotes.add(it) } }
+
+        val hazeTask = fetch { if (useHaze) times.time("haze") { loadHaze(p.haze.lat, p.haze.lon, p.sky, hazeNotes, force, reference = false, times) } else null }
 
         // the stored horizon, checked about once a day against the server's terrain, downloaded again only where that changed
+        val horizonTask = fetch { times.time("horizon") { loadHorizon(p, stat, rawLat, rawLon, now, force, useTerrain, horizonNotes) } }
+
+        val normalsTask = fetch {
+            val storedNormals = readNormals(p.normals.id)
+            // normals stored without dew points are fetched again when humidity is wanted (and kept if that fails)
+            var normals = if (useHumidity && storedNormals != null && storedNormals.sunriseDewC == null) null else storedNormals
+            if (normals == null && useWeather) times.time("normals") {
+                val nLat = p.normals.lat
+                val nLon = p.normals.lon
+                normals = try { OpenMeteo.fetchNormals(nLat, nLon, humidity = useHumidity) } catch (e: Exception) { normalsNotes.add("Open-Meteo normals: ${e.message}"); null }
+                if (normals == null) normals = try { Nws.fetchNearestNormals(nLat, nLon) } catch (e: Exception) { null }
+                if (normals == null) normals = storedNormals
+                if (normals != null && normals !== storedNormals) {
+                    writeJson(p.normals.id, fileFor(p.normals.id, Kind.NORMALS.file), normals!!.toJson())
+                    normals!!.cell?.let { setCell(p.normals.id, "normals", cellOf(it[0], it[1])) }
+                    remember(Kind.NORMALS, p.normals)
+                }
+            }
+            normals
+        }
+
+        // ── the forecast: path profiles (else one temperature), and the server's profiles, side by side ──
+        val forecastTask = fetch {
+            if (!useWeather) return@fetch null
+            // current: no model behind it has published a newer run since it was fetched (ModelRuns)
+            // a forecast stored without humidity is fetched again when humidity is wanted
+            val fresh = !force && storedForecast != null && (!useHumidity || storedForecast.optBoolean("humidity"))
+                && times.time("forecast run check") { forecastState(fcLat, fcLon, storedForecast.optLong("fetchedAt"), network = true).current }
+            if (fresh) return@fetch FetchedForecast(true, null, null)
+            val serverNotes = ArrayList<String>()
+            val server = fetch {
+                times.time("server profiles") {
+                    try {
+                        ServerPathAtmosphere(REFRACTION_SERVER, fcLat, fcLon).also { o ->
+                            o.lastError?.let { serverNotes.add("refraction server: ${it.message}") } ?: run { if (o.eventCount == 0) serverNotes.add("refraction server: no data for this place") }
+                        }
+                    } catch (e: Exception) { serverNotes.add("refraction server: ${e.message}"); null }
+                }
+            }
+            val path = times.time("Open-Meteo path") {
+                try {
+                    OpenMeteoPath.create(fcLat, fcLon, humidity = useHumidity).also { o -> o.lastError?.let { forecastNotes.add("Open-Meteo path profiles (partly): ${it.message}") } }
+                } catch (e: Exception) { forecastNotes.add("Open-Meteo path profiles: ${e.message}"); null }
+            }
+            val single: FetchedProvider? = if (path != null) null else times.time("one-temperature forecast") {
+                try { Nws.createAtmosphere(fcLat, fcLon) } catch (e: Exception) {
+                    if (!(e.message ?: "").let { it.contains("(404)") || it.contains("US only") }) forecastNotes.add("NWS: ${e.message}")
+                    try { OpenMeteo.createAtmosphere(fcLat, fcLon, humidity = useHumidity) } catch (e2: Exception) { forecastNotes.add("Open-Meteo forecast: ${e2.message}"); null }
+                }
+            }
+            val serverPaths = server.await()
+            forecastNotes.addAll(serverNotes)
+            FetchedForecast(false, path ?: single, serverPaths, path?.cell)
+        }
+
+        val (horizon, horizonRetryS) = horizonTask.await()
+        val normals = normalsTask.await()
+        val fetched = forecastTask.await()
+        climate.await()
+
+        var provider: AtmosphereProvider? = null
+        var fetchedAt: Long? = null
+        var fromCache = false
+        var hasHumidity = false
+        if (!useWeather) {
+            // ── the weather is off: the terrain and the haze only, with the default refraction ──
+        } else if (fetched!!.fresh) {
+            // ── fresh forecast in storage: no Open-Meteo request ──
+            forecastNotes.add("forecast from storage (${(now - storedForecast!!.optLong("fetchedAt")) / 60000} min old)")
+            provider = Refraction.chainProviders(providerFromSnapshot(storedForecast.getJSONObject("table")), normals?.provider())
+            fetchedAt = storedForecast.optLong("fetchedAt")
+            fromCache = true
+            hasHumidity = storedForecast.optBoolean("humidity")
+        } else {
+            val forecast = fetched.forecast
+            val serverPaths = fetched.serverPaths
+            val gotForecast = forecast != null || (serverPaths?.eventCount ?: 0) > 0
+            if (gotForecast) {
+                provider = Refraction.chainProviders(forecast, serverPaths, normals?.provider())
+                times.time("snapshot") {
+                    writeJson(p.forecast.id, fileFor(p.forecast.id, Kind.FORECAST.file), JSONObject().apply {
+                        put("fetchedAt", now)
+                        if (useHumidity) put("humidity", true)
+                        put("table", snapshotProvider(provider!!, geo, yesterdayAt(fcLon), FORECAST_DAYS))
+                    })
+                }
+                fetched.cell?.let { setCell(p.forecast.id, "forecast", cellOf(it[0], it[1])) }
+                remember(Kind.FORECAST, p.forecast)
+                fetchedAt = now
+                hasHumidity = useHumidity
+            } else if (storedForecast != null && now - storedForecast.optLong("fetchedAt") <= FORECAST_MAX_AGE_MS) {
+                // offline / every source failed: a stored forecast (even past its TTL) beats the normals
+                forecastNotes.add("forecast download failed; using the stored one")
+                provider = Refraction.chainProviders(providerFromSnapshot(storedForecast.getJSONObject("table")), normals?.provider())
+                fetchedAt = storedForecast.optLong("fetchedAt")
+                fromCache = true
+                hasHumidity = storedForecast.optBoolean("humidity")
+            } else {
+                provider = normals?.provider()
+            }
+        }
+        fun dataWith(haze: HazeData?, hazeNotes: List<String>) = RefractionData(
+            provider, horizon?.set, horizon?.areaName, if (useWeather) normals else null, haze, fetchedAt, fromCache,
+            climateNotes + hazeNotes + horizonNotes + normalsNotes + forecastNotes, horizonRetryS, hasHumidity,
+        )
+        // what was just stored may now serve this spot from other places: key the data both ways
+        fun keep(d: RefractionData) {
+            memory[p.key] = d
+            memory[places(rawLat, rawLon).key] = d
+        }
+
+        val readyMs = times.elapsedMs()
+        val early = onEarly != null && useHaze && !hazeTask.isDone
+        if (early) {
+            val d = dataWith(if (useHaze) hazeFromStored(readJson(fileFor(p.haze.id, Kind.HAZE.file)), readSky(p.sky.id)) else null, emptyList())
+            keep(d)
+            try { onEarly!!(d) } catch (e: Exception) { Log.e(TAG, "onEarly failed", e) }
+        }
+        val result = dataWith(hazeTask.await(), hazeNotes)
+        keep(result)
+        Log.i(TAG, "Weather data: ${times.summary(readyMs, early)}")
+        if (result.notes.isNotEmpty()) Log.i(TAG, "refraction data for ${p.key}: ${result.notes}")
+        return result
+    }
+
+    /** The forecast part of a load: whether the stored one is still current, else what was fetched (each may be null). */
+    private class FetchedForecast(val fresh: Boolean, val forecast: AtmosphereProvider?, val serverPaths: ServerPathAtmosphere?, val cell: DoubleArray? = null)
+
+    /** The stored horizon, checked about once a day against the server's terrain, downloaded again only where that changed. */
+    private fun loadHorizon(p: Places, stat: JSONObject?, rawLat: Double, rawLon: Double, now: Long, force: Boolean, useTerrain: Boolean,
+                            notes: MutableList<String>): Pair<HorizonClient.ServerHorizon?, Int?> {
         val hLat = p.horizon.lat
         val hLon = p.horizon.lon
         // a damaged stored horizon, or another place's (AtmosphereGuard), is not used: downloaded again
@@ -772,78 +943,38 @@ object RefractionRepository {
             setCell(p.horizon.id, "horizon", areaJson(horizonJson))
             remember(Kind.HORIZON, p.horizon)
         }
+        return Pair(horizon, horizonRetryS)
+    }
 
-        val storedNormals = readNormals(p.normals.id)
-        // normals stored without dew points are fetched again when humidity is wanted (and kept if that fails)
-        var normals = if (useHumidity && storedNormals != null && storedNormals.sunriseDewC == null) null else storedNormals
-        if (normals == null && useWeather) {
-            val nLat = p.normals.lat
-            val nLon = p.normals.lon
-            normals = try { OpenMeteo.fetchNormals(nLat, nLon, humidity = useHumidity) } catch (e: Exception) { notes.add("Open-Meteo normals: ${e.message}"); null }
-            if (normals == null) normals = try { Nws.fetchNearestNormals(nLat, nLon) } catch (e: Exception) { null }
-            if (normals == null) normals = storedNormals
-            if (normals != null && normals !== storedNormals) {
-                writeJson(p.normals.id, fileFor(p.normals.id, Kind.NORMALS.file), normals.toJson())
-                normals.cell?.let { setCell(p.normals.id, "normals", cellOf(it[0], it[1])) }
-                remember(Kind.NORMALS, p.normals)
-            }
+    /** Runs the parts of a load side by side; they mostly wait on the network. */
+    private val fetchers = Executors.newCachedThreadPool { r -> Thread(r, "refraction-fetch").apply { isDaemon = true } }
+
+    private fun <T> fetch(body: () -> T): java.util.concurrent.Future<T> = fetchers.submit(java.util.concurrent.Callable { body() })
+
+    private fun <T> java.util.concurrent.Future<T>.await(): T =
+        try { get() } catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
+
+    /** How long each part of a load took (wall clock), for the log; only the parts that ran are listed. */
+    private class LoadTimes {
+        private val t0 = System.nanoTime() // clock-read-ok: a duration, for the log
+        private val ms = ConcurrentHashMap<String, Long>()
+
+        fun elapsedMs() = (System.nanoTime() - t0) / 1_000_000 // clock-read-ok
+
+        fun <T> time(name: String, body: () -> T): T {
+            val start = System.nanoTime() // clock-read-ok
+            try { return body() } finally { ms[name] = (System.nanoTime() - start) / 1_000_000 } // clock-read-ok
         }
 
-        val result: RefractionData
-        if (!useWeather) {
-            // ── the weather is off: the terrain and the haze only, with the default refraction ──
-            result = RefractionData(null, horizon?.set, horizon?.areaName, null, haze, null, false, notes, horizonRetryS)
-        } else if (fresh) {
-            // ── fresh forecast in storage: no Open-Meteo request ──
-            notes.add("forecast from storage (${(now - storedForecast!!.optLong("fetchedAt")) / 60000} min old)")
-            result = RefractionData(
-                Refraction.chainProviders(providerFromSnapshot(storedForecast.getJSONObject("table")), normals?.provider()),
-                horizon?.set, horizon?.areaName, normals, haze, storedForecast.optLong("fetchedAt"), true, notes, horizonRetryS,
-                storedForecast.optBoolean("humidity"),
-            )
-        } else {
-            // ── fetch: path profiles (else one temperature), the server's profiles ──
-            val path = try {
-                OpenMeteoPath.create(fcLat, fcLon, humidity = useHumidity).also { o -> o.lastError?.let { notes.add("Open-Meteo path profiles (partly): ${it.message}") } }
-            } catch (e: Exception) { notes.add("Open-Meteo path profiles: ${e.message}"); null }
-            val single: FetchedProvider? = if (path != null) null else {
-                try { Nws.createAtmosphere(fcLat, fcLon) } catch (e: Exception) {
-                    if (!(e.message ?: "").let { it.contains("(404)") || it.contains("US only") }) notes.add("NWS: ${e.message}")
-                    try { OpenMeteo.createAtmosphere(fcLat, fcLon, humidity = useHumidity) } catch (e2: Exception) { notes.add("Open-Meteo forecast: ${e2.message}"); null }
-                }
-            }
-            val serverPaths = try {
-                ServerPathAtmosphere(REFRACTION_SERVER, fcLat, fcLon).also { o ->
-                    o.lastError?.let { notes.add("refraction server: ${it.message}") } ?: run { if (o.eventCount == 0) notes.add("refraction server: no data for this place") }
-                }
-            } catch (e: Exception) { notes.add("refraction server: ${e.message}"); null }
-            val forecast: AtmosphereProvider? = path ?: single
-            val gotForecast = forecast != null || (serverPaths?.eventCount ?: 0) > 0
-            val provider = Refraction.chainProviders(forecast, serverPaths, normals?.provider())
-            if (gotForecast) {
-                writeJson(p.forecast.id, fileFor(p.forecast.id, Kind.FORECAST.file), JSONObject().apply {
-                    put("fetchedAt", now)
-                    if (useHumidity) put("humidity", true)
-                    put("table", snapshotProvider(provider, geo, yesterdayAt(fcLon), FORECAST_DAYS))
-                })
-                path?.cell?.let { setCell(p.forecast.id, "forecast", cellOf(it[0], it[1])) }
-                remember(Kind.FORECAST, p.forecast)
-                result = RefractionData(provider, horizon?.set, horizon?.areaName, normals, haze, now, false, notes, horizonRetryS, useHumidity)
-            } else if (storedForecast != null && now - storedForecast.optLong("fetchedAt") <= FORECAST_MAX_AGE_MS) {
-                // offline / every source failed: a stored forecast (even past its TTL) beats the normals
-                notes.add("forecast download failed; using the stored one")
-                result = RefractionData(Refraction.chainProviders(providerFromSnapshot(storedForecast.getJSONObject("table")), normals?.provider()),
-                    horizon?.set, horizon?.areaName, normals, haze, storedForecast.optLong("fetchedAt"), true, notes, horizonRetryS,
-                    storedForecast.optBoolean("humidity"))
-            } else {
-                result = RefractionData(normals?.provider(), horizon?.set, horizon?.areaName, normals, haze, null, false, notes, horizonRetryS)
-            }
+        /** "2840 ms, times ready at 2100 ms; Open-Meteo path 1980 ms, ...": the parts in a fixed order. */
+        fun summary(readyMs: Long, early: Boolean): String {
+            val parts = listOf("forecast run check", "Open-Meteo path", "one-temperature forecast", "server profiles", "snapshot", "horizon",
+                "normals", "climate envelope", "haze", "haze run check", "haze normals", "haze forecast", "haze calibration", "light pollution")
+                .mapNotNull { n -> ms[n]?.let { "$n $it ms" } }
+            val total = elapsedMs()
+            val ready = if (early) ", times ready at $readyMs ms (the haze came after)" else ""
+            return "$total ms$ready; " + parts.joinToString(", ")
         }
-        if (notes.isNotEmpty()) Log.i(TAG, "refraction data for ${p.key}: $notes")
-        // what was just stored may now serve this spot from other places: key the result both ways
-        memory[p.key] = result
-        memory[places(rawLat, rawLon).key] = result
-        return result
     }
 
     private val lastAttempt = ConcurrentHashMap<String, Long>()
