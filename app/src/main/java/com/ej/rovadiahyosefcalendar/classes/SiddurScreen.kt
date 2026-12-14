@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -668,6 +669,42 @@ private fun Compass(instructionalText: String) {
 	}
 }
 
+private fun isRtlLetter(char: Char): Boolean = when (Character.getDirectionality(char)) {
+	Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> true
+	else -> false
+}
+
+/** true for a right to left letter, false for a left to right one, null for anything else. */
+private fun strongIsRtl(char: Char): Boolean? = when (Character.getDirectionality(char)) {
+	Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> true
+	Character.DIRECTIONALITY_LEFT_TO_RIGHT -> false
+	else -> null
+}
+
+/**
+ * In a prayer that has Hebrew in it, and so runs right to left, a line that opens and ends in English ("The Shaliach Tzibur
+ * repeats:") is kept left to right, so its words and punctuation stay in order, and it sits on the right like the Hebrew. A line
+ * that opens or ends in Hebrew ("say quietly: בָּרוּךְ...") stays right to left.
+ */
+private fun keepEnglishLinesInOrder(text: AnnotatedString): AnnotatedString {
+	if (text.text.none { isRtlLetter(it) }) return text
+	val lines = text.text.split('\n')
+	val english = lines.map { line ->
+		line.firstNotNullOfOrNull { strongIsRtl(it) } == false && line.reversed().firstNotNullOfOrNull { strongIsRtl(it) } == false
+	}
+	if (english.none { it }) return text
+	return buildAnnotatedString {
+		var start = 0
+		lines.forEachIndexed { index, line ->
+			if (index > 0) append(text.subSequence(start - 1, start))// the line break, with its styles
+			if (english[index]) append('\u202A')// left to right embedding
+			append(text.subSequence(start, start + line.length))
+			if (english[index]) append('\u202C')// its end
+			start += line.length + 1
+		}
+	}
+}
+
 @Composable
 private fun SiddurRow(
 	focusRequester: FocusRequester,
@@ -686,8 +723,11 @@ private fun SiddurRow(
 	val colors = MaterialTheme.colorScheme
 	val currentTextType = currentText.type
 
+	val isPrayer = currentText.type != HighlightString.StringType.CATEGORY && currentText.type != HighlightString.StringType.INSTRUCTION &&
+		currentText.type != HighlightString.StringType.INFO && currentText.type != HighlightString.StringType.INVERSE_INFO
 	val text = remember(currentText.content, textSize) {
-		SpannableString(currentText.content).asAnnotatedString().annotatedString
+		val content = SpannableString(currentText.content).asAnnotatedString().annotatedString
+		if (isPrayer) keepEnglishLinesInOrder(content) else content
 	}
 
 	if (text.text == "[break here]") {
@@ -769,6 +809,8 @@ private fun SiddurRow(
 		}
 
 		val textDirection = remember(currentText.content) {
+			// a prayer with any Hebrew in it runs right to left, even when it opens with an English line ("The Shaliach Tzibur repeats:")
+			if (isPrayer && text.text.any { isRtlLetter(it) }) return@remember TextDirection.Rtl
 			var isRtl = false
 			for (char in text.text) {
 				when (Character.getDirectionality(char)) {
