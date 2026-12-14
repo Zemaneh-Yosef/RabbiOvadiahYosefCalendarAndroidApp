@@ -5195,8 +5195,10 @@ public class SiddurMaker {
 
     /** After the Shema: the Shaliach Tzibur repeats "יְהֹוָה אֱלֹהֵיכֶם אֱמֶת", and one praying alone repeats it themselves. */
     private void addHashemElokeichemEmet() {
-        addToSiddur("וחוזר הש\"ץ: יְהֹוָה אֱלֹהֵיכֶם אֱמֶת:".replace(isHebrew ? "@" : "וחוזר הש\"ץ: ", "The Shaliach Tzibur repeats:\n\u202B"), true);
-        addToSiddur("וחוזר ואומר: יְהֹוָה אֱלֹהֵיכֶם אֱמֶת:".replace(isHebrew ? "@" : "וחוזר ואומר: ", "Repeat:\n\u202B"));
+        addMinyanInstructionToSiddur(isHebrew ? "וחוזר הש\"ץ" : "The Shaliach Tzibur repeats");
+        addToSiddur("יְהֹוָה אֱלֹהֵיכֶם אֱמֶת:", true);
+        addAloneInstructionToSiddur(isHebrew ? "וחוזר ואומר" : "Repeat");
+        addToSiddur("יְהֹוָה אֱלֹהֵיכֶם אֱמֶת:");
         siddur.get(siddur.size() - 1).setOnlyAlone(true);
     }
 
