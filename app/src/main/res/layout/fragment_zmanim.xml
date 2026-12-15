@@ -39,109 +39,127 @@
         android:visibility="gone"
         tools:ignore="HardcodedText" />
 
-    <com.facebook.shimmer.ShimmerFrameLayout
-        android:id="@+id/shimmerLayout"
+    <!-- The content, with the date bar floating over its bottom edge -->
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        app:shimmer_auto_start="true"
-        tools:visibility="gone">
+        android:layout_weight="1">
 
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/dummyRV"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            app:layout_constrainedHeight="true" />
+            android:orientation="vertical">
 
-    </com.facebook.shimmer.ShimmerFrameLayout>
-
-    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
-        android:id="@+id/swipe_refresh_layout"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:visibility="visible">
-
-        <androidx.core.widget.NestedScrollView
-            android:id="@+id/nestedScrollView"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent">
-
-            <LinearLayout
+            <com.facebook.shimmer.ShimmerFrameLayout
+                android:id="@+id/shimmerLayout"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical">
-
-                <include
-                    android:id="@+id/daily_summary"
-                    layout="@layout/daily_summary"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content" />
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                app:shimmer_auto_start="true"
+                tools:visibility="gone">
 
                 <androidx.recyclerview.widget.RecyclerView
-                    android:id="@+id/mainRV"
+                    android:id="@+id/dummyRV"
                     android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_weight="1"
-                    android:focusable="true"
-                    android:nestedScrollingEnabled="false"
-                    android:overScrollMode="never"
-                    android:descendantFocusability="afterDescendants"
-                    app:layout_constrainedHeight="true"
-                    android:visibility="visible"/>
+                    android:layout_height="match_parent"
+                    app:layout_constrainedHeight="true" />
 
-            </LinearLayout>
+            </com.facebook.shimmer.ShimmerFrameLayout>
 
-        </androidx.core.widget.NestedScrollView>
+            <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+                android:id="@+id/swipe_refresh_layout"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:visibility="visible">
 
-    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+                <androidx.core.widget.NestedScrollView
+                    android:id="@+id/nestedScrollView"
+                android:clipToPadding="false"
+                android:paddingBottom="@dimen/date_bar_clearance"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent">
 
-    <include
-        android:id="@+id/main_weekly_layout"
-        layout="@layout/weekly_zmanim"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1" />
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical">
 
-    <!-- A floating pill: the arrows step back or forward a day (a week in the weekly view), the middle button opens the date
-         picker. Left to right in every language, like the arrows. -->
-    <LinearLayout
-        android:id="@+id/date_buttons"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center_horizontal"
-        android:layout_marginTop="8dp"
-        android:layout_marginBottom="12dp"
-        android:background="@drawable/date_bar_background"
-        android:elevation="3dp"
-        android:gravity="center_vertical"
-        android:layoutDirection="ltr"
-        android:orientation="horizontal"
-        android:padding="4dp">
+                        <include
+                            android:id="@+id/daily_summary"
+                            layout="@layout/daily_summary"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content" />
 
-        <Button
-            android:id="@+id/prev_day"
-            style="@style/Widget.App.DateBar.Previous"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:contentDescription="@string/previous_day" />
+                        <androidx.recyclerview.widget.RecyclerView
+                            android:id="@+id/mainRV"
+                            android:layout_width="match_parent"
+                            android:layout_height="0dp"
+                            android:layout_weight="1"
+                            android:focusable="true"
+                            android:nestedScrollingEnabled="false"
+                            android:overScrollMode="never"
+                            android:descendantFocusability="afterDescendants"
+                            app:layout_constrainedHeight="true"
+                            android:visibility="visible"/>
 
-        <Button
-            android:id="@+id/calendar"
-            style="@style/Widget.App.DateBar.Date"
-            android:layout_width="104dp"
-            android:layout_height="48dp"
-            android:layout_marginHorizontal="4dp"
-            android:drawableTint="?attr/colorOnPrimary"
-            android:contentDescription="@string/change_date" />
+                    </LinearLayout>
 
-        <Button
-            android:id="@+id/next_day"
-            style="@style/Widget.App.DateBar.Next"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:contentDescription="@string/next_day" />
+                </androidx.core.widget.NestedScrollView>
 
-    </LinearLayout>
+            </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+
+            <include
+                android:id="@+id/main_weekly_layout"
+                android:layout_marginBottom="@dimen/date_bar_clearance"
+                layout="@layout/weekly_zmanim"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1" />
+
+        </LinearLayout>
+
+        <!-- A floating pill over the bottom of the content. Scrolling content keeps @dimen/date_bar_clearance free at its end,
+             so its last rows can scroll out from under the pill. The arrows step back or forward a day (a week in the weekly
+             view), the middle button opens the date picker. Left to right in every language, like the arrows. -->
+        <LinearLayout
+            android:id="@+id/date_buttons"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="16dp"
+            android:background="@drawable/date_bar_background"
+            android:elevation="3dp"
+            android:gravity="center_vertical"
+            android:layoutDirection="ltr"
+            android:orientation="horizontal"
+            android:padding="4dp">
+
+            <Button
+                android:id="@+id/prev_day"
+                style="@style/Widget.App.DateBar.Previous"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="@string/previous_day" />
+
+            <Button
+                android:id="@+id/calendar"
+                style="@style/Widget.App.DateBar.Date"
+                android:layout_width="104dp"
+                android:layout_height="48dp"
+                android:layout_marginHorizontal="4dp"
+                android:drawableTint="?attr/colorOnPrimary"
+                android:contentDescription="@string/change_date" />
+
+            <Button
+                android:id="@+id/next_day"
+                style="@style/Widget.App.DateBar.Next"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="@string/next_day" />
+
+        </LinearLayout>
+
+    </FrameLayout>
 
 </LinearLayout>

@@ -8,51 +8,59 @@
     android:orientation="vertical"
     tools:context=".activities.ui.siddur.SiddurFragment">
 
+    <!-- The content, with the date bar floating over its bottom edge -->
     <FrameLayout
-        android:id="@+id/siddur_preferences_container"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1" />
+        android:layout_weight="1">
 
-    <!-- A floating pill: the arrows step back or forward a day (a week in the weekly view), the middle button opens the date
-         picker. Left to right in every language, like the arrows. -->
-    <LinearLayout
-        android:id="@+id/date_buttons"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center_horizontal"
-        android:layout_marginTop="8dp"
-        android:layout_marginBottom="12dp"
-        android:background="@drawable/date_bar_background"
-        android:elevation="3dp"
-        android:gravity="center_vertical"
-        android:layoutDirection="ltr"
-        android:orientation="horizontal"
-        android:padding="4dp">
+        <!-- SiddurFragment pads the list's end while the date bar shows -->
+        <FrameLayout
+            android:id="@+id/siddur_preferences_container"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
 
-        <Button
-            android:id="@+id/prev_day"
-            style="@style/Widget.App.DateBar.Previous"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:contentDescription="@string/previous_day" />
+        <!-- A floating pill over the bottom of the content. Scrolling content keeps @dimen/date_bar_clearance free at its end,
+             so its last rows can scroll out from under the pill. The arrows step back or forward a day (a week in the weekly
+             view), the middle button opens the date picker. Left to right in every language, like the arrows. -->
+        <LinearLayout
+            android:id="@+id/date_buttons"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="16dp"
+            android:background="@drawable/date_bar_background"
+            android:elevation="3dp"
+            android:gravity="center_vertical"
+            android:layoutDirection="ltr"
+            android:orientation="horizontal"
+            android:padding="4dp">
 
-        <Button
-            android:id="@+id/calendar"
-            style="@style/Widget.App.DateBar.Date"
-            android:layout_width="104dp"
-            android:layout_height="48dp"
-            android:layout_marginHorizontal="4dp"
-            android:drawableTint="?attr/colorOnPrimary"
-            android:contentDescription="@string/change_date" />
+            <Button
+                android:id="@+id/prev_day"
+                style="@style/Widget.App.DateBar.Previous"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="@string/previous_day" />
 
-        <Button
-            android:id="@+id/next_day"
-            style="@style/Widget.App.DateBar.Next"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:contentDescription="@string/next_day" />
+            <Button
+                android:id="@+id/calendar"
+                style="@style/Widget.App.DateBar.Date"
+                android:layout_width="104dp"
+                android:layout_height="48dp"
+                android:layout_marginHorizontal="4dp"
+                android:drawableTint="?attr/colorOnPrimary"
+                android:contentDescription="@string/change_date" />
 
-    </LinearLayout>
+            <Button
+                android:id="@+id/next_day"
+                style="@style/Widget.App.DateBar.Next"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="@string/next_day" />
+
+        </LinearLayout>
+
+    </FrameLayout>
 
 </LinearLayout>

@@ -31,6 +31,7 @@ import androidx.fragment.app.FragmentActivity;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceFragmentCompat;
 import androidx.preference.PreferenceManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.ej.rovadiahyosefcalendar.R;
 import com.ej.rovadiahyosefcalendar.activities.AllTehillimActivity;
@@ -199,6 +200,24 @@ public class SiddurFragment extends Fragment {
             initView();
         }
 
+        /** The list's own bottom padding, before room was made for the date bar; -1 until the list has been seen */
+        private int mListBottomPadding = -1;
+
+        /**
+         * The date bar floats over the bottom of the list while it shows: leave room under the last prayer so it can scroll out
+         * from under the bar. The list does not exist yet on the first call, from onCreatePreferences; onResume calls again.
+         */
+        private void padListForDateBar(boolean dateBarShown) {
+            RecyclerView list = getListView();
+            if (list == null) return;
+            if (mListBottomPadding < 0) {
+                mListBottomPadding = list.getPaddingBottom();
+            }
+            int bottom = mListBottomPadding + (dateBarShown ? getResources().getDimensionPixelSize(R.dimen.date_bar_clearance) : 0);
+            list.setClipToPadding(false);
+            list.setPadding(list.getPaddingLeft(), list.getPaddingTop(), list.getPaddingRight(), bottom);
+        }
+
         @Override
         public void onDetach() {
             super.onDetach();
@@ -234,6 +253,7 @@ public class SiddurFragment extends Fragment {
             if (dateButtons != null) {
                 dateButtons.setVisibility(showAllPrayers ? View.VISIBLE : View.GONE);
             }
+            padListForDateBar(showAllPrayers);
 
             Preference specialDay = findPreference("siddur_day_text");
             String dateAndSpecialDay = sJewishDateInfo.getJewishCalendar().getLocalDate().getDayOfWeek().getDisplayName(TextStyle.FULL,

@@ -2,4 +2,7 @@
     <!-- Default screen margins, per the Android Design guidelines. -->
     <dimen name="activity_horizontal_margin">16dp</dimen>
     <dimen name="activity_vertical_margin">16dp</dimen>
+    <!-- Room left under scrolling content for the floating date bar: the pill (48dp buttons + 4dp padding either side),
+         its 16dp bottom margin and 8dp to spare -->
+    <dimen name="date_bar_clearance">80dp</dimen>
 </resources>
