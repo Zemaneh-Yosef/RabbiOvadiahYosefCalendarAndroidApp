@@ -42,4 +42,38 @@
         <item name="dialogCornerRadius">20dp</item>
     </style>
 
+    <!-- The floating date bar (fragment_zmanim, fragment_limud, fragment_siddur): 48dp icon buttons either side of a
+         pill-shaped date button. The date button's calendar icon is set from code as its bottom drawable, so its vertical
+         padding is what centres it. -->
+    <style name="Widget.App.DateBar.Arrow" parent="Widget.Material3.Button.IconButton">
+        <item name="android:minWidth">48dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:padding">12dp</item>
+        <item name="iconSize">24dp</item>
+        <item name="iconPadding">0dp</item>
+        <item name="iconGravity">textStart</item>
+    </style>
+
+    <style name="Widget.App.DateBar.Previous" parent="Widget.App.DateBar.Arrow">
+        <item name="icon">@drawable/baseline_arrow_back_24</item>
+    </style>
+
+    <style name="Widget.App.DateBar.Next" parent="Widget.App.DateBar.Arrow">
+        <item name="icon">@drawable/baseline_arrow_forward_24</item>
+    </style>
+
+    <style name="Widget.App.DateBar.Date" parent="Widget.Material3.Button">
+        <item name="android:minWidth">0dp</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:paddingTop">12dp</item>
+        <item name="android:paddingBottom">12dp</item>
+        <item name="android:paddingStart">0dp</item>
+        <item name="android:paddingEnd">0dp</item>
+        <item name="cornerRadius">24dp</item>
+    </style>
+
 </resources>

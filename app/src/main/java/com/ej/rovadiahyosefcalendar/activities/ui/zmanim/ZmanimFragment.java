@@ -2154,12 +2154,8 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                     !sSharedPreferences.getBoolean("useDefaultBackgroundColor", false)) {
                 int bgColor = sSharedPreferences.getInt("bColor", 0x32312C);
                 mLayout.setBackgroundColor(bgColor);
-                binding.nextDay.setBackgroundColor(bgColor);
-                binding.prevDay.setBackgroundColor(bgColor);
             } else {// use default
                 mLayout.setBackgroundColor(0);
-                binding.nextDay.setBackgroundColor(MaterialColors.getColor(mContext, android.R.attr.colorBackground, ContextCompat.getColor(mContext, R.color.buttonColor)));
-                binding.prevDay.setBackgroundColor(MaterialColors.getColor(mContext, android.R.attr.colorBackground, ContextCompat.getColor(mContext, R.color.buttonColor)));
             }
             if (mDailySummary != null) {
                 mDailySummary.applyThemeColors();

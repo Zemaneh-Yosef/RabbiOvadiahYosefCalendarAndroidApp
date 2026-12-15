@@ -125,6 +125,8 @@
 
     <string name="yalkut_yosef_quote">ציטוט ילקוט יוסף</string>
 
+    <string name="previous_day">היום הקודם</string>
+    <string name="next_day">היום הבא</string>
     <string name="left">שמאלה</string>
 
     <string name="right">ימין</string>
