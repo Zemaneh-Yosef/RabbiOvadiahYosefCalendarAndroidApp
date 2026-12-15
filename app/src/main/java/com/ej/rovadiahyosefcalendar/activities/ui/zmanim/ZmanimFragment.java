@@ -1,5 +1,6 @@
 package com.ej.rovadiahyosefcalendar.activities.ui.zmanim;
 
+import com.ej.rovadiahyosefcalendar.classes.HideOnScrollDateBar;
 import com.ej.rovadiahyosefcalendar.classes.SharedPlace;
 import com.ej.rovadiahyosefcalendar.classes.ElevationSetting;
 import static android.content.Context.ALARM_SERVICE;
@@ -641,6 +642,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
             Objects.requireNonNull(Looper.myLooper()).quit();
         }).start());
         mNestedScrollView = binding.nestedScrollView;
+        HideOnScrollDateBar.of(binding.dateButtons).follow(mNestedScrollView);
         mDailySummary = new DailySummaryController(mContext, binding.dailySummary, false);
         if (mRefractionBannerState != 0) {// a new summary starts without the banner: show it there too
             int state = mRefractionBannerState;
@@ -780,6 +782,9 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
     }
 
     private void setWeeklyViewVisibility(boolean showWeekly) {
+        if (binding != null) {
+            HideOnScrollDateBar.of(binding.dateButtons).show();// the weekly view does not scroll, so it could not bring the bar back
+        }
         if (showWeekly) {
             binding.mainWeeklyLayout.getRoot().setVisibility(View.VISIBLE);
             binding.swipeRefreshLayout.setVisibility(View.GONE);

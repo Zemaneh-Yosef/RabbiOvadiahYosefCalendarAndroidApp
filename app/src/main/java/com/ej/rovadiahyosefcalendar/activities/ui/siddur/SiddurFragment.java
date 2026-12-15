@@ -38,6 +38,7 @@ import com.ej.rovadiahyosefcalendar.activities.AllTehillimActivity;
 import com.ej.rovadiahyosefcalendar.activities.JerusalemDirectionMapsActivity;
 import com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity;
 import com.ej.rovadiahyosefcalendar.activities.SiddurViewActivity;
+import com.ej.rovadiahyosefcalendar.classes.HideOnScrollDateBar;
 import com.ej.rovadiahyosefcalendar.classes.CustomPreferenceView;
 import com.ej.rovadiahyosefcalendar.classes.HebrewDayMonthYearPickerDialog;
 import com.ej.rovadiahyosefcalendar.classes.JewishDateInfo;
@@ -200,6 +201,17 @@ public class SiddurFragment extends Fragment {
             initView();
         }
 
+        @Override
+        public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
+            super.onViewCreated(view, savedInstanceState);
+            // The date bar belongs to SiddurFragment's layout, which holds this list
+            View parentView = getParentFragment() != null ? getParentFragment().getView() : null;
+            View dateBar = parentView != null ? parentView.findViewById(R.id.date_buttons) : null;
+            if (dateBar != null) {
+                HideOnScrollDateBar.of(dateBar).follow(getListView());
+            }
+        }
+
         /** The list's own bottom padding, before room was made for the date bar; -1 until the list has been seen */
         private int mListBottomPadding = -1;
 
@@ -254,6 +266,9 @@ public class SiddurFragment extends Fragment {
                 dateButtons.setVisibility(showAllPrayers ? View.VISIBLE : View.GONE);
             }
             padListForDateBar(showAllPrayers);
+            if (dateButtons != null && showAllPrayers) {
+                HideOnScrollDateBar.of(dateButtons).show();
+            }
 
             Preference specialDay = findPreference("siddur_day_text");
             String dateAndSpecialDay = sJewishDateInfo.getJewishCalendar().getLocalDate().getDayOfWeek().getDisplayName(TextStyle.FULL,

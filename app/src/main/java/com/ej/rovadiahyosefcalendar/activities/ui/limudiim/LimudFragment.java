@@ -26,6 +26,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.ej.rovadiahyosefcalendar.R;
 import com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity;
+import com.ej.rovadiahyosefcalendar.classes.HideOnScrollDateBar;
 import com.ej.rovadiahyosefcalendar.classes.ChafetzChayimYomiCalculator;
 import com.ej.rovadiahyosefcalendar.classes.DailyMishnehTorah;
 import com.ej.rovadiahyosefcalendar.classes.HalachaSegment;
@@ -257,6 +258,12 @@ public class LimudFragment extends Fragment {
             hillulotRV.addItemDecoration(new DividerItemDecoration(mContext, DividerItemDecoration.VERTICAL));
             hillulotRV.addItemDecoration(new DividerItemDecoration(mContext, DividerItemDecoration.VERTICAL));// add 2 to make it look bold
             hillulotRV.setHasFixedSize(false); // apparently not needed as it is false by default, but chatGPT says to keep it in
+            HideOnScrollDateBar dateBar = HideOnScrollDateBar.of(binding.dateButtons);
+            if (binding.dailyLimudim != null) {// portrait: the lists scroll together
+                dateBar.follow(binding.dailyLimudim);
+            } else {// landscape: each list scrolls on its own
+                dateBar.follow(limudRV).follow(hillulotRV);
+            }
             RecyclerView weeklyLimudRV = binding.weeklyLimud.weeklyLimudRV;
             weeklyLimudRV.setLayoutManager(new LinearLayoutManager(mContext));
             weeklyLimudRV.addItemDecoration(new DividerItemDecoration(mContext, DividerItemDecoration.VERTICAL));
@@ -275,6 +282,7 @@ public class LimudFragment extends Fragment {
             dailyLimudim.setVisibility(weekly ? View.GONE : View.VISIBLE);
         }
         binding.weeklyLimud.getRoot().setVisibility(weekly ? View.VISIBLE : View.GONE);
+        HideOnScrollDateBar.of(binding.dateButtons).show();// the new list starts at its top
         if (weekly) {
             updateWeeklyLists();
             return;
