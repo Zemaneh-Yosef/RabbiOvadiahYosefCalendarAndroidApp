@@ -1299,6 +1299,7 @@ public class SiddurFragment extends Fragment {
             });
 
             mCalendarButton.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, Utils.getCurrentCalendarDrawable(sSettingsPreferences, sCurrentDateShown));
+            Utils.applyCalendarButtonColors(mCalendarButton);
         }
     }
 

@@ -356,7 +356,7 @@
     <string name="jerusalem_direction">Jerusalem Direction</string>
     <string name="jerusalem">Jerusalem</string>
     <string name="north_pointer">North pointer</string>
-    <string name="holy_of_holies">Holy of Holies</string>
+    <string name="holy_of_holies">Kodesh HaKodashim</string>
     <string name="jer_dir_help_text"><![CDATA[When praying the Amidah, one should direct himself towards Israel, Jerusalem, the temple mount and the Kodesh Hakodashim (Holy of Holies) area (Berakhot Bavli 30a, based on Kings I 8:35–48 & Chronicles II 6:32). Determining which direction that is in can be done through the \"Rhumb line\" method, which \"draws\" a line from one\'s location to a specific point (which in our case, would be the Temple mount). This was the preferred method of Maran ZT\"L while he was traveling to America. Once the triangle turns green, you are facing the ideal direction towards the temple mount. Please keep in mind that even if the Aron in the synagogue that you are in is misplaced, you should not separate from the others. Rather, you should only adjust your head to the right direction.]]></string>
     <string name="search_for_a_place_legacy">Search for a place (Legacy)</string>
     <string name="confirm">Confirm</string>
@@ -602,4 +602,15 @@
     <string name="app_log_choose_tags">Show these tags</string>
     <string name="app_log_app_tags">The app\'s only</string>
     <string name="based_on_yalkut_yosef_purim_halachot_of_purim_meshulash_siman_688_halachot_31_and_32">Based on Yalkut Yosef Purim, Halachot of Purim Meshulash, Siman 688, Halachot 31 and 32.</string>
+    <string name="jer_dir_waiting">Hold your phone flat and turn slowly</string>
+    <string name="jer_dir_turn_right">Turn right %d°</string>
+    <string name="jer_dir_turn_left">Turn left %d°</string>
+    <string name="jer_dir_facing">✓ Facing the Kodesh HaKodashim</string>
+    <string name="show_me_how">Show me how</string>
+    <string name="next">Next</string>
+    <string name="got_it">Got it</string>
+    <string name="showcase_jer_arrow">This triangle shows where your phone is pointing. Hold the phone flat, or upright with its back facing ahead.</string>
+    <string name="showcase_jer_line">This line points to the Kodesh HaKodashim.</string>
+    <string name="showcase_jer_bar">Turn until this says you are facing the Kodesh HaKodashim. The triangle turns green and the phone vibrates.</string>
+    <string name="showcase_jer_calibrate">If the triangle seems off, or a message says the sensor accuracy is low, move your phone in a figure 8 a few times to calibrate it.</string>
 </resources>

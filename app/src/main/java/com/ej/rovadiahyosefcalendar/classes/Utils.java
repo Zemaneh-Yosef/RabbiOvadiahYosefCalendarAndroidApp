@@ -11,13 +11,16 @@ import android.content.Context;
 import android.os.Build;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.graphics.BitmapFactory;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.view.View;
+import android.widget.Button;
 import android.widget.Toast;
 
 import androidx.preference.PreferenceManager;
+import androidx.core.widget.TextViewCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.ej.rovadiahyosefcalendar.R;
@@ -260,8 +263,19 @@ public class Utils {
         return context.getColor(R.color.dark_gold);
     }
 
+    /** Gives the calendar button the same background color and untinted icon on every tab. */
+    public static void applyCalendarButtonColors(Button calendarButton) {
+        Context context = calendarButton.getContext();
+        int color = sSharedPreferences.getBoolean("useDefaultCalButtonColor", true)
+                ? com.google.android.material.color.MaterialColors.getColor(context, R.attr.colorPrimary, context.getColor(R.color.light_blue))
+                : sSharedPreferences.getInt("CalButtonColor", 0x18267C);
+        calendarButton.setBackgroundTintList(ColorStateList.valueOf(color));
+        // The drawable already reflects useDarkCalendarIcon; a tint would recolor it.
+        TextViewCompat.setCompoundDrawableTintList(calendarButton, null);
+    }
+
     public static int getCurrentCalendarDrawable(SharedPreferences mSettingsPreferences, LocalDate localDate) {
-        if (!mSettingsPreferences.getBoolean("useDarkCalendarIcon", false)) {
+        if (!mSettingsPreferences.getBoolean("useDarkCalendarIcon", true)) {
             return getCurrentCalendarDrawableLight(localDate);
         } else {
             return getCurrentCalendarDrawableDark(localDate);

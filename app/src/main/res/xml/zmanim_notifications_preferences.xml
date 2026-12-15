@@ -8,7 +8,7 @@
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference
             android:defaultValue="false"
             android:key="showNextZmanNotification"
             android:summary="@string/when_you_open_the_app_show_a_notification_that_will_tell_you_when_the_next_zman_is"
@@ -20,7 +20,7 @@
             android:defaultValue="-1"
             />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference
             android:defaultValue="false"
             android:key="zmanim_notifications_on_shabbat"
             android:summary="@string/show_zmanim_notifications_on_shabbat_yom_tov"

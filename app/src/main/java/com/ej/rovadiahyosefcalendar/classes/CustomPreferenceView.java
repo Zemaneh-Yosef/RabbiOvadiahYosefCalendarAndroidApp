@@ -7,7 +7,6 @@ import android.view.View;
 import androidx.annotation.NonNull;
 import androidx.preference.PreferenceViewHolder;
 
-import com.github.tttt55.materialyoupreferences.preferences.MaterialPreference;
 
 public class CustomPreferenceView extends MaterialPreference {
 

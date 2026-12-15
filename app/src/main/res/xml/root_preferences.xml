@@ -11,7 +11,7 @@
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference
             android:defaultValue="true"
             android:key="zmanim_notifications"
             android:summary="@string/enable_or_disable_zmanim_notifications"
@@ -27,7 +27,7 @@
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference
             android:defaultValue="false"
             android:key="ShowSeconds"
             android:summary="@string/choose_whether_or_not_to_display_the_seconds_of_the_zmanim"
@@ -35,7 +35,7 @@
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference
             android:defaultValue="false"
             android:key="AlwaysShowRT"
             android:summary="@string/choose_whether_or_not_to_display_rabbeinu_tam_s_nightfall_everyday"
@@ -43,7 +43,7 @@
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference
             android:defaultValue="false"
             android:key="ShowMishorAlways"
             android:summary="@string/choose_whether_or_not_to_display_sea_level_sunrise_even_if_visible_sunrise_is_setup_as_well"
@@ -51,7 +51,7 @@
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference
             android:defaultValue="true"
             android:key="showZmanDialogs"
             android:summary="@string/choose_whether_or_not_to_display_the_zman_dialogs_when_you_press_on_a_zman"
@@ -59,7 +59,7 @@
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference
             android:defaultValue="false"
             android:key="ShowWhenShabbatChagEnds"
             android:summary="@string/choose_whether_or_not_to_display_when_shabbat_or_chag_ends_the_day_before_after_the_candle_lighting_time"
@@ -79,7 +79,7 @@
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference
             android:defaultValue="false"
             android:key="SetElevationToLastKnownLocation"
             android:summary="@string/choose_whether_or_not_to_set_the_elevation_to_the_last_known_location_when_the_app_is_opened_offline"
@@ -93,7 +93,7 @@
         app:title="@string/other_settings"
         android:layout="@layout/custom_material_preference_category">
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference
             android:defaultValue="false"
             android:key="birkat_halevana_notifications"
             android:summary="@string/birkat_halevana_notifications_summary"
@@ -101,7 +101,7 @@
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference
             android:defaultValue="false"
             android:key="ShowShmitaYear"
             android:summary="@string/choose_whether_or_not_to_show_if_the_year_is_a_shmita_year_or_not"
@@ -109,7 +109,7 @@
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference
             android:defaultValue="false"
             android:key="showShabbatMevarchim"
             android:summary="@string/choose_whether_or_not_to_display_if_shabbat_mevarchim_happens_tomorrow_on_friday"
@@ -117,7 +117,7 @@
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference
             android:defaultValue="false"
             android:key="hideBottomBar"
             android:summary="@string/choose_whether_or_not_the_navigation_bar_that_shows_limudim_zmanim_siddur_should_be_shown_this_may_help_users_with_smaller_screens"
@@ -131,7 +131,7 @@
         app:title="@string/appearance"
         android:layout="@layout/custom_material_preference_category">
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialListPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialListPreference
             android:defaultValue="Auto (Follow System Theme)"
             app:entries="@array/theme_entries"
             app:entryValues="@array/theme_values"
@@ -142,7 +142,7 @@
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialColorPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialColorPreference
             android:defaultValue="?android:attr/colorBackground"
             app:key="backgroundColor"
             app:selectable="true"
@@ -159,7 +159,7 @@
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialColorPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialColorPreference
             android:defaultValue="?attr/colorOnSurface"
             app:key="textColor"
             app:selectable="true"
@@ -168,7 +168,7 @@
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialColorPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialColorPreference
             android:defaultValue="?attr/colorPrimary"
             app:key="calendarButtonColor"
             app:selectable="true"
@@ -177,15 +177,15 @@
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
-            android:defaultValue="false"
+        <com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference
+            android:defaultValue="true"
             android:key="useDarkCalendarIcon"
             android:summary="@string/choose_whether_or_not_to_use_a_dark_calendar_icon_for_the_calendar_button"
             android:title="@string/use_dark_calendar_icon"
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference
             android:defaultValue="false"
             android:key="mainAlwaysOn"
             android:title="@string/keep_screen_on_main"
@@ -193,7 +193,7 @@
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference
             android:defaultValue="false"
             android:key="siddurAlwaysOn"
             android:title="@string/keep_screen_on_siddur"
@@ -250,7 +250,7 @@
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference
             android:defaultValue="false"
             android:key="inIsrael"
             android:summary=""
@@ -258,7 +258,7 @@
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference
             android:defaultValue="false"
             android:key="ShowElevation"
             android:summary="@string/choose_whether_or_not_to_display_the_current_elevation_level"
@@ -266,7 +266,7 @@
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference
             android:defaultValue="false"
             android:key="ShowElevatedSunrise"
             android:summary="@string/choose_whether_or_not_to_display_the_time_for_elevated_sunrise_that_is_used_for_calculating_the_zmanim"
@@ -274,7 +274,7 @@
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference
             android:defaultValue="false"
             android:key="ShowLeapYear"
             android:summary="@string/choose_whether_or_not_to_display_if_it_is_a_leap_year"
@@ -282,7 +282,7 @@
             app:allowDividerAbove="false"
             app:allowDividerBelow="false" />
 
-        <com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
+        <com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference
             android:defaultValue="false"
             android:key="ShowDST"
             android:summary="@string/choose_whether_or_not_to_display_if_daylight_savings_is_in_effect"

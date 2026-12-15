@@ -8,7 +8,7 @@
     <TextView
         android:id="@android:id/title"
         tools:text="Test"
-        style="@style/Theme.AppTheme.MaterialPreferenceCategory.Text"
+        style="@style/MaterialPreferenceCategory.Text"
         android:layout_width="match_parent"
         android:layout_height="wrap_content" />
 

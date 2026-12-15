@@ -198,7 +198,7 @@ public class LocationResolver {
             return;
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            mGeocoder.getFromLocation(sLatitude, sLongitude, Utils.isLocaleHebrew(mContext) ? 5 : 1, new Geocoder.GeocodeListener() {
+            mGeocoder.getFromLocation(sLatitude, sLongitude, resultCount(), new Geocoder.GeocodeListener() {
                 @Override
                 public void onGeocode(@NonNull List<Address> addresses) {
                     String result = buildLocationString(addresses, postalCode);
@@ -214,7 +214,7 @@ public class LocationResolver {
              GEOCODER_EXECUTOR.execute(() -> {
                 String result = null;
                 try {
-                    List<Address> addresses = mGeocoder.getFromLocation(sLatitude, sLongitude, 1);
+                    List<Address> addresses = mGeocoder.getFromLocation(sLatitude, sLongitude, resultCount());
                     result = buildLocationString(addresses, postalCode);
                 } catch (IOException ignored) {}
 
@@ -230,7 +230,7 @@ public class LocationResolver {
         mLongitude = longitude;
         mLocationName = null;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            mGeocoder.getFromLocation(latitude, longitude, Utils.isLocaleHebrew(mContext) ? 5 : 1, new Geocoder.GeocodeListener() {
+            mGeocoder.getFromLocation(latitude, longitude, resultCount(), new Geocoder.GeocodeListener() {
                 @Override
                 public void onGeocode(@NonNull List<Address> addresses) {
                     mLocationName = buildLocationString(addresses, postalCode);
@@ -245,7 +245,7 @@ public class LocationResolver {
         } else { // older versions
             GEOCODER_EXECUTOR.execute(() -> {
                 try {
-                    List<Address> addresses = mGeocoder.getFromLocation(latitude, longitude, 1);
+                    List<Address> addresses = mGeocoder.getFromLocation(latitude, longitude, resultCount());
                     mLocationName = buildLocationString(addresses, postalCode);
                 } catch (IOException ignored) {}
 
@@ -254,99 +254,121 @@ public class LocationResolver {
         }
     }
 
+    /** How many results to ask the Geocoder for: in Hebrew the first ones are streets with English names, the Hebrew names come in the place-level results after them. */
+    private int resultCount() {
+        return Utils.isLocaleHebrew(mContext) ? 25 : 1;
+    }
+
+    /**
+     * One part of the name (the city, the state...): in Hebrew, the first result that has it in Hebrew, since Google often only
+     * has a place's Hebrew name in the results for the place itself, not its streets; otherwise, or if none has, the first result's.
+     */
+    private String namePart(@NonNull List<Address> addresses, @NonNull java.util.function.Function<Address, String> part) {
+        if (Utils.isLocaleHebrew(mContext)) {
+            for (Address address : addresses) {
+                String value = part.apply(address);
+                if (value != null && isHebrew(value)) {
+                    return value;
+                }
+            }
+        }
+        return part.apply(addresses.get(0));
+    }
+
+    private static boolean isHebrew(@NonNull String text) {
+        return text.codePoints().anyMatch(c -> Character.UnicodeBlock.of(c) == Character.UnicodeBlock.HEBREW);
+    }
+
     @Nullable
     private String buildLocationString(@Nullable List<Address> addresses, boolean postalCode) {
         if (addresses == null || addresses.isEmpty()) return null;
 
         StringBuilder result = new StringBuilder();
+        Address address = addresses.get(0);
+        String country = namePart(addresses, Address::getCountryName);
 
-        if (Utils.isLocaleHebrew(mContext)) {
-            Address address = null;
-            for (Address add : addresses) {
-                if (add.getLocale().getDisplayLanguage(new Locale.Builder().setLanguage("en").setRegion("US").build()).equals("Hebrew")) {
-                    address = add;
-                }
-            }
-            String city = null;
-            if (address != null) {
-                city = address.getLocality();
-            }
-            if (city != null) {
-                result.append(city).append(", ");
-            }
+        String featureName = address.getFeatureName();
+        if (featureName != null && Utils.isLocaleHebrew(mContext) && !isHebrew(featureName)) {
+            featureName = null;// a place name only in English
+        }
+        if (featureName != null
+                && !featureName.matches("^[0-9-]*$")
+                && (address.getAddressLine(0) == null || !address.getAddressLine(0).startsWith(featureName))
+                && !featureName.equals(country)) {
+            result.append(featureName).append(", ");
+        }
 
-            String state = null;
-            if (address != null) {
-                state = address.getAdminArea();
-            }
-            if (state != null) {
-                result.append(state);
-            }
+        String city = namePart(addresses, Address::getLocality);
+        if (city != null && (featureName == null || !featureName.equals(city))) {
+            result.append(city).append(", ");
+        }
 
-            if (result.toString().endsWith(", ")) {
-                result.deleteCharAt(result.length() - 2);
-            }
+        String county = namePart(addresses, Address::getSubAdminArea);
+        if (county != null && (city == null || !county.contains(city))) {
+            // County city check made for Los Angeles, that has a county of "Los Angeles County"
+            result.append(county).append(", ");
+        }
 
-            if (city == null && state == null) {
-                String country = null;
-                if (address != null) {
-                    country = address.getCountryName();
-                }
-                result.append(country);
-            }
-        } else {
-            String country = addresses.get(0).getCountryName();
+        String state = namePart(addresses, Address::getAdminArea);
+        if (state != null && (city == null || !state.contains(city)) && (!state.equals(county))) {
+            // State city check made for Jerusalem, that has a county of "Jerusalem"
+            // County equals check to account Rio De Janeiro
+            result.append(state);
+        }
 
-            String featureName = addresses.get(0).getFeatureName();
-            if (featureName != null
-                    && !featureName.matches("^[0-9-]*$")
-                    && !addresses.get(0).getAddressLine(0).startsWith(featureName)
-                    && !featureName.equals(country)) {
-                result.append(featureName).append(", ");
-            }
+        if (result.toString().endsWith(", ")) {
+            result.deleteCharAt(result.length() - 1);
+            result.deleteCharAt(result.length() - 1);
+        }
 
-            String city = addresses.get(0).getLocality();
-            if (city != null && (featureName == null || !featureName.equals(city))) {
-                result.append(city).append(", ");
+        if ((city == null && state == null) || (featureName != null && featureName.equals(country))) {
+            if (featureName != null && featureName.equals(country)) {
+                result.append(", ");
             }
+            result.append(country);
+        }
 
-            String county = addresses.get(0).getSubAdminArea();
-            if (county != null && (city == null || !county.contains(city))) {
-                // County city check made for Los Angeles, that has a county of "Los Angeles County"
-                result.append(county).append(", ");
-            }
+        if (result.toString().endsWith(", ")) {
+            result.deleteCharAt(result.length() - 2);
+        }
 
-            String state = addresses.get(0).getAdminArea();
-            if (state != null && (city == null || !state.contains(city)) && (!state.equals(county))) {
-                // State city check made for Jerusalem, that has a county of "Jerusalem"
-                // County equals check to account Rio De Janeiro
-                result.append(state);
-            }
-
-            if (result.toString().endsWith(", ")) {
-                result.deleteCharAt(result.length() - 1);
-                result.deleteCharAt(result.length() - 1);
-            }
-
-            if ((city == null && state == null) || (featureName != null && featureName.equals(addresses.get(0).getCountryName()))) {
-                if (featureName != null && featureName.equals(addresses.get(0).getCountryName())) {
-                    result.append(", ");
-                }
-                result.append(country);
-            }
-
-            if (result.toString().endsWith(", ")) {
-                result.deleteCharAt(result.length() - 2);
-            }
-
-            if (postalCode) {
-                String postalCodeNum = addresses.get(0).getPostalCode();
-                if (postalCodeNum != null) {
-                    result.append(" (").append(postalCodeNum).append(")");
-                }
+        if (postalCode) {
+            String postalCodeNum = address.getPostalCode();
+            if (postalCodeNum != null) {
+                result.append(" (").append(postalCodeNum).append(")");
             }
         }
 
+        String name = result.toString().trim();
+        if (Utils.isLocaleHebrew(mContext)) {
+            ElevationSetting.copyToNewName(mSharedPreferences, oldHebrewLocationName(addresses.subList(0, Math.min(5, addresses.size()))), name);
+        }
+        return name;
+    }
+
+    /** The Hebrew name as it was built before it matched the English one (city and state of the last Hebrew result of the first 5), which saved elevations are still stored under. */
+    private static String oldHebrewLocationName(@NonNull List<Address> addresses) {
+        Address address = null;
+        for (Address add : addresses) {
+            if (add.getLocale().getDisplayLanguage(Locale.US).equals("Hebrew")) {
+                address = add;
+            }
+        }
+        StringBuilder result = new StringBuilder();
+        String city = address != null ? address.getLocality() : null;
+        if (city != null) {
+            result.append(city).append(", ");
+        }
+        String state = address != null ? address.getAdminArea() : null;
+        if (state != null) {
+            result.append(state);
+        }
+        if (result.toString().endsWith(", ")) {
+            result.deleteCharAt(result.length() - 2);
+        }
+        if (city == null && state == null) {
+            result.append(address != null ? address.getCountryName() : null);
+        }
         return result.toString().trim();
     }
 

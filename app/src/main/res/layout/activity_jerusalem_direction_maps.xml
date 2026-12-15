@@ -28,8 +28,9 @@
     </com.google.android.material.appbar.AppBarLayout>
 
     <RelativeLayout
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content">
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
 
     <!-- Not focusable: with a D-pad (TV), the focus would move into the map and get stuck there, since the arrow keys only pan the
          map, and the toolbar's help button could never be reached. Touch still works as usual. -->
@@ -54,6 +55,35 @@
             android:scaleType="fitCenter"
             android:src="@drawable/north_with_tzadi" />
 
+        <!-- Placed in code along the line, near where it leaves the screen -->
+        <TextView
+            android:id="@+id/jerusalemEdgeLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/rounded_background"
+            android:drawablePadding="4dp"
+            android:drawableTint="@android:color/white"
+            android:gravity="center_vertical"
+            android:layoutDirection="ltr"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="4dp"
+            android:text="@string/holy_of_holies"
+            android:textAppearance="?attr/textAppearanceLabelLarge"
+            android:textColor="@android:color/white"
+            android:visibility="gone" />
+
     </RelativeLayout>
+
+    <TextView
+        android:id="@+id/jerDirInstruction"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="?attr/colorSurfaceContainerHigh"
+        android:gravity="center"
+        android:minHeight="72dp"
+        android:padding="16dp"
+        android:text="@string/jer_dir_waiting"
+        android:textAppearance="?attr/textAppearanceTitleLarge"
+        android:textColor="?attr/colorOnSurface" />
 
 </LinearLayout>

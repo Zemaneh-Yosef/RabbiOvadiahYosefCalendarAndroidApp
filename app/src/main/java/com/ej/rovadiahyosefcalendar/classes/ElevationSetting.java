@@ -122,6 +122,22 @@ public final class ElevationSetting {
         editor.putString("elevation" + locationName, meters).putString(SOURCE_KEY_PREFIX + locationName, source);
     }
 
+    /**
+     * Copies a location's stored elevation (and where it came from) to a new name for the same place, unless the new name already
+     * has one. Used when the Hebrew location names got as detailed as the English ones, so the old name's elevation is not lost.
+     */
+    public static void copyToNewName(SharedPreferences app, String oldName, String newName) {
+        if (oldName.equals(newName) || !app.contains("elevation" + oldName) || app.contains("elevation" + newName)) {
+            return;
+        }
+        SharedPreferences.Editor editor = app.edit().putString("elevation" + newName, app.getString("elevation" + oldName, "0"));
+        String source = app.getString(SOURCE_KEY_PREFIX + oldName, null);
+        if (source != null) {
+            editor.putString(SOURCE_KEY_PREFIX + newName, source);
+        }
+        editor.apply();
+    }
+
     /** Told (on the thread that stored it, with the location's name) when a location's stored elevation changes. */
     private static final CopyOnWriteArrayList<java.util.function.Consumer<String>> sElevationListeners = new CopyOnWriteArrayList<>();
 

@@ -1,27 +1,43 @@
 package com.ej.rovadiahyosefcalendar.activities;
 
 import static android.hardware.SensorManager.SENSOR_STATUS_UNRELIABLE;
+import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.SHARED_PREF;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sLatitude;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sLongitude;
 
-import android.Manifest;
 import android.annotation.SuppressLint;
-import android.content.pm.PackageManager;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Point;
+import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
 import android.hardware.GeomagneticField;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Looper;
+import android.view.HapticFeedbackConstants;
+import android.view.Surface;
+import android.view.View;
 import android.view.ViewGroup;
+import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.content.res.AppCompatResources;
-import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -31,7 +47,9 @@ import com.ej.rovadiahyosefcalendar.databinding.ActivityJerusalemDirectionMapsBi
 import com.google.android.gms.maps.CameraUpdateFactory;
 import com.google.android.gms.maps.GoogleMap;
 import com.google.android.gms.maps.OnMapReadyCallback;
+import com.google.android.gms.maps.Projection;
 import com.google.android.gms.maps.SupportMapFragment;
+import com.google.android.gms.maps.model.BitmapDescriptor;
 import com.google.android.gms.maps.model.BitmapDescriptorFactory;
 import com.google.android.gms.maps.model.LatLng;
 import com.google.android.gms.maps.model.LatLngBounds;
@@ -50,30 +68,65 @@ import com.kosherjava.zmanim.util.GeoLocation;
 import java.util.ArrayList;
 import java.util.LinkedList;
 
+import uk.co.deanwild.materialshowcaseview.MaterialShowcaseSequence;
+import uk.co.deanwild.materialshowcaseview.MaterialShowcaseView;
+import uk.co.deanwild.materialshowcaseview.target.Target;
+import uk.co.deanwild.materialshowcaseview.target.ViewTarget;
+
 public class JerusalemDirectionMapsActivity extends AppCompatActivity implements OnMapReadyCallback, SensorEventListener {
 
+    private static final String PREF_SHOW_WALKTHROUGH = "showJerusalemDirectionWalkthrough";
+
     private SensorManager sensorManager;
+    private Sensor rotationVector;
     private Sensor accelerometer;
     private Sensor magnetometer;
     private final float[] accelerometerReading = new float[3];
     private final float[] magnetometerReading = new float[3];
     private final float[] rotationMatrix = new float[9];
-    private final float[] orientationAngles = new float[3];
+    private final float[] screenRotationMatrix = new float[9];
     private final LinkedList<Double> m_window = new LinkedList<>();
     private float smoothedAzimuthDegrees = 0.0f;
     private float declination;
     private Marker triMarker;
+    private Marker deviceDot;// where the phone's GPS says it is, which can differ from the location chosen in the app
+    private LocationManager locationManager;
+    private final LocationListener deviceLocationListener = this::showDeviceLocation;
     private final LatLng jer = new LatLng(31.778015, 35.235413);
-    private final LatLng currentLocation = new LatLng(sLatitude, sLongitude);
+    private LatLng currentLocation;
+    private double jerusalemBearing;
     private boolean isTriGreen = false;
+    private boolean isCompassAccuracyLow = false;
     private float previousZoomLevel = -1;
+    private ActivityJerusalemDirectionMapsBinding binding;
+    private GoogleMap map;
+    private int shownTurnDegrees = Integer.MIN_VALUE;// what the instruction bar says now, so it is only redrawn when that changes
+    private boolean walkthroughChecked = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        double latitude = sLatitude;
+        double longitude = sLongitude;
+        if (latitude == 0.0 && longitude == 0.0) {// the static location is gone if Android closed the app in the background
+            SharedPreferences sharedPreferences = getSharedPreferences(SHARED_PREF, MODE_PRIVATE);
+            latitude = Double.longBitsToDouble(sharedPreferences.getLong("Lat", 0));
+            longitude = Double.longBitsToDouble(sharedPreferences.getLong("Long", 0));
+        }
+        if (latitude == 0.0 && longitude == 0.0) {
+            Toast.makeText(this, R.string.no_location_has_been_set, Toast.LENGTH_LONG).show();
+            finish();
+            return;
+        }
+        currentLocation = new LatLng(latitude, longitude);
+        // Specifically use the Rhumb Line method as instructed by Rav Elbaz as Rabbi Ovadia would always pray eastward when traveling
+        jerusalemBearing = new GeoLocation("", latitude, longitude, null)// the time zone does not matter
+                .getRhumbLineBearing(new GeoLocation("", jer.latitude, jer.longitude, null));
+
         EdgeToEdge.enable(this);
 
-        ActivityJerusalemDirectionMapsBinding binding = ActivityJerusalemDirectionMapsBinding.inflate(getLayoutInflater());
+        binding = ActivityJerusalemDirectionMapsBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
 
         MaterialToolbar materialToolbar = findViewById(R.id.topAppBar);
@@ -85,6 +138,7 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
                 new MaterialAlertDialogBuilder(this)
                         .setTitle(getString(R.string.help))
                         .setPositiveButton(R.string.ok, (dialog, which) -> dialog.dismiss())
+                        .setNeutralButton(R.string.show_me_how, (dialog, which) -> showWalkthrough())
                         .setMessage(R.string.jer_dir_help_text)
                         .show();
                 return true;
@@ -95,8 +149,12 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
         });
 
         sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
+        rotationVector = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
         accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
         magnetometer = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
+        if (rotationVector == null && (accelerometer == null || magnetometer == null)) {
+            Snackbar.make(findViewById(R.id.map), R.string.no_sensor_found, Snackbar.LENGTH_INDEFINITE).setAnchorView(binding.jerDirInstruction).show();
+        }
         declination = new GeomagneticField((float) currentLocation.latitude, (float) currentLocation.longitude, 0f, System.currentTimeMillis()).getDeclination();
 
         // Obtain the SupportMapFragment and get notified when the map is ready to be used.
@@ -109,12 +167,15 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
             Insets insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
             ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) v.getLayoutParams();
             mlp.leftMargin = insets.left;
-            mlp.bottomMargin = insets.bottom;
             mlp.rightMargin = insets.right;
             v.setLayoutParams(mlp);
-            // Return CONSUMED if you don't want the window insets to keep passing
-            // down to descendant views.
-            return WindowInsetsCompat.CONSUMED;
+            return windowInsets;// not consumed: before Android 11 that would also keep them from the instruction bar below
+        });
+        int barPadding = binding.jerDirInstruction.getPaddingTop();
+        ViewCompat.setOnApplyWindowInsetsListener(binding.jerDirInstruction, (v, windowInsets) -> {
+            Insets insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
+            v.setPadding(barPadding + insets.left, barPadding, barPadding + insets.right, barPadding + insets.bottom);
+            return windowInsets;
         });
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -128,14 +189,25 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
     @Override
     protected void onResume() {
         super.onResume();
-        sensorManager.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_UI);
-        sensorManager.registerListener(this, magnetometer, SensorManager.SENSOR_DELAY_UI);
+        // The fused rotation vector stays steady when the phone is tilted; the raw sensors are only a fallback
+        if (rotationVector != null) {
+            sensorManager.registerListener(this, rotationVector, SensorManager.SENSOR_DELAY_GAME);
+        } else if (accelerometer != null) {
+            sensorManager.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_UI);
+        }
+        startDeviceLocation();
+        if (magnetometer != null) {// also registered with the rotation vector, for its calibration (accuracy) updates
+            sensorManager.registerListener(this, magnetometer, SensorManager.SENSOR_DELAY_UI);
+        }
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         sensorManager.unregisterListener(this);
+        if (locationManager != null) {
+            locationManager.removeUpdates(deviceLocationListener);
+        }
     }
 
     /**
@@ -148,6 +220,7 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
     @SuppressLint("PotentialBehaviorOverride")
     @Override
     public void onMapReady(@NonNull GoogleMap googleMap) {
+        map = googleMap;
         googleMap.setMapColorScheme(MapColorScheme.FOLLOW_SYSTEM);
 
         int height = getResources().getDisplayMetrics().heightPixels;
@@ -162,8 +235,6 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
         googleMap.getUiSettings().setMyLocationButtonEnabled(false);
         googleMap.getUiSettings().setZoomControlsEnabled(true);
 
-        // Add a marker in Jerusalem and move the camera
-        googleMap.addMarker(new MarkerOptions().position(jer).title(getString(R.string.holy_of_holies)));
         googleMap.moveCamera(CameraUpdateFactory.newLatLng(jer));
 
         Marker markerJerusalem = googleMap.addMarker(
@@ -193,9 +264,9 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
             return true;
         });
 
-        Polyline polyline = googleMap.addPolyline(new PolylineOptions().width(4.5f).color(MaterialColors.getColor(this, R.attr.colorPrimary, Color.BLUE)));
+        Polyline polyline = googleMap.addPolyline(new PolylineOptions().width(10f).color(MaterialColors.getColor(this, R.attr.colorPrimary, Color.BLUE)));
         ArrayList<LatLng> points = new ArrayList<>();
-        points.add(new LatLng(sLatitude, sLongitude));
+        points.add(currentLocation);
         points.add(jer);
         polyline.setPoints(points);
         //polyline.setGeodesic(true);// If we want to add the Great Circle method
@@ -206,10 +277,8 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
                         .icon(BitmapDescriptorFactory.fromResource(R.drawable.tri))
                         .draggable(false));
 
-        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                || ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-            googleMap.setMyLocationEnabled(true);
-        }
+        // Our own small dot instead of Google's "my location" one, which hides the triangle and draws a second compass beam
+        startDeviceLocation();
 
         if (triMarker != null) {
             triMarker.setPosition(currentLocation);
@@ -239,12 +308,190 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
             }
             // Update the previous zoom level
             previousZoomLevel = currentZoomLevel;
+            updateJerusalemEdgeLabel();
+            if (!walkthroughChecked) {// once the map has settled, so the arrow and the line are where the walkthrough points
+                walkthroughChecked = true;
+                SharedPreferences sharedPreferences = getSharedPreferences(SHARED_PREF, MODE_PRIVATE);
+                if (sharedPreferences.getBoolean(PREF_SHOW_WALKTHROUGH, true)) {
+                    sharedPreferences.edit().putBoolean(PREF_SHOW_WALKTHROUGH, false).apply();
+                    showWalkthrough();
+                }
+            }
         });
+        googleMap.setOnCameraMoveListener(this::updateJerusalemEdgeLabel);
+    }
+
+    /** Shows the phone's own location as a small dot, if the app may read it. Nothing is shown without the permission. */
+    @SuppressLint("MissingPermission")// getProviders only returns the providers we have permission for
+    private void startDeviceLocation() {
+        if (map == null) {
+            return;// onMapReady calls this again
+        }
+        locationManager = getSystemService(LocationManager.class);
+        for (String provider : locationManager.getProviders(true)) {
+            if (provider.equals(LocationManager.PASSIVE_PROVIDER)) {
+                continue;
+            }
+            Location lastKnown = locationManager.getLastKnownLocation(provider);
+            if (lastKnown != null && deviceDot == null) {
+                showDeviceLocation(lastKnown);
+            }
+            locationManager.requestLocationUpdates(provider, 5000, 5, deviceLocationListener, Looper.getMainLooper());
+        }
+    }
+
+    private void showDeviceLocation(@NonNull Location location) {
+        if (map == null) {
+            return;
+        }
+        LatLng position = new LatLng(location.getLatitude(), location.getLongitude());
+        if (deviceDot == null) {
+            deviceDot = map.addMarker(new MarkerOptions()
+                    .position(position)
+                    .icon(deviceDotIcon())
+                    .anchor(0.5f, 0.5f)
+                    .flat(true)
+                    .zIndex(1));// above the triangle, so it still shows when both are in the same place
+        } else {
+            deviceDot.setPosition(position);
+        }
+    }
+
+    private BitmapDescriptor deviceDotIcon() {
+        int size = Math.round(12 * getResources().getDisplayMetrics().density);
+        Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setColor(Color.WHITE);
+        canvas.drawCircle(size / 2f, size / 2f, size / 2f, paint);
+        paint.setColor(0xFF4285F4);// the blue of Google's own location dot
+        canvas.drawCircle(size / 2f, size / 2f, size / 2f - size / 6f, paint);
+        return BitmapDescriptorFactory.fromBitmap(bitmap);
+    }
+
+    /**
+     * When the Kodesh HaKodashim is off the screen (it usually is, since the map shows the area around the user), writes its name
+     * along the line, just above it and close to where it leaves the screen, so it is clear what the line points to.
+     */
+    private void updateJerusalemEdgeLabel() {
+        View mapView = binding.map;
+        TextView label = binding.jerusalemEdgeLabel;
+        if (map == null || mapView.getWidth() == 0) {
+            return;
+        }
+        Projection projection = map.getProjection();
+        Point you = projection.toScreenLocation(currentLocation);
+        Point jerusalem = projection.toScreenLocation(jer);
+        float margin = 8 * getResources().getDisplayMetrics().density;
+        float minX = margin, maxX = mapView.getWidth() - margin;
+        float minY = margin, maxY = mapView.getHeight() - margin;
+        if (jerusalem.x >= minX && jerusalem.x <= maxX && jerusalem.y >= minY && jerusalem.y <= maxY) {
+            label.setVisibility(View.GONE);// it is on the screen, with its own marker
+            return;
+        }
+        float dx = jerusalem.x - you.x, dy = jerusalem.y - you.y;
+        float length = (float) Math.hypot(dx, dy);
+        if (length == 0) {
+            return;
+        }
+        // How far along the line (0 = you, 1 = Jerusalem) it reaches the edge
+        float t = 1;
+        if (dx > 0) t = Math.min(t, (maxX - you.x) / dx);
+        if (dx < 0) t = Math.min(t, (minX - you.x) / dx);
+        if (dy > 0) t = Math.min(t, (maxY - you.y) / dy);
+        if (dy < 0) t = Math.min(t, (minY - you.y) / dy);
+        t = Math.max(t, 0);
+        float ux = dx / length, uy = dy / length;
+        // The label's middle: back from the edge by half its width, then up off the line by half its height
+        float back = label.getWidth() / 2f;
+        float up = label.getHeight() / 2f;
+        float nx = uy, ny = -ux;// at right angles to the line
+        if (ny > 0 || (ny == 0 && nx > 0)) {// the one that points up the screen
+            nx = -nx;
+            ny = -ny;
+        }
+        float x = you.x + t * dx - ux * back + nx * up;
+        float y = you.y + t * dy - uy * back + ny * up;
+        float angle = (float) Math.toDegrees(Math.atan2(dy, dx));
+        boolean flipped = angle > 90 || angle < -90;// turned around to keep the text upright, so the arrow goes on its left
+        if (angle > 90) angle -= 180;
+        if (angle < -90) angle += 180;
+        label.setRotation(angle);
+        if (!Boolean.valueOf(flipped).equals(label.getTag())) {
+            label.setTag(flipped);
+            Drawable arrow = AppCompatResources.getDrawable(this, flipped ? R.drawable.baseline_arrow_back_24 : R.drawable.baseline_arrow_forward_24);
+            if (arrow != null) {
+                int size = Math.round(16 * getResources().getDisplayMetrics().density);
+                arrow.setBounds(0, 0, size, size);
+                arrow.setAutoMirrored(false);// it points along the line, whatever the language
+            }
+            label.setCompoundDrawables(flipped ? arrow : null, null, flipped ? null : arrow, null);
+            label.post(this::updateJerusalemEdgeLabel);// its width changed
+        }
+        label.setX(mapView.getLeft() + x - label.getWidth() / 2f);
+        label.setY(mapView.getTop() + y - label.getHeight() / 2f);
+        if (label.getVisibility() != View.VISIBLE) {
+            label.setVisibility(View.VISIBLE);
+            label.post(this::updateJerusalemEdgeLabel);// again once it is measured, to place it by its size
+        }
+    }
+
+    /** Four steps: the triangle, the line, the instruction bar, and calibrating the compass. Shown once on the first visit, and again from the help dialog. */
+    private void showWalkthrough() {
+        if (map == null || isFinishing()) {
+            return;
+        }
+        int radius = (int) (48 * getResources().getDisplayMetrics().density);
+        MaterialShowcaseSequence sequence = new MaterialShowcaseSequence(this);// no ShowcaseConfig: it would make every step a circle
+        sequence.addSequenceItem(walkthroughStep(mapTarget(currentLocation, radius), R.string.showcase_jer_arrow, R.string.next));
+        sequence.addSequenceItem(walkthroughStep(binding.jerusalemEdgeLabel.getVisibility() == View.VISIBLE
+                        ? new ViewTarget(binding.jerusalemEdgeLabel)
+                        : mapTarget(jer, radius),
+                R.string.showcase_jer_line, R.string.next));
+        sequence.addSequenceItem(walkthroughStep(new ViewTarget(binding.jerDirInstruction), R.string.showcase_jer_bar, R.string.next));
+        sequence.addSequenceItem(walkthroughStep(mapTarget(currentLocation, radius), R.string.showcase_jer_calibrate, R.string.got_it));
+        sequence.start();
+    }
+
+    private MaterialShowcaseView walkthroughStep(Target target, int text, int dismissText) {
+        MaterialShowcaseView.Builder builder = new MaterialShowcaseView.Builder(this)
+                .setTarget(binding.jerDirInstruction)// replaced below; the builder needs a view
+                .setContentText(getString(text))
+                .setDismissText(getString(dismissText))
+                .setMaskColour(0xE6000000)
+                .setDelay(200);
+        if (target instanceof ViewTarget) {
+            builder.withRectangleShape(true);
+        } else {
+            builder.withCircleShape();
+        }
+        MaterialShowcaseView step = builder.build();
+        step.setTarget(target);
+        return step;
+    }
+
+    /** A circle around a place on the map, in window coordinates. */
+    private Target mapTarget(LatLng latLng, int radius) {
+        return new Target() {
+            @Override
+            public Point getPoint() {
+                Point onMap = map.getProjection().toScreenLocation(latLng);
+                int[] mapInWindow = new int[2];
+                binding.map.getLocationInWindow(mapInWindow);
+                return new Point(mapInWindow[0] + onMap.x, mapInWindow[1] + onMap.y);
+            }
+
+            @Override
+            public Rect getBounds() {
+                Point center = getPoint();
+                return new Rect(center.x - radius, center.y - radius, center.x + radius, center.y + radius);
+            }
+        };
     }
 
     private float filtrate(Double value) {//Credit to Rafael Sheink
         m_window.add(value);
-        if (m_window.size() > 50) {
+        if (m_window.size() > (rotationVector != null ? 10 : 50)) {// about 0.2 s of the already smoothed rotation vector (50 a second), or 1.7 s of the noisier raw sensors
             m_window.remove();
         }
 
@@ -273,39 +520,70 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
         }
     }
 
-    private void updateOrientation() {
-        if (SensorManager.getRotationMatrix(rotationMatrix, null, accelerometerReading, magnetometerReading)) {
-            SensorManager.getOrientation(rotationMatrix, orientationAngles);
-
-            smoothedAzimuthDegrees = (filtrate(orientationAngles[0] / (2 * Math.PI) * 360) + declination + 360) % 360;
-
-            if (triMarker != null) {
-                triMarker.setRotation(smoothedAzimuthDegrees);
-                checkIfTriangleShouldBeGreen();
-            }
+    /**
+     * The magnetic heading (degrees clockwise from north, -180 to 180) the phone points to, from a screen-to-world rotation
+     * matrix (east, north, up). That is where the top of the screen points, flattened onto the ground. When the phone is held
+     * up that is mostly sky, so it uses the direction the back of the phone faces instead; the two agree in between.
+     */
+    static double headingDegrees(float[] screenToWorld) {
+        double east = screenToWorld[1];
+        double north = screenToWorld[4];
+        if (Math.hypot(east, north) < 0.5) {
+            east = -screenToWorld[2];
+            north = -screenToWorld[5];
         }
+        return Math.toDegrees(Math.atan2(east, north));
     }
 
-    private void checkIfTriangleShouldBeGreen() {
-        GeoLocation current = new GeoLocation("", currentLocation.latitude, currentLocation.longitude, null);//Timezone does not matter
-        GeoLocation jerusalemLocation = new GeoLocation("", jer.latitude, jer.longitude, null);
+    /** Turns {@link #rotationMatrix} (phone to world) into the compass heading the arrow shows. */
+    private void updateOrientation() {
+        // Measure in the screen's frame, so the heading is still right when the phone is turned sideways
+        int axisX, axisY;
+        switch (ContextCompat.getDisplayOrDefault(this).getRotation()) {
+            case Surface.ROTATION_90 -> { axisX = SensorManager.AXIS_Y; axisY = SensorManager.AXIS_MINUS_X; }
+            case Surface.ROTATION_180 -> { axisX = SensorManager.AXIS_MINUS_X; axisY = SensorManager.AXIS_MINUS_Y; }
+            case Surface.ROTATION_270 -> { axisX = SensorManager.AXIS_MINUS_Y; axisY = SensorManager.AXIS_X; }
+            default -> { axisX = SensorManager.AXIS_X; axisY = SensorManager.AXIS_Y; }
+        }
+        SensorManager.remapCoordinateSystem(rotationMatrix, axisX, axisY, screenRotationMatrix);
+        smoothedAzimuthDegrees = (filtrate(headingDegrees(screenRotationMatrix)) + declination + 360) % 360;
 
-        double bearing = current.getRhumbLineBearing(jerusalemLocation);// Specifically use the Rhumb Line method as instructed by Rav Elbaz as Rabbi Ovadia would always pray eastward when traveling
+        if (triMarker != null) {
+            triMarker.setRotation(smoothedAzimuthDegrees);
+        }
+        updateDirection();
+    }
 
-        double directionDifference = Math.abs(((smoothedAzimuthDegrees - bearing) % 360 + 540) % 360 - 180);
+    /** How many degrees to turn to face Jerusalem: positive is to the right (clockwise), negative to the left, -180 to 180. */
+    static double turnDegrees(double headingDegrees, double jerusalemBearingDegrees) {
+        return ((jerusalemBearingDegrees - headingDegrees) % 360 + 540) % 360 - 180;
+    }
 
-        double threshold = 10.0; // Adjust this threshold as needed
+    /** Turns the arrow green and updates the instruction bar, from how far the phone is from facing Jerusalem. */
+    private void updateDirection() {
+        double turn = turnDegrees(smoothedAzimuthDegrees, jerusalemBearing);
+        boolean isFacing = Math.abs(turn) <= 10.0;
 
-        if (directionDifference <= threshold) {
-            if (!isTriGreen) {
-                triMarker.setIcon(BitmapDescriptorFactory.fromResource(R.drawable.trigreen));
-                isTriGreen = true;
+        if (isFacing != isTriGreen) {
+            isTriGreen = isFacing;
+            if (triMarker != null) {
+                triMarker.setIcon(BitmapDescriptorFactory.fromResource(isFacing ? R.drawable.trigreen : R.drawable.tri));
             }
-        } else {
-            if (isTriGreen) {
-                triMarker.setIcon(BitmapDescriptorFactory.fromResource(R.drawable.tri));
-                isTriGreen = false;
+            TextView bar = binding.jerDirInstruction;
+            bar.setBackgroundColor(isFacing ? getColor(R.color.green) : MaterialColors.getColor(bar, R.attr.colorSurfaceContainerHigh));
+            bar.setTextColor(isFacing ? getColor(R.color.black) : MaterialColors.getColor(bar, R.attr.colorOnSurface));
+            if (isFacing) {
+                bar.performHapticFeedback(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                        ? HapticFeedbackConstants.CONFIRM : HapticFeedbackConstants.VIRTUAL_KEY);
             }
+        }
+
+        int shown = isFacing ? 0 : (int) Math.round(turn);
+        if (shown != shownTurnDegrees) {
+            shownTurnDegrees = shown;
+            binding.jerDirInstruction.setText(isFacing
+                    ? getString(R.string.jer_dir_facing)
+                    : getString(shown > 0 ? R.string.jer_dir_turn_right : R.string.jer_dir_turn_left, Math.abs(shown)));
         }
     }
 
@@ -314,29 +592,44 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
         if (event == null) {
             return;
         }
-        if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
-            System.arraycopy(event.values, 0, accelerometerReading, 0, accelerometerReading.length);
-        } else if (event.sensor.getType() == Sensor.TYPE_MAGNETIC_FIELD) {
-            System.arraycopy(event.values, 0, magnetometerReading, 0, magnetometerReading.length);
+        int type = event.sensor.getType();
+        if (type == Sensor.TYPE_ROTATION_VECTOR) {
+            SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values);
+            updateOrientation();
+        } else if (rotationVector == null) {
+            if (type == Sensor.TYPE_ACCELEROMETER) {
+                System.arraycopy(event.values, 0, accelerometerReading, 0, accelerometerReading.length);
+            } else if (type == Sensor.TYPE_MAGNETIC_FIELD) {
+                System.arraycopy(event.values, 0, magnetometerReading, 0, magnetometerReading.length);
+            }
+            if (SensorManager.getRotationMatrix(rotationMatrix, null, accelerometerReading, magnetometerReading)) {
+                updateOrientation();
+            }
         }
-
-        updateOrientation();
     }
 
     @Override
     public void onAccuracyChanged(Sensor sensor, int accuracy) {
-        if (accuracy == SENSOR_STATUS_UNRELIABLE || accuracy == SensorManager.SENSOR_STATUS_ACCURACY_LOW) {
+        int type = sensor.getType();
+        if (type != Sensor.TYPE_MAGNETIC_FIELD && type != Sensor.TYPE_ROTATION_VECTOR) {
+            return;// only the compass's accuracy matters for the direction
+        }
+        boolean isLow = accuracy == SENSOR_STATUS_UNRELIABLE || accuracy == SensorManager.SENSOR_STATUS_ACCURACY_LOW;
+        if (isLow == isCompassAccuracyLow) {
+            return;// only speak up when it gets worse, or better again
+        }
+        isCompassAccuracyLow = isLow;
+        if (isLow) {
             Snackbar.make(this.findViewById(R.id.map), R.string.sensor_accuracy_is_low_please_move_the_device_in_a_figure_eight_movement_to_increase_the_accuracy, Snackbar.LENGTH_LONG)
+                    .setAnchorView(binding.jerDirInstruction)// above the instruction bar, not over it
                     .setBackgroundTint(MaterialColors.getColor(this, R.attr.colorError, Color.RED))
                     .setTextColor(MaterialColors.getColor(this, R.attr.colorOnError, Color.WHITE))
                     .show();
-        } else if (accuracy == SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM || accuracy == SensorManager.SENSOR_STATUS_ACCURACY_HIGH) {
+        } else {
             Snackbar.make(this.findViewById(R.id.map), R.string.sensor_accuracy_is_okay, Snackbar.LENGTH_LONG)
+                    .setAnchorView(binding.jerDirInstruction)
                     .setBackgroundTint(getColor(R.color.green))
                     .setTextColor(getColor(R.color.black))
-                    .show();
-        } else if (accuracy == SensorManager.SENSOR_STATUS_NO_CONTACT) {
-            Snackbar.make(this.findViewById(R.id.map), R.string.no_sensor_found, Snackbar.LENGTH_LONG)
                     .show();
         }
     }

@@ -21,7 +21,7 @@ import com.ej.rovadiahyosefcalendar.activities.ZmanimAppWidget
 import com.ej.rovadiahyosefcalendar.activities.ZmanimDetailedWidget
 import com.ej.rovadiahyosefcalendar.classes.ROZmanimCalendar
 import com.ej.rovadiahyosefcalendar.notifications.ZmanimNotifications
-import com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference
+import com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference
 
 /**
  * The "(Geometric Testing)" switch. This file, [HandasiHazemanCalendar] and [HorizonGlow] are in src/debug only, and nothing in

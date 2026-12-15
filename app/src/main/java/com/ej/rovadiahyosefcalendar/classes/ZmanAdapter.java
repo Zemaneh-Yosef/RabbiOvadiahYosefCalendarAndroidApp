@@ -25,6 +25,7 @@ import android.graphics.Typeface;
 import android.text.SpannableString;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
+import android.text.method.LinkMovementMethod;
 import android.text.style.AbsoluteSizeSpan;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -412,6 +413,15 @@ public class ZmanAdapter extends RecyclerView.Adapter<ZmanAdapter.ZmanViewHolder
         dialogBuilder.create();
     }
 
+    /** Shows the dialog and lets the markdown links in its message be tapped. */
+    private void showWithLinks(AlertDialog alertDialog) {
+        alertDialog.show();
+        TextView message = alertDialog.findViewById(android.R.id.message);
+        if (message != null) {
+            message.setMovementMethod(LinkMovementMethod.getInstance());
+        }
+    }
+
     private Spanned loadContentFromFile(String path) {
         AssetManager am = context.getAssets();
         try {
@@ -469,21 +479,21 @@ public class ZmanAdapter extends RecyclerView.Adapter<ZmanAdapter.ZmanViewHolder
         AlertDialog alertDialog = dialogBuilder.setTitle("Dawn - עלות השחר - Alot HaShaḥar")
                 .setMessage(Utils.isLocaleHebrew(context) ? loadContentFromFile("alothHB.md") : loadContentFromFile("aloth.md"))
                 .create();
-        alertDialog.show();
+        showWithLinks(alertDialog);
     }
 
     private void showEarliestTalitTefilinDialog() {
         AlertDialog alertDialog = dialogBuilder.setTitle("Earliest Talit/Tefilin - טלית ותפילין - Misheyakir")
                 .setMessage(Utils.isLocaleHebrew(context) ? loadContentFromFile("misheyakirHB.md") : loadContentFromFile("misheyakir.md"))
                 .create();
-        alertDialog.show();
+        showWithLinks(alertDialog);
     }
 
     private void showSunriseDialog() {
         dialogBuilder.setTitle("Sunrise - הנץ - HaNetz")
                 .setMessage(Utils.isLocaleHebrew(context) ? loadContentFromFile("hanetzHB.md") : loadContentFromFile("hanetz.md"))
                 .setNegativeButton(context.getString(R.string.dismiss), (dialog, which) -> dialog.dismiss());
-        dialogBuilder.create().show();
+        showWithLinks(dialogBuilder.create());
         resetDialogBuilder();
     }
 
@@ -505,14 +515,14 @@ public class ZmanAdapter extends RecyclerView.Adapter<ZmanAdapter.ZmanViewHolder
         AlertDialog alertDialog = dialogBuilder.setTitle("Latest Shema MG\"A - סוף זמן שמע מג\"א")
                 .setMessage(Utils.isLocaleHebrew(context) ? loadContentFromFile("kriatShemaHB.md") : loadContentFromFile("kriatShema.md"))
                 .create();
-        alertDialog.show();
+        showWithLinks(alertDialog);
     }
 
     private void showShmaGRADialog() {
         AlertDialog alertDialog = dialogBuilder.setTitle("Latest Shema GR\"A - סוף זמן שמע גר\"א")
                 .setMessage(Utils.isLocaleHebrew(context) ? loadContentFromFile("kriatShemaHB.md") : loadContentFromFile("kriatShema.md"))
                 .create();
-        alertDialog.show();
+        showWithLinks(alertDialog);
     }
 
     private void showBirchatHachamahDialog() {
@@ -555,7 +565,7 @@ public class ZmanAdapter extends RecyclerView.Adapter<ZmanAdapter.ZmanViewHolder
         AlertDialog alertDialog = dialogBuilder.setTitle("Plag HaMinḥa - פלג המנחה")
                 .setMessage(Utils.isLocaleHebrew(context) ? loadContentFromFile("plagHaminchaHB.md") : loadContentFromFile("plagHamincha.md"))
                 .create();
-        alertDialog.show();
+        showWithLinks(alertDialog);
     }
 
     private void showCandleLightingDialog() {
@@ -619,7 +629,7 @@ public class ZmanAdapter extends RecyclerView.Adapter<ZmanAdapter.ZmanViewHolder
         AlertDialog alertDialog = dialogBuilder.setTitle(title)
                 .setMessage(Utils.isLocaleHebrew(context) ? loadContentFromFile("tzetShabbatHB.md") : loadContentFromFile("tzetShabbat.md"))
                 .create();
-        alertDialog.show();
+        showWithLinks(alertDialog);
     }
 
     private void showRTDialog() {
@@ -708,7 +718,7 @@ public class ZmanAdapter extends RecyclerView.Adapter<ZmanAdapter.ZmanViewHolder
         AlertDialog alertDialog = dialogBuilder.setTitle("Tekufa - Season - תקופה")
                 .setMessage(Utils.isLocaleHebrew(context) ? loadContentFromFile("tekufa-hb.md") : loadContentFromFile("tekufot-en.md"))
                 .create();
-        alertDialog.show();
+        showWithLinks(alertDialog);
     }
 
     private void showPurimMeshulashDialog() {

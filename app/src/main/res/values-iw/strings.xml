@@ -691,7 +691,7 @@
     <string name="zemaneh_yosef">זמני יוסף</string>
     <string name="book">ספר</string>
     <string name="sensor_accuracy_is_low">דיוק החיישן נמוך.</string>
-    <string name="sensor_accuracy_is_low_please_move_the_device_in_a_figure_eight_movement_to_increase_the_accuracy">דיוק החיישן נמוך. אנא הזז את המכשיר בתנועת שמונה כדי להגביר את הדיוק.</string>
+    <string name="sensor_accuracy_is_low_please_move_the_device_in_a_figure_eight_movement_to_increase_the_accuracy">דיוק החיישן נמוך. הזיזו את הטלפון בתנועה של הספרה 8 כדי להגביר את הדיוק.</string>
     <string name="sensor_accuracy_is_okay">דיוק החיישן תקין</string>
     <string name="no_sensor_found">לא נמצא חיישן</string>
     <string name="eruv_tavshilin">עירוב תבשילין</string>
@@ -825,4 +825,15 @@
     <string name="app_log_choose_tags">הצג את התגים האלה</string>
     <string name="app_log_app_tags">של האפליקציה בלבד</string>
     <string name="based_on_yalkut_yosef_purim_halachot_of_purim_meshulash_siman_688_halachot_31_and_32">על פי ילקוט יוסף,פורים ,דיני פורים משולש, סימן תרפ\"ח, הלכות ל\"א–ל\"ב.</string>
+    <string name="jer_dir_waiting">החזיקו את הטלפון שטוח והסתובבו לאט</string>
+    <string name="jer_dir_turn_right">הסתובבו ימינה %d°</string>
+    <string name="jer_dir_turn_left">הסתובבו שמאלה %d°</string>
+    <string name="jer_dir_facing">✓ פונים לקודש הקדשים</string>
+    <string name="show_me_how">הראו לי איך</string>
+    <string name="next">הבא</string>
+    <string name="got_it">הבנתי</string>
+    <string name="showcase_jer_arrow">המשולש הזה מראה לאן הטלפון מכוון. החזיקו את הטלפון שטוח, או זקוף כשגבו פונה קדימה.</string>
+    <string name="showcase_jer_line">הקו הזה מצביע לכיוון קודש הקדשים.</string>
+    <string name="showcase_jer_bar">הסתובבו עד שיופיע כאן שאתם פונים לקודש הקדשים. המשולש יהפוך לירוק והטלפון ירטוט.</string>
+    <string name="showcase_jer_calibrate">אם המשולש נראה לא מדויק, או שמופיעה הודעה שדיוק החיישן נמוך, הזיזו את הטלפון כמה פעמים בתנועה של הספרה 8 כדי לכייל אותו.</string>
 </resources>

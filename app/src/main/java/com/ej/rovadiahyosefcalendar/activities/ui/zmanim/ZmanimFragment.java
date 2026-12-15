@@ -281,6 +281,10 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
     private TextView mLocationName;//E.G. "New York, NY"
     private TextView mHebrewMonthYear;//E.G. "Sivan 5781 - 5782"
     private final ListView[] mListViews = new ListView[7];//one for each day of the week
+    // The day and week the lists show. The lists are rebuilt each time more is known (elevation, weather, visible sunrise...):
+    // for the same day or week they stay where the user scrolled, and only a different one starts at the top.
+    private LocalDate mDailyListDate;
+    private LocalDate mWeeklyListSunday;
     private final TextView[] mSunday = new TextView[6];
     private final TextView[] mMonday = new TextView[6];
     private final TextView[] mTuesday = new TextView[6];
@@ -1028,6 +1032,9 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                 updateDailyZmanim(prebuiltZmanim);// try again
             }
         } else {
+            boolean sameDay = Objects.equals(sCurrentDateShown, mDailyListDate);
+            mDailyListDate = sCurrentDateShown;
+            int scrollY = mNestedScrollView != null ? mNestedScrollView.getScrollY() : 0;
             mMainRecyclerView.setAdapter(new ZmanAdapter(mContext, prebuiltZmanim != null ? finishZmanimList(prebuiltZmanim) : getZmanimList(false),
                     () -> {
                         ZmanAdapter zmanAdapter = (ZmanAdapter) mMainRecyclerView.getAdapter();
@@ -1040,7 +1047,12 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                         }
                     }));
             if (mNestedScrollView != null) {
-                mNestedScrollView.scrollTo(0, 0);
+                if (sameDay) {
+                    NestedScrollView scrollView = mNestedScrollView;
+                    scrollView.post(() -> scrollView.scrollTo(0, scrollY));// once the new list is laid out
+                } else {
+                    mNestedScrollView.scrollTo(0, 0);
+                }
             }
             MainFragmentManagerActivity.refreshSidebar();
             startShowcaseIfNeeded();
@@ -1384,6 +1396,8 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
     private void updateWeeklyZmanim() {
         LocalDate backup = sCurrentDateShown;
         LocalDate sunday = sCurrentDateShown.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY));
+        boolean sameWeek = sunday.equals(mWeeklyListSunday);
+        mWeeklyListSunday = sunday;
         sROZmanimCalendar.setLocalDate(sunday);//set the calendar to the sunday of that week
         sJewishDateInfo.setLocalDate(sunday);
 
@@ -1425,7 +1439,11 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
             }
             StringBuilder announcements = new StringBuilder();
             mZmanimForAnnouncements = new ArrayList<>();//clear the list, it will be filled again in the getShortZmanim method
-            mListViews[i].setAdapter(new ArrayAdapter<>(mContext, R.layout.zman_list_view, getShortZmanim()) {
+            ListView listView = mListViews[i];
+            int firstVisible = listView.getFirstVisiblePosition();
+            View firstRow = listView.getChildAt(0);
+            int firstRowTop = firstRow == null ? 0 : firstRow.getTop() - listView.getPaddingTop();
+            listView.setAdapter(new ArrayAdapter<>(mContext, R.layout.zman_list_view, getShortZmanim()) {
                 @NonNull
                 @Override
                 public View getView(int position, View convertView, @NonNull ViewGroup parent) {
@@ -1442,6 +1460,9 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                     return view;
                 }
             });//E.G. "Candle Lighting: 5:45 AM, Rabbenu Tam: 8:30 PM, etc."
+            if (sameWeek) {
+                listView.setSelectionFromTop(firstVisible, firstRowTop);// a new adapter starts at the top
+            }
             if (!mZmanimForAnnouncements.isEmpty()) {
                 for (String zman : mZmanimForAnnouncements) {
                     announcements.append(zman).append("\n");
@@ -2172,16 +2193,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
     }
 
     private void applyCalendarButtonColors() {
-        if (sSharedPreferences.getBoolean("useDefaultCalButtonColor", true)) {
-            setCalendarButtonBackgroundColor(MaterialColors.getColor(mContext, R.attr.colorPrimary,
-                    mContext.getColor(R.color.light_blue)));
-            // The selected drawable already reflects useDarkCalendarIcon; tinting it with colorOnPrimary can make it dark.
-            TextViewCompat.setCompoundDrawableTintList(mCalendarButton, null);
-        } else {
-            // A custom button color keeps the user's own light/dark icon choice
-            setCalendarButtonBackgroundColor(sSharedPreferences.getInt("CalButtonColor", 0x18267C));
-            TextViewCompat.setCompoundDrawableTintList(mCalendarButton, null);
-        }
+        Utils.applyCalendarButtonColors(mCalendarButton);
     }
 
     private void setCalendarButtonBackgroundColor(int color) {

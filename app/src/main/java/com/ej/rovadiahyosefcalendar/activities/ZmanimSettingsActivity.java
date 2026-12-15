@@ -1,6 +1,6 @@
 package com.ej.rovadiahyosefcalendar.activities;
 
-import com.github.tttt55.materialyoupreferences.preferences.MaterialSwitchPreference;
+import com.ej.rovadiahyosefcalendar.classes.MaterialSwitchPreference;
 import com.ej.rovadiahyosefcalendar.classes.ElevationSetting;
 import android.os.Bundle;
 import android.text.InputType;

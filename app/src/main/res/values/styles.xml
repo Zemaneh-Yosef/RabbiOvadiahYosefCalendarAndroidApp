@@ -42,4 +42,36 @@
         <item name="dialogCornerRadius">20dp</item>
     </style>
 
+    <!-- Preference rows (from Material-You-Preferences) -->
+    <style name="MaterialPreference">
+        <item name="android:paddingStart">18dp</item>
+        <item name="android:paddingEnd">18dp</item>
+        <item name="android:paddingTop">10dp</item>
+        <item name="android:paddingBottom">10dp</item>
+    </style>
+
+    <style name="MaterialPreference.Icon">
+        <item name="android:tint">?colorOnSurface</item>
+        <item name="android:paddingLeft">0dp</item>
+        <item name="android:paddingStart">0dp</item>
+        <item name="android:paddingEnd">0dp</item>
+        <item name="android:layout_marginEnd">24dp</item>
+    </style>
+
+    <style name="MaterialPreference.Summary" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:tint">?colorOnSurface</item>
+        <item name="android:layout_gravity">fill</item>
+    </style>
+
+    <style name="MaterialPreference.Switch">
+        <item name="track">@drawable/switch_track</item>
+        <item name="android:thumb">@drawable/switch_thumb</item>
+    </style>
+
+    <style name="MaterialPreferenceCategory.Text" parent="TextAppearance.Material3.LabelLarge">
+        <item name="android:textColor">?colorPrimary</item>
+        <item name="android:padding">18dp</item>
+        <item name="android:textStyle">normal</item>
+    </style>
+
 </resources>
