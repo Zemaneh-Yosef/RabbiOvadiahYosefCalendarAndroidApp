@@ -2,7 +2,11 @@ package com.EJ.ROvadiahYosefCalendar.complication
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.wear.watchface.complications.datasource.SuspendingComplicationDataSourceService
+import androidx.wear.watchface.complications.data.ComplicationData
+import androidx.wear.watchface.complications.datasource.ComplicationDataTimeline
+import androidx.wear.watchface.complications.datasource.SuspendingTimelineComplicationDataSourceService
+import androidx.wear.watchface.complications.datasource.TimeInterval
+import androidx.wear.watchface.complications.datasource.TimelineEntry
 import com.EJ.ROvadiahYosefCalendar.classes.JewishDateInfo
 import com.EJ.ROvadiahYosefCalendar.classes.LocationResolver
 import com.EJ.ROvadiahYosefCalendar.classes.ROZmanimCalendar
@@ -18,17 +22,14 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-abstract class BaseZmanComplicationService : SuspendingComplicationDataSourceService() {
+abstract class BaseZmanComplicationService : SuspendingTimelineComplicationDataSourceService() {
 
     protected lateinit var sharedPref: SharedPreferences
     protected var mROZmanimCalendar = ROZmanimCalendar(GeoLocation(), null)
     protected var mJewishDateInfo = JewishDateInfo(false)
 
-    /**
-     * Returns the next upcoming zman. Also initializes noSecondFormat, yesSecondFormat,
-     * and showSeconds as a side effect — always call this before formatZmanTime().
-     */
-    protected fun getNextUpcomingZman(context: Context?): ZmanListEntry? {
+    /** Every zman still to come today and tomorrow, soonest first. */
+    protected fun getUpcomingZmanim(context: Context?): List<ZmanListEntry> {
         if (context != null) {
             sharedPref = context.getSharedPreferences(MainActivity.SHARED_PREF, MODE_PRIVATE)
         }
@@ -66,7 +67,20 @@ abstract class BaseZmanComplicationService : SuspendingComplicationDataSourceSer
         mJewishDateInfo.resetLocale(baseContext)
         mJewishDateInfo.jewishCalendar.inIsrael = sharedPref.getBoolean("inIsrael", false)
 
-        return ZmanimFactory.getNextUpcomingZman(LocalDate.now(), mROZmanimCalendar, mJewishDateInfo, sharedPref)
+        return ZmanimFactory.getUpcomingZmanim(LocalDate.now(), mROZmanimCalendar, mJewishDateInfo, sharedPref)
+    }
+
+    /**
+     * The next zman now, then each later one from the moment the one before it passes,
+     * so the watch face moves on by itself instead of waiting for an update.
+     */
+    protected fun timelineOf(zmanim: List<ZmanListEntry>, build: (ZmanListEntry, Boolean) -> ComplicationData?): ComplicationDataTimeline? {
+        val first = build(zmanim.firstOrNull() ?: return null, true) ?: return null
+        val entries = zmanim.zipWithNext { previous, zman ->
+            if (!zman.zman.isAfter(previous.zman)) null // two zmanim at the same moment: the first already covers it
+            else build(zman, false)?.let { TimelineEntry(TimeInterval(previous.zman, zman.zman), it) }
+        }.filterNotNull()
+        return ComplicationDataTimeline(first, entries)
     }
 
     fun shortenTitle(raw: String): String {

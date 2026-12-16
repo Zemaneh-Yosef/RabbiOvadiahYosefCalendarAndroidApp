@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
 import androidx.annotation.NonNull;
 
 
+import com.EJ.ROvadiahYosefCalendar.presentation.MainActivity;
 import com.EJ.ROvadiahYosefCalendar.tile.MainTileService;
 import com.google.android.gms.wearable.MessageEvent;
 import com.google.android.gms.wearable.WearableListenerService;
@@ -49,8 +50,9 @@ public class PreferenceListener extends WearableListenerService {
                     .putString("chaiTable" + Utils.removePostalCode(locationName), message)
                     .apply();
         }
-        // the tile otherwise keeps the old times until its next zman (the complications refresh every minute)
+        // the tile and complications otherwise keep the old times until their next scheduled update
         MainTileService.requestUpdates(getApplicationContext());
+        MainActivity.refreshAllComplications(getApplicationContext());
     }
 }
 

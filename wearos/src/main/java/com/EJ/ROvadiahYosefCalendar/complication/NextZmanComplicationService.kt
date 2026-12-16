@@ -4,65 +4,56 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.graphics.drawable.Icon
 import androidx.core.graphics.toColorInt
+import androidx.wear.protolayout.expression.DynamicBuilders.DynamicFloat
+import androidx.wear.protolayout.expression.DynamicBuilders.DynamicInstant
 import androidx.wear.watchface.complications.data.ColorRamp
 import androidx.wear.watchface.complications.data.ComplicationData
 import androidx.wear.watchface.complications.data.ComplicationType
+import androidx.wear.watchface.complications.data.CountDownTimeReference
 import androidx.wear.watchface.complications.data.MonochromaticImage
 import androidx.wear.watchface.complications.data.PlainComplicationText
 import androidx.wear.watchface.complications.data.RangedValueComplicationData
+import androidx.wear.watchface.complications.data.TimeDifferenceComplicationText
+import androidx.wear.watchface.complications.data.TimeDifferenceStyle
+import androidx.wear.watchface.complications.datasource.ComplicationDataTimeline
 import androidx.wear.watchface.complications.datasource.ComplicationRequest
 import com.EJ.ROvadiahYosefCalendar.R
 import com.EJ.ROvadiahYosefCalendar.classes.Utils
+import com.EJ.ROvadiahYosefCalendar.classes.ZmanListEntry
 import com.EJ.ROvadiahYosefCalendar.presentation.MainActivity
-import java.util.Date
+import java.time.Duration
+import java.time.Instant
 
 class NextZmanComplicationService : BaseZmanComplicationService() {
 
     companion object {
-        private const val ALERT_WINDOW_MINUTES = 15
-        private val COLOR_GREEN = "#4CAF50".toColorInt()
-        private val COLOR_YELLOW = "#FFC107".toColorInt()
-        private val COLOR_RED = "#F44336".toColorInt()
+        private const val ALERT_WINDOW_MINUTES = 15f
+        // not interpolated, so the arc is red for the last 5 minutes, yellow for the 5 before, green for the 5 before that
+        private val COLOR_RAMP = ColorRamp(intArrayOf("#F44336".toColorInt(), "#FFC107".toColorInt(), "#4CAF50".toColorInt()), false)
     }
 
     override fun getPreviewData(type: ComplicationType): ComplicationData? =
-        getComplicationData()
+        getUpcomingZmanim(applicationContext).firstOrNull()?.let { build(it, true) }
 
-    override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
+    override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationDataTimeline? {
         if (request.complicationType != ComplicationType.RANGED_VALUE) {
             return null
         }
-        return getComplicationData()
+        return timelineOf(getUpcomingZmanim(applicationContext), ::build)
     }
 
-    private fun getComplicationData(): ComplicationData? {
-        val currentTime = Date().time
-        val zman = getNextUpcomingZman(applicationContext)  // single call; sets up formatters
-        if (zman?.zman == null) {
-            return null
-        }
-        val msLeft = (zman.zman?.toEpochMilli() ?: 0L) - currentTime
-        val minutesLeft = (msLeft / 60_000L).toInt()
+    /** The arc's value is the minutes left, inside the alert window, else empty. */
+    private fun arcValue(minutesLeft: Float) = if (minutesLeft in 0f..ALERT_WINDOW_MINUTES) minutesLeft else 0f
 
-        val arcValue: Float
-        val colorRamp: ColorRamp?
-        when {
-            msLeft <= 0 || minutesLeft > ALERT_WINDOW_MINUTES -> {
-                arcValue = 0f; colorRamp = null
-            }
-
-            minutesLeft > 10 -> {
-                arcValue = minutesLeft.toFloat(); colorRamp = ColorRamp(intArrayOf(COLOR_GREEN, COLOR_GREEN), false)
-            }
-
-            minutesLeft > 5 -> {
-                arcValue = minutesLeft.toFloat(); colorRamp = ColorRamp(intArrayOf(COLOR_YELLOW, COLOR_YELLOW), false)
-            }
-
-            else -> {
-                arcValue = minutesLeft.coerceAtLeast(0).toFloat(); colorRamp = ColorRamp(intArrayOf(COLOR_RED, COLOR_RED), false)
-            }
-        }
+    private fun build(zman: ZmanListEntry, isNext: Boolean): ComplicationData {
+        // the watch face counts the minutes down itself (Wear OS 4+); older ones show the fallback until the next update
+        val minutesLeft = DynamicInstant.platformTimeWithSecondsPrecision()
+            .durationUntil(DynamicInstant.withSecondsPrecision(zman.zman))
+            .toIntSeconds().asFloat().div(60f)
+        val dynamicArc = DynamicFloat.onCondition(minutesLeft.gt(ALERT_WINDOW_MINUTES).or(minutesLeft.lt(0f)))
+            .use(0f).elseUse(minutesLeft)
+        // a later zman in the timeline starts when the one before it passes, which is never inside its alert window
+        val fallback = if (isNext) arcValue(Duration.between(Instant.now(), zman.zman).seconds / 60f) else 0f
 
         val monochromaticImage = MonochromaticImage.Builder(
             image = Icon.createWithResource(this, R.drawable.baseline_av_timer_24),
@@ -70,27 +61,21 @@ class NextZmanComplicationService : BaseZmanComplicationService() {
             ambientImage = Icon.createWithResource(this, R.drawable.baseline_av_timer_24_burn_protect)
         ).build()
 
-        val contentDescription = PlainComplicationText.Builder(
-            text = getString(R.string.complete_until_next_zman, minutesLeft.coerceAtLeast(0))
-        ).build()
+        val contentDescription = TimeDifferenceComplicationText.Builder(
+            TimeDifferenceStyle.SHORT_DUAL_UNIT, CountDownTimeReference(zman.zman)
+        ).setText("${zman.title}: ^1").build()
 
-        val timeStr = Utils.formatZmanTimeWithoutSeconds(baseContext, zman)
-
-        val builder = RangedValueComplicationData.Builder(
-            value = arcValue,
+        return RangedValueComplicationData.Builder(
+            dynamicValue = dynamicArc,
+            fallbackValue = fallback,
             min = 0f,
-            max = ALERT_WINDOW_MINUTES.toFloat(),
+            max = ALERT_WINDOW_MINUTES,
             contentDescription = contentDescription,
         )
-            .setText(
-                PlainComplicationText.Builder(
-                    text = timeStr
-                ).build()
-            )
+            .setText(PlainComplicationText.Builder(text = Utils.formatZmanTimeWithoutSeconds(baseContext, zman)).build())
             .setMonochromaticImage(monochromaticImage)
-            .setTitle(zman.let {
-                PlainComplicationText.Builder(text = shortenTitle(it.title)).build()
-            })
+            .setTitle(PlainComplicationText.Builder(text = shortenTitle(zman.title)).build())
+            .setColorRamp(COLOR_RAMP)
             .setTapAction(
                 PendingIntent.getActivity(
                     this, 0,
@@ -98,9 +83,6 @@ class NextZmanComplicationService : BaseZmanComplicationService() {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
             )
-
-        colorRamp?.let { builder.setColorRamp(it) }
-
-        return builder.build()
+            .build()
     }
 }
