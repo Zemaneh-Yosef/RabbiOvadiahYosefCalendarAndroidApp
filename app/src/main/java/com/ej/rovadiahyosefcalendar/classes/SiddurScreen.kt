@@ -12,6 +12,19 @@ import android.widget.Toast
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -287,6 +300,14 @@ private fun SiddurScreen(
 	// TV: the man / woman and minyan switches, the text size and the sections are in one panel, opened from the top bar or the
 	// remote's menu key
 	val isTv = LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
+	// The first time the siddur opens (not on TV, which has no touch): show that pinching changes the text size
+	var showPinchHint by remember { mutableStateOf(!isTv && !sharedPreferences.getBoolean(PINCH_HINT_SHOWN, false)) }
+	LaunchedEffect(Unit) {
+		if (!showPinchHint) return@LaunchedEffect
+		sharedPreferences.edit { putBoolean(PINCH_HINT_SHOWN, true) }
+		delay(5000)
+		showPinchHint = false
+	}
 	var panel by remember { mutableStateOf(TvPanelPage.CLOSED) }
 	var readingRow by remember { mutableIntStateOf(-1) }// the row that had the focus when the panel opened
 	var focusBack by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -443,6 +464,7 @@ private fun SiddurScreen(
 								if (zoom != 1f) currentResize(textSize * zoom, event.calculateCentroid().y)
 								event.changes.forEach { it.consume() }
 								pinched = true
+								showPinchHint = false
 							}
 						} while (event.changes.any { it.pressed })
 						if (pinched) currentSave()
@@ -494,6 +516,9 @@ private fun SiddurScreen(
 				)
 			}
 		}
+		AnimatedVisibility(showPinchHint, Modifier.align(Alignment.Center), enter = fadeIn(), exit = fadeOut()) {
+			PinchHint(onDismiss = { showPinchHint = false })
+		}
 		if (panel != TvPanelPage.CLOSED) {
 			val firstVisible = listState.firstVisibleItemIndex
 			TvPanel(
@@ -527,6 +552,48 @@ fun getMigratedTextSize(sharedPreferences: SharedPreferences): Float {
 
         floatValue
     }
+}
+
+private const val PINCH_HINT_SHOWN = "siddurPinchHintShown"
+
+/** Two fingertips spreading apart and coming back together, over a line saying what pinching does; a tap closes it. */
+@Composable
+private fun PinchHint(onDismiss: () -> Unit) {
+	val spread by rememberInfiniteTransition(label = "pinch").animateFloat(
+		initialValue = 0f, targetValue = 1f,
+		animationSpec = infiniteRepeatable(tween(900, delayMillis = 150, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+		label = "spread",
+	)
+	val finger = MaterialTheme.colorScheme.primary
+	Column(
+		Modifier
+			.padding(32.dp)
+			.background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(28.dp))
+			.clickable(onClick = onDismiss)
+			.padding(horizontal = 28.dp, vertical = 24.dp),
+		horizontalAlignment = Alignment.CenterHorizontally,
+	) {
+		Canvas(Modifier.size(140.dp)) {
+			val along = Offset(0.7071f, -0.7071f)// the diagonal a thumb and finger pinch along
+			val r = 13.dp.toPx()
+			val near = 18.dp.toPx()
+			val far = 52.dp.toPx()
+			drawLine(finger.copy(alpha = 0.2f), center - along * far, center + along * far, strokeWidth = 3.dp.toPx())
+			val d = near + (far - near) * spread
+			for (side in listOf(1f, -1f)) {
+				val p = center + along * (d * side)
+				drawCircle(finger.copy(alpha = 0.25f), r * 1.7f, p)
+				drawCircle(finger, r, p)
+			}
+		}
+		Text(
+			stringResource(AppR.string.siddur_pinch_hint),
+			style = MaterialTheme.typography.bodyLarge,
+			color = MaterialTheme.colorScheme.onSurface,
+			textAlign = TextAlign.Center,
+			modifier = Modifier.padding(top = 12.dp),
+		)
+	}
 }
 
 /** The text sizes pinching goes between. */

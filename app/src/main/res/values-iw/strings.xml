@@ -778,6 +778,7 @@
     <string name="refraction_updating">מעדכן את הזמנים לפי מזג האוויר העדכני…</string>
     <string name="refraction_calculating_sunrise">מחשב זריחה נראית…</string>
     <string name="refraction_update_failed">לא ניתן היה לסיים לעדכן את הזמנים. מוצגים זמנים לפי הנתונים השמורים.</string>
+    <string name="siddur_pinch_hint">הרחיבו או כווצו בשתי אצבעות כדי להגדיל או להקטין את הטקסט</string>
     <string name="siddur_for_man">סידור לגבר</string>
     <string name="siddur_for_woman">סידור לאשה</string>
     <string name="siddur_with_minyan">תפילה במניין</string>
