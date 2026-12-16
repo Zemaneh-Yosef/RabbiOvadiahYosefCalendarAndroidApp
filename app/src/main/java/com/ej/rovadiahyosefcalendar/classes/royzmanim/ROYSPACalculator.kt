@@ -200,13 +200,17 @@ class ROYSPACalculator @JvmOverloads constructor(
     }
 
     /** The atmosphere for an event, or null when the default (34.48' + Sweer) model applies. */
-    private fun atmosphereFor(date: LocalDate?, event: SolarEvent?, geo: GeoLocation?, heightM: Double, provider: AtmosphereProvider? = atmosphereProvider): Medium? {
+    private fun atmosphereFor(date: LocalDate?, event: SolarEvent?, geo: GeoLocation?, heightM: Double, provider: AtmosphereProvider? = atmosphereProvider): Medium? =
+        checkedAir(date, event, geo, provider)?.let { Refraction.atmosphereFromSpec(heightM, it, seaSurfaceLayer, humidity, geo!!.latitude) }
+
+    /** The provider's air for the event, if it passes the checks; null: the default model. */
+    private fun checkedAir(date: LocalDate?, event: SolarEvent?, geo: GeoLocation?, provider: AtmosphereProvider? = atmosphereProvider): AtmosphereSpec? {
         if (provider == null || date == null || event == null || geo == null) return null
         val spec = safeAir(provider, date, event, geo) ?: return null
         // a provider set without chainProviders gets the climate check too (never tighter than the normal's)
         val problem = AtmosphereGuard.specProblem(spec) ?: AtmosphereGuard.anomalyProblem(spec, date, geo)
         if (problem != null) { AtmosphereGuard.report("$date $event: $problem"); return null }
-        return Refraction.atmosphereFromSpec(heightM, spec, seaSurfaceLayer, humidity, geo.latitude)
+        return spec
     }
 
     /** Dip and refraction of the ray grazing a level surface floorM metres above sea level, seen from heightM. */
@@ -527,6 +531,8 @@ class ROYSPACalculator @JvmOverloads constructor(
         /** CPU time the tracing took on all its cores together (ns); negative where the platform can't tell. */
         val cpuNs = AtomicLong()
         fun addCpu(from: Long, to: Long) { if (from < 0 || to < 0) cpuNs.set(Long.MIN_VALUE) else cpuNs.addAndGet(to - from) }
+        /** The media this calculation uses, held until it ends: elsewhere they are held weakly, and one dropped mid-way is built again with empty tables. */
+        val held = HashSet<Medium>()
     }
     private val timing = ThreadLocal<Timing?>()
 
@@ -780,8 +786,12 @@ class ROYSPACalculator @JvmOverloads constructor(
         if (floors.size == profile.points.size) floorM = min(if (ho < 0) floorM else Double.POSITIVE_INFINITY, floors.min())
         val nearDist = if (floors.isNotEmpty()) (if (nearM != null && nearM.isFinite()) nearM else 1000.0) else 0.0
         val R = earthRadius * 1000
-        val provided = atmosphereFor(date, event, geo, ho)
+        val spec = checkedAir(date, event, geo)
+        // built again from the same air (the same answers) by the cached thresholds if the GC dropped it
+        val remake = { if (spec != null) Refraction.atmosphereFromSpec(ho, spec, seaSurfaceLayer, humidity, geo.latitude) else Refraction.atmosphereFromSpec(ho, null) }
+        val provided = if (spec != null) remake() else null
         val atm = provided ?: Refraction.atmosphereFromSpec(ho, null)
+        timing.get()?.held?.add(atm)
         // Without a provider, match the default sunrise model: the ISA trace scaled so that the sea-level horizon
         // refraction equals getRefraction(), as Sweer's ratio is
         val scale = if (provided != null) 1.0 else {
@@ -794,7 +804,7 @@ class ROYSPACalculator @JvmOverloads constructor(
         val log = timing.get()
         synchronized(byProfile) { byProfile[key] }?.let { log?.let { l -> l.cached++ }; return it }
         // the tracing is timed where it is done (computeThresholds's traced), as the thresholds are read
-        val th = computeThresholds(profile, atm, ho, floorM, R, scale, base, nearDist)
+        val th = computeThresholds(profile, atm, remake, ho, floorM, R, scale, base, nearDist)
         log?.let { it.computed++ }
         synchronized(byProfile) { byProfile[key] = th }
         return th
@@ -904,7 +914,15 @@ class ROYSPACalculator @JvmOverloads constructor(
      * the profile's order) at a time, on the calling thread, each run with its own ridge hint. [base]: the surface rays come down to
      * within [nearM] of the eye.
      */
-    private fun computeThresholds(profile: HorizonProfile, atm: Medium, ho: Double, floorM: Double, R: Double, scale: Double, base: Double = floorM, nearM: Double = 0.0): Thresholds {
+    private fun computeThresholds(profile: HorizonProfile, atm: Medium, remake: () -> Medium, ho: Double, floorM: Double, R: Double, scale: Double, base: Double = floorM, nearM: Double = 0.0): Thresholds {
+        // The thresholds are cached and trace their points lazily (as they are read), so these closures outlive this call. They hold
+        // the medium (a megabyte or more, with its siblings' copies for the other cores) only weakly, as PathAir.media does, and
+        // get it again (PathAir's recent ones, else built again) if the GC dropped it: held strongly, the cache's thresholds kept
+        // every one and the app ran out of memory.
+        // A 1D air (no path) is small and kept, so a GC never has it rebuilt on every read; only a path medium (hasHeightAt) is weak.
+        val kept = if (atm.hasHeightAt) null else atm
+        val atmRef = java.lang.ref.WeakReference(atm)
+        fun air(): Medium = kept ?: atmRef.get() ?: remake()
         /** a floor's NearFloor: the base surface within nearM, where the floor is higher */
         fun nearFor(fl: Double): NearFloor? = if (nearM > 0 && fl > base) NearFloor(nearM, base) else null
         val near = nearFor(floorM)
@@ -914,7 +932,7 @@ class ROYSPACalculator @JvmOverloads constructor(
         /** the water (or level ground) horizon over a floor, per floor height; each is traced when a point over it is */
         val seaAlts = HashMap<Double, Double>()
         seaAlts[floorM] = seaAlt
-        fun seaAltOver(fl: Double): Double = seaAlts.getOrPut(fl) { timing.get()?.let { it.rays++ }; atm.seaHorizon(ho, R, fl, nearFor(fl)) }
+        fun seaAltOver(fl: Double): Double = seaAlts.getOrPut(fl) { timing.get()?.let { it.rays++ }; air().seaHorizon(ho, R, fl, nearFor(fl)) }
         val points = profile.points
         val n = points.size
         require(n >= 2) { "Horizon profile needs at least two points" }
@@ -936,8 +954,8 @@ class ROYSPACalculator @JvmOverloads constructor(
                     is DemHorizonPoint -> {
                         val fl = floorOf(p)
                         sea = seaAltOver(fl)
-                        fun elevation(hm: Double, dm: Double, main: Boolean = false) = if (terrainRays) Refraction.terrainElevation(atm, ho, hm, dm, R, fl, terrainImages, nearFor(fl), if (main) hint else null)
-                        else Refraction.geometricElevation(ho, hm, dm, R) + Refraction.terrestrialRefraction(atm, ho, hm, kotlin.math.hypot(dm, (R + hm) * cos(dm / R) - (R + ho)))
+                        fun elevation(hm: Double, dm: Double, main: Boolean = false) = if (terrainRays) Refraction.terrainElevation(air(), ho, hm, dm, R, fl, terrainImages, nearFor(fl), if (main) hint else null)
+                        else Refraction.geometricElevation(ho, hm, dm, R) + Refraction.terrestrialRefraction(air(), ho, hm, kotlin.math.hypot(dm, (R + hm) * cos(dm / R) - (R + ho)))
                         timing.get()?.let { it.rays += 1 + p.alternates.size }
                         var e = elevation(p.heightM, p.distanceKm * 1000, true)
                         for (alt in p.alternates) e = max(e, elevation(alt[1], alt[0] * 1000))
@@ -963,7 +981,7 @@ class ROYSPACalculator @JvmOverloads constructor(
             var tb = table
             if (tb == null || app > tableTop) {
                 tableTop = max(app, tableTop) + 1
-                tb = traced { refractionTable(atm, ho, R, seaAlt, tableTop, floorM, near) }
+                tb = traced { refractionTable(air(), ho, R, seaAlt, tableTop, floorM, near) }
                 table = tb
             }
             return tb
@@ -987,13 +1005,13 @@ class ROYSPACalculator @JvmOverloads constructor(
             else if (a >= A[N - 1]) i = N - 2
             else while (j - i > 1) { val k = (i + j) shr 1; if (A[k] <= a) i = k else j = k }
             i = min(i, N - 2)
-            if (tb.rough[i]) return scale * atm.refraction(ho, a, R, floorM, near)
+            if (tb.rough[i]) return scale * air().refraction(ho, a, R, floorM, near)
             val h = A[i + 1] - A[i]
             val t = (a - A[i]) / h
             val t2 = t * t
             val t3 = t2 * t
             val v = (2 * t3 - 3 * t2 + 1) * tab[i] + (t3 - 2 * t2 + t) * h * slope(i) + (-2 * t3 + 3 * t2) * tab[i + 1] + (t3 - t2) * h * slope(i + 1)
-            return scale * (if (v.isFinite()) v else atm.refraction(ho, a, R, floorM, near))
+            return scale * (if (v.isFinite()) v else air().refraction(ho, a, R, floorM, near))
         }
         val azimuthDeg = DoubleArray(n) { azOf(order[it]) }
         val thrAt: (Int) -> Double
@@ -1003,7 +1021,7 @@ class ROYSPACalculator @JvmOverloads constructor(
             // so every point is traced first, as before
             for (k in 0 until n) appAt(k)
             val maxApp = apps.max()
-            val tb = traced { refractionTable(atm, ho, R, seaAlt, maxApp, floorM, near) }
+            val tb = traced { refractionTable(air(), ho, R, seaAlt, maxApp, floorM, near) }
             table = tb
             tableTop = maxApp
             val A = tb.a

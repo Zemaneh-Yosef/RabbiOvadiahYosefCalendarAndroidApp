@@ -65,11 +65,12 @@ class PathAir(val path: List<PathProfile>, override val key: String? = null, val
     private var problemChecked = false
     private var problem: String? = null
     /**
-     * The built media, soft referenced: each holds about a megabyte of tables, and the calculators of older data (kept by
-     * RefractionSupport.calculatorFor) keep their PathAirs alive, so a phone left on for days ran out of memory. The GC drops
-     * them when memory runs low; they are built again if needed.
+     * The built media, weakly referenced: each holds a megabyte or more of tables (with its siblings' copies for the other
+     * cores), and the calculators of older data (kept by RefractionSupport.calculatorFor) keep their PathAirs alive. Only the
+     * last [RECENT_MEDIA] built or used are held (in [recent]); the rest go at the next GC and are built again if needed. Soft
+     * references, as before, let them fill the heap to its limit (~500 MB) before the GC let any go.
      */
-    internal val media = HashMap<String, java.lang.ref.SoftReference<Medium>>()
+    internal val media = HashMap<String, java.lang.ref.WeakReference<Medium>>()
 
     @Synchronized
     internal fun checkedProblem(): String? {
@@ -80,7 +81,13 @@ class PathAir(val path: List<PathProfile>, override val key: String? = null, val
         return problem
     }
 
-    private companion object { val NEXT_ID = AtomicInteger() }
+    internal companion object {
+        private val NEXT_ID = AtomicInteger()
+        /** Two threads trace (the visible sunrise's and the background's), one day's air each at a time; a few more for going back and forth. */
+        private const val RECENT_MEDIA = 6
+        private val recent = ROYSPACalculator.lru<Medium, Unit>(RECENT_MEDIA)
+        internal fun touch(m: Medium) = synchronized(recent) { recent[m] = Unit }
+    }
 }
 
 /** The actual air at sunrise / sunset for a date; null = no data for that event (the next provider or the default model). */
@@ -111,6 +118,15 @@ class NearFloor(val m: Double, val floorM: Double)
  * [Refraction.terrainElevation]; null before any. One per run of ridges traced in order, never shared between threads.
  */
 class RidgeHint { var corr: Double? = null }
+
+/**
+ * N - 1 and dN/dz at height z, written to out[0] and out[1]. A fun interface rather than a Kotlin function type, which on the
+ * JVM boxes every Double argument: this is called in the ray tracer's inner loop.
+ */
+internal fun interface ColumnFn { operator fun invoke(z: Double, out: DoubleArray) }
+
+/** The path field at height z and ground distance d (N - 1, dN/dz, dN/dd in out[0..2]); a fun interface, as [ColumnFn]. */
+internal fun interface FieldFn { operator fun invoke(z: Double, d: Double, out: DoubleArray) }
 
 /** The common interface over the 1D (spherically symmetric) atmosphere and the path atmosphere. */
 interface Medium {
@@ -234,7 +250,7 @@ object Refraction {
     fun standardPressure(heightM: Double) = 1013.25 * (1 - ISA_LAPSE * heightM / ISA_T0).pow(P_EXP)
 
     /** A spherically symmetric atmosphere: [both] writes N = n - 1 and dN/dh at height h. */
-    class Atmosphere internal constructor(val T0: Double, val P0: Double, val key: String, private val bothFn: (Double, DoubleArray) -> Unit) {
+    class Atmosphere internal constructor(val T0: Double, val P0: Double, val key: String, private val bothFn: ColumnFn) {
         fun both(h: Double, out: DoubleArray) = bothFn(h, out)
         fun nm1(h: Double): Double { val o = DoubleArray(2); bothFn(h, o); return o[0] }
         fun dndh(h: Double): Double { val o = DoubleArray(2); bothFn(h, o); return o[1] }
@@ -425,7 +441,7 @@ object Refraction {
     }
 
     /** Height at distM of the ray traced through a refractivity field (RK4); -Infinity if it comes down before it. */
-    internal fun rayHeightAt(field: (Double, Double, DoubleArray) -> Unit, ho: Double, aDeg: Double, R: Double, distM: Double, floorM: Double, near: NearFloor? = null): Double {
+    internal fun rayHeightAt(field: FieldFn, ho: Double, aDeg: Double, R: Double, distM: Double, floorM: Double, near: NearFloor? = null): Double {
         val F = DoubleArray(3)
         val D = DoubleArray(3)
         fun deriv(r: Double, th: Double, b: Double) {
@@ -601,19 +617,26 @@ object Refraction {
      * sunset, mostly never written. Height i is at pages[i >> COL_PAGE_BITS][2k] (N) and [2k + 1] (dN/dz), k = i % COL_PAGE.
      * Used under its path medium's lock (its methods are @Synchronized), so tmp and scratch are not shared between threads.
      */
-    internal class ColumnTable(val exact: (Double, DoubleArray) -> Unit) {
+    internal class ColumnTable(val exact: ColumnFn) {
         val size = COL_N1 + COL_N2 + 2
         private val pages = arrayOfNulls<DoubleArray>((size + COL_PAGE - 1) / COL_PAGE)
-        val filled = BooleanArray(size)
         private val tmp = DoubleArray(2)
         /** for the exact model's answers outside the table (no allocation in the ray tracer's inner loop) */
         val scratch = DoubleArray(2)
         fun fill(i: Int) {
             val z = if (i <= COL_N1) i * COL_D1 else COL_Z1 + (i - COL_N1) * COL_D2
             exact(z, tmp)
-            val page = pages[i shr COL_PAGE_BITS] ?: DoubleArray(2 * COL_PAGE).also { pages[i shr COL_PAGE_BITS] = it }
+            val page = pages[i shr COL_PAGE_BITS] ?: DoubleArray(2 * COL_PAGE) { Double.NaN }.also { pages[i shr COL_PAGE_BITS] = it }
             val k = (i and (COL_PAGE - 1)) shl 1
-            page[k] = tmp[0]; page[k + 1] = tmp[1]; filled[i] = true
+            page[k] = tmp[0]; page[k + 1] = tmp[1]
+        }
+        /**
+         * Whether height i is in the table: a page is NaN until written, rather than a flag per height (~4,500 per table, allocated
+         * whole). A height whose N is NaN is just worked out again each time, with the same answer.
+         */
+        fun has(i: Int): Boolean {
+            val page = pages[i shr COL_PAGE_BITS] ?: return false
+            return !page[(i and (COL_PAGE - 1)) shl 1].isNaN()
         }
         /** N at a filled height */
         fun n(i: Int) = pages[i shr COL_PAGE_BITS]!![(i and (COL_PAGE - 1)) shl 1]
@@ -627,8 +650,8 @@ object Refraction {
         val x = if (z < COL_Z1) z / COL_D1 else COL_N1 + (z - COL_Z1) / COL_D2
         val i = floor(x).toInt()
         if (i >= COL_N1 + COL_N2 + 1) { val v = t.scratch; t.exact(z, v); out[o] = v[0]; out[o + 1] = v[1]; return }
-        if (!t.filled[i]) t.fill(i)
-        if (!t.filled[i + 1]) t.fill(i + 1)
+        if (!t.has(i)) t.fill(i)
+        if (!t.has(i + 1)) t.fill(i + 1)
         val f = x - i
         val n0 = t.n(i); val d0 = t.d(i)
         out[o] = n0 + (t.n(i + 1) - n0) * f
@@ -685,7 +708,7 @@ object Refraction {
         val below = createAtmosphere(bottom.T - 273.15, exp(bottom.lp), bottom.z, eOf(bottom), latitudeDeg)
         val zs = DoubleArray(pts.size) { pts[it].z }
         val ptsArr = pts
-        val exact: (Double, DoubleArray) -> Unit = { z, out ->
+        val exact = ColumnFn { z, out ->
             when {
                 z >= top.z -> above.both(z, out)
                 z <= bottom.z -> below.both(z, out)
@@ -779,7 +802,7 @@ object Refraction {
             val rMax = R + COL_Z1 + (COL_N2 + 1) * COL_D2
             var i = COL_N1 + COL_N2 + 1
             while (i >= 0) {
-                if (!t.filled[i]) t.fill(i)
+                if (!t.has(i)) t.fill(i)
                 if (!(1 + t.n(i) + rMax * t.d(i) >= 0)) break
                 i--
             }
@@ -850,7 +873,7 @@ object Refraction {
 
         @Synchronized
         override fun heightAt(ho: Double, aDeg: Double, R: Double, distM: Double, floorM: Double, near: NearFloor?): Double =
-            rayHeightAt({ z, d, out -> fieldAt(z, d); out[0] = F[0]; out[1] = F[1]; out[2] = F[2] }, ho, aDeg, R, distM, floorM, near)
+            rayHeightAt(FieldFn { z, d, out -> fieldAt(z, d); out[0] = F[0]; out[1] = F[1]; out[2] = F[2] }, ho, aDeg, R, distM, floorM, near)
 
         @Synchronized
         override fun maxCurvature(zLo: Double, zHi: Double): Double {
@@ -999,8 +1022,8 @@ object Refraction {
             null -> mediumOf(createAtmosphere(ISA_T0 - 273.15, 1013.25, 0.0))
             is PathAir -> synchronized(spec) {
                 val cacheKey = "$surfaceLayer|$humidity|$latitudeDeg"
-                spec.media[cacheKey]?.get() ?: createPathAtmosphere(spec.path, spec.key, surfaceLayer, humidity, latitudeDeg)
-                    .also { spec.media[cacheKey] = java.lang.ref.SoftReference(it) }
+                (spec.media[cacheKey]?.get() ?: createPathAtmosphere(spec.path, spec.key, surfaceLayer, humidity, latitudeDeg)
+                    .also { spec.media[cacheKey] = java.lang.ref.WeakReference(it) }).also { PathAir.touch(it) }
             }
             is SurfaceAir -> {
                 val h = spec.heightM ?: heightM

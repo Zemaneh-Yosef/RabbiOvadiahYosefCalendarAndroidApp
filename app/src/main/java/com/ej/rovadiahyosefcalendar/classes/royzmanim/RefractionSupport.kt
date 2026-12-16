@@ -208,7 +208,9 @@ object RefractionSupport {
         }
         val calc = calculatorFor(data, geo)
         val compute = {
-            val ms = try { calc.getVisibleSunrise(date, geo, horizon, options) } catch (e: Exception) {
+            // another copy of the same data (a reload: another key here) may have queued this day too and just finished it
+            val done = VisibleSunriseStore.get(storeKey)?.takeIf { it.first == fingerprint }?.second
+            val ms = done ?: try { calc.getVisibleSunrise(date, geo, horizon, options) } catch (e: Exception) {
                 Log.e(TAG, "Visible sunrise failed", e)
                 RefractionStatus.computeFailed(geo.latitude, geo.longitude)// the screens tell the user (the sea-level sunrise is shown)
                 Double.NaN
