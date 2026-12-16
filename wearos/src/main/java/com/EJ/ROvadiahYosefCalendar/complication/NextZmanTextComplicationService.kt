@@ -9,29 +9,29 @@ import androidx.wear.watchface.complications.data.LongTextComplicationData
 import androidx.wear.watchface.complications.data.MonochromaticImage
 import androidx.wear.watchface.complications.data.PlainComplicationText
 import androidx.wear.watchface.complications.data.ShortTextComplicationData
+import androidx.wear.watchface.complications.datasource.ComplicationDataTimeline
 import androidx.wear.watchface.complications.datasource.ComplicationRequest
 import com.EJ.ROvadiahYosefCalendar.R
 import com.EJ.ROvadiahYosefCalendar.classes.Utils
+import com.EJ.ROvadiahYosefCalendar.classes.ZmanListEntry
 import com.EJ.ROvadiahYosefCalendar.presentation.MainActivity
 
 class NextZmanTextComplicationService : BaseZmanComplicationService() {
 
     override fun getPreviewData(type: ComplicationType): ComplicationData? =
+        build(type, getUpcomingZmanim(applicationContext).firstOrNull())
+
+    override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationDataTimeline? =
+        timelineOf(getUpcomingZmanim(applicationContext)) { zman, _ -> build(request.complicationType, zman) }
+
+    private fun build(type: ComplicationType, zman: ZmanListEntry?): ComplicationData? =
         when (type) {
-            ComplicationType.LONG_TEXT  -> buildLongTextData()
-            ComplicationType.SHORT_TEXT -> buildShortTextData()
+            ComplicationType.LONG_TEXT  -> buildLongTextData(zman)
+            ComplicationType.SHORT_TEXT -> buildShortTextData(zman)
             else -> null
         }
 
-    override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? =
-        when (request.complicationType) {
-            ComplicationType.LONG_TEXT  -> buildLongTextData()
-            ComplicationType.SHORT_TEXT -> buildShortTextData()
-            else -> null
-        }
-
-    private fun buildLongTextData(): LongTextComplicationData {
-        val zman = getNextUpcomingZman(applicationContext)
+    private fun buildLongTextData(zman: ZmanListEntry?): LongTextComplicationData {
         val timeStr = zman?.let { Utils.formatZmanTimeWithoutSeconds(baseContext, it) } ?: ""
         val zmanName = zman?.title ?: ""
 
@@ -59,8 +59,7 @@ class NextZmanTextComplicationService : BaseZmanComplicationService() {
             .build()
     }
 
-    private fun buildShortTextData(): ShortTextComplicationData {
-        val zman = getNextUpcomingZman(applicationContext)
+    private fun buildShortTextData(zman: ZmanListEntry?): ShortTextComplicationData {
         val timeStr = zman?.let { Utils.formatZmanTimeWithoutSeconds(baseContext, it) } ?: ""
         val shortName = zman?.let { shortenTitle(it.title) } ?: ""
 

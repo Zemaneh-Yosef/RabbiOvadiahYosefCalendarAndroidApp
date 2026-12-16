@@ -343,6 +343,36 @@ public class ZmanimFactory {
     public static ZmanListEntry[] getPreviousAndNextZman(LocalDate mCurrentDateShown, ROZmanimCalendar roZmanimCalendar, JewishDateInfo mJewishDateInfo, SharedPreferences mSharedPreferences) {
         ZmanListEntry theZman = null;
         ZmanListEntry previous = null;
+        List<ZmanListEntry> zmanim = zmanimFromYesterdayToTomorrow(mCurrentDateShown, roZmanimCalendar, mJewishDateInfo, mSharedPreferences);
+        //find the next upcoming zman that is after the current time and before all the other zmanim
+        Instant now = Instant.now();
+        for (ZmanListEntry zmanListEntry: zmanim) {
+            if (zmanListEntry.getZman() != null && zmanListEntry.getZman().isAfter(now) && (theZman == null || zmanListEntry.getZman().isBefore(theZman.getZman()))) {
+                theZman = zmanListEntry;
+            }
+            if (zmanListEntry.getZman() != null && !zmanListEntry.getZman().isAfter(now) && (previous == null || zmanListEntry.getZman().isAfter(previous.getZman()))) {
+                previous = zmanListEntry;
+            }
+        }
+        return new ZmanListEntry[]{previous, theZman};
+    }
+
+    /**
+     * Every zman still to come today and tomorrow, soonest first, so a complication can switch from one to the next on its own.
+     */
+    public static List<ZmanListEntry> getUpcomingZmanim(LocalDate mCurrentDateShown, ROZmanimCalendar roZmanimCalendar, JewishDateInfo mJewishDateInfo, SharedPreferences mSharedPreferences) {
+        Instant now = Instant.now();
+        List<ZmanListEntry> upcoming = new ArrayList<>();
+        for (ZmanListEntry zmanListEntry : zmanimFromYesterdayToTomorrow(mCurrentDateShown, roZmanimCalendar, mJewishDateInfo, mSharedPreferences)) {
+            if (zmanListEntry.getZman() != null && zmanListEntry.getZman().isAfter(now)) {
+                upcoming.add(zmanListEntry);
+            }
+        }
+        upcoming.sort((a, b) -> a.getZman().compareTo(b.getZman()));
+        return upcoming;
+    }
+
+    private static List<ZmanListEntry> zmanimFromYesterdayToTomorrow(LocalDate mCurrentDateShown, ROZmanimCalendar roZmanimCalendar, JewishDateInfo mJewishDateInfo, SharedPreferences mSharedPreferences) {
         List<ZmanListEntry> zmanim = new ArrayList<>();
         LocalDate today = LocalDate.now();
         ROZmanimCalendar mROZmanimCalendar = roZmanimCalendar.getCopy();
@@ -365,16 +395,6 @@ public class ZmanimFactory {
 
         mROZmanimCalendar.setLocalDate(mCurrentDateShown);
         mJewishDateInfo.setLocalDate(mCurrentDateShown);//reset
-        //find the next upcoming zman that is after the current time and before all the other zmanim
-        Instant now = Instant.now();
-        for (ZmanListEntry zmanListEntry: zmanim) {
-            if (zmanListEntry.getZman() != null && zmanListEntry.getZman().isAfter(now) && (theZman == null || zmanListEntry.getZman().isBefore(theZman.getZman()))) {
-                theZman = zmanListEntry;
-            }
-            if (zmanListEntry.getZman() != null && !zmanListEntry.getZman().isAfter(now) && (previous == null || zmanListEntry.getZman().isAfter(previous.getZman()))) {
-                previous = zmanListEntry;
-            }
-        }
-        return new ZmanListEntry[]{previous, theZman};
+        return zmanim;
     }
 }

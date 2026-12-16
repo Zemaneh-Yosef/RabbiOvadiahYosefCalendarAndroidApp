@@ -40,8 +40,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.ExperimentalMaterialApi
-import androidx.compose.material.Icon
-import androidx.compose.material.IconButton
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.pullrefresh.PullRefreshIndicator
@@ -67,7 +65,6 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -83,14 +80,18 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.wear.compose.foundation.lazy.AutoCenteringParams
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.ScalingLazyListState
-import androidx.wear.compose.material.MaterialTheme
-import androidx.wear.compose.material.PositionIndicator
-import androidx.wear.compose.material.Scaffold
-import androidx.wear.compose.material.Switch
-import androidx.wear.compose.material.Text
-import androidx.wear.compose.material.TimeText
-import androidx.wear.compose.material.ToggleChip
-import androidx.wear.compose.material.curvedText
+import androidx.wear.compose.material3.AppScaffold
+import androidx.wear.compose.material3.FilledIconButton
+import androidx.wear.compose.material3.Icon
+import androidx.wear.compose.material3.IconButtonDefaults
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ScreenScaffold
+import androidx.wear.compose.material3.ScrollIndicator
+import androidx.wear.compose.material3.SwitchButton
+import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.TimeText
+import androidx.wear.compose.material3.timeTextCurvedText
+import androidx.wear.compose.material3.timeTextSeparator
 import androidx.wear.remote.interactions.RemoteActivityHelper
 import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
 import com.EJ.ROvadiahYosefCalendar.R
@@ -152,6 +153,19 @@ class MainActivity : ComponentActivity() {
         private const val LOCATION_PERMISSION_REQUEST = 2
         @JvmField
         var SHARED_PREF: String = "MyWatchPrefsFile"
+
+        @JvmStatic
+        fun refreshAllComplications(context: Context) {
+            listOf(
+                NextZmanComplicationService::class.java,
+                NextZmanTextComplicationService::class.java,
+                MainComplicationService::class.java
+            ).forEach { serviceClass ->
+                ComplicationDataSourceUpdateRequester
+                    .create(context, ComponentName(context, serviceClass))
+                    .requestUpdateAll()
+            }
+        }
 
         @JvmField
         var sCurrentLocationName: String = ""
@@ -262,7 +276,7 @@ class MainActivity : ComponentActivity() {
 
         updateAppContents()
 
-        refreshAllComplications()
+        refreshAllComplications(this)
 
         // To test JSON object transfer, uncomment:
 
@@ -407,21 +421,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
             return false
-        }
-    }
-
-    private fun refreshAllComplications() {
-        listOf(
-            NextZmanComplicationService::class.java,
-            NextZmanTextComplicationService::class.java,
-            MainComplicationService::class.java
-        ).forEach { serviceClass ->
-            ComplicationDataSourceUpdateRequester
-                .create(
-                    this,
-                    ComponentName(this, serviceClass)
-                )
-                .requestUpdateAll()
         }
     }
 
@@ -1220,7 +1219,6 @@ class MainActivity : ComponentActivity() {
         val scalingLazyListState = remember { ScalingLazyListState(initialCenterItemIndex = nextUpcomingZmanIndex) }
         LaunchedEffect(version) { if (version > 1) scalingLazyListState.scrollToItem(nextUpcomingZmanIndex) }
         val drag = remember(version) { mutableFloatStateOf(1.0f) }
-        val height = remember { mutableIntStateOf(1) }
         val focusRequester = remember { FocusRequester() }
         val coroutineScope = rememberCoroutineScope()
         // made again with each list's drag (each new list starts large): kept from the first list, scrolling shrank that one's
@@ -1241,27 +1239,13 @@ class MainActivity : ComponentActivity() {
             }
         }
         RabbiOvadiahYosefCalendarTheme {
-            Scaffold(
-                timeText = { TimeText(
-                    endLinearContent = { Text(text = "זמני יוסף") },
-                    endCurvedContent = { curvedText(text = "זמני יוסף")} ) },
-                modifier = Modifier.onGloballyPositioned { height.intValue = it.size.height },
-                positionIndicator = {
-                    // Hack to ALWAYS show the scrollbars...Google happy now
-                    PositionIndicator(
-                        state = AlwaysShowScrollBarScalingLazyColumnStateAdapter(
-                            state = scalingLazyListState,
-                            viewportHeightPx = height,
-                        ),
-                        //region Original values from PositionIndicator
-                        indicatorHeight = 50.dp,
-                        indicatorWidth = 4.dp,
-                        paddingHorizontal = 5.dp,
-                        reverseDirection = false,
-                        //endregion
-                    )
-                }
-            ) {
+          AppScaffold(timeText = { TimeText { time ->
+              timeTextCurvedText(time)
+              timeTextSeparator()
+              timeTextCurvedText("זמני יוסף")
+          } }) {
+            // the scaffold's own indicator hides when the list rests; drawn here it always shows, as Google asks
+            ScreenScaffold(scrollState = scalingLazyListState, scrollIndicator = null) { _ ->
                 var swipedRight = false
                 Box(modifier = Modifier
                     .pullRefresh(pullRefreshState)
@@ -1291,7 +1275,7 @@ class MainActivity : ComponentActivity() {
                     }
                     ScalingLazyColumn(
                         modifier = Modifier
-                            .background(MaterialTheme.colors.background)
+                            .background(MaterialTheme.colorScheme.background)
                             .nestedScroll(nestedScrollConnection)
                             .onRotaryScrollEvent {
                                 coroutineScope.launch {
@@ -1369,16 +1353,16 @@ class MainActivity : ComponentActivity() {
                                         DarkChip(text = zmanimList[index].title, upcoming = index == 1, drag = if (index == 1) 2f else 1f, onClick = {if (index == 1) showDatePickerDialog() }, isEnabled = index == 1)
 
                                         if (index == zmanimList.size - 1) {
-                                            ToggleChip(
+                                            SwitchButton(
                                                 label = { Text(stringResource(R.string.use_alarm_clock_for_zemanim_notifications), maxLines = 3, overflow = TextOverflow.Ellipsis) },
                                                 checked = isAlarmMode, // Use the state variable here
-                                                toggleControl = { Switch(checked = isAlarmMode) },
                                                 onCheckedChange = { newValue ->
                                                     isAlarmMode = newValue // Update the state to trigger recomposition
                                                     sharedPref.edit { putBoolean("zmanim_alarm_mode", newValue) }
                                                 },
+                                                modifier = Modifier.fillMaxWidth()
                                             )
-                                            RedChipWithWhiteX("", onRemove = { finish() })
+                                            CloseButton(onClose = { finish() })
                                         }
                                     }
                                 }
@@ -1387,7 +1371,9 @@ class MainActivity : ComponentActivity() {
                     }
                     PullRefreshIndicator(refreshing, pullRefreshState, Modifier.align(Alignment.TopCenter))
                 }
+                ScrollIndicator(scalingLazyListState, Modifier.align(Alignment.CenterEnd))
             }
+          }
         }
     }
 
@@ -1415,44 +1401,19 @@ class MainActivity : ComponentActivity() {
                 text = text,
                 textAlign = TextAlign.Center,
                 textDecoration = if (isUnderlined) TextDecoration.Underline else TextDecoration.None,
-                color = if (isBlueText) Color(0xFF1A73E8) else MaterialTheme.colors.primary
+                color = if (isBlueText) Color(0xFF1A73E8) else MaterialTheme.colorScheme.primary
             )
         }
     }
 
     @Composable
-    fun RedChipWithWhiteX(text: String, onRemove: () -> Unit) {
-        Box(modifier = Modifier.padding(8.dp)) {
-            Box(
-                modifier = Modifier
-                    .background(Color.Red, CircleShape)
-                    .padding(8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(
-                    modifier = Modifier
-                        .padding(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = text,
-                        color = Color.White,
-                        style = MaterialTheme.typography.body2
-                    )
-
-                    IconButton(
-                        onClick = { onRemove() },
-                        modifier = Modifier.size(24.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Clear,
-                            contentDescription = null,
-                            tint = Color.White
-                        )
-                    }
-                }
-            }
+    fun CloseButton(onClose: () -> Unit) {
+        FilledIconButton(
+            onClick = onClose,
+            modifier = Modifier.padding(8.dp),
+            colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.Red, contentColor = Color.White)
+        ) {
+            Icon(imageVector = Icons.Default.Clear, contentDescription = null)
         }
     }
 
