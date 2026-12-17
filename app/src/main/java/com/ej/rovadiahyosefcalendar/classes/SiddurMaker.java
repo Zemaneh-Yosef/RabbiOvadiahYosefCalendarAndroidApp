@@ -3316,7 +3316,7 @@ public class SiddurMaker {
 		if (curTefila == TefilotForAmidah.MINHA && jewishDateInfo.getJewishCalendar().isRegularTaanis()) {
 			addToSiddurHighlighted(lineBreak);
 			addToSiddurHighlighted(
-					(isHebrew ? "בחזרת הש\"ץ בתענית ציבור כשמתפללים מנחה קטנה תוך חצי שעה סמוך לשקיעה, אומרים ברכת כהנים:" : "\u200F\u2066On a fast day, when Mincha is being said around 30 minutes before sunset, we say Birkat Kohanim. If there is more than one cohen, the Shaliach Tzibur calls out\u2069") + "\n\n" +
+					(isHebrew ? "בחזרת הש\"ץ בתענית ציבור כשמתפללים מנחה קטנה תוך חצי שעה סמוך לשקיעה, אומרים ברכת כהנים. אם יש יותר מכהן אחד קורא להם הש\"ץ:" : "\u200F\u2066On a fast day, when Mincha is being said around 30 minutes before sunset, we say Birkat Kohanim. If there is more than one cohen, the Shaliach Tzibur calls out\u2069") + "\n\n" +
                             "כֹּהֲנִים:\n\nהכהנים מברכים:" + "\n\n" +
 				birkatKohanim);
 			addToSiddurHighlighted(lineBreak);
