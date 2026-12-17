@@ -344,8 +344,8 @@ public class MainFragmentManagerActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (sViewPager.getCurrentItem() == 0 || sViewPager.getCurrentItem() == 2) {
-                    sViewPager.setCurrentItem(1);
+                if (mViewPager.getCurrentItem() == 0 || mViewPager.getCurrentItem() == 2) {// not sViewPager: onDestroy nulls it
+                    mViewPager.setCurrentItem(1);
                     return;
                 }
                 if (!mBackHasBeenPressed) {

@@ -929,6 +929,12 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
             sSharedPreferences.edit().putString("debugNotifs", sSharedPreferences.getString("debugNotifs", "") + "Geolocation for notifications = " + sROZmanimCalendar.getGeoLocation().toString() + "\n\n").apply();
         }
         ROZmanimCalendar roZmanimCalendar = sROZmanimCalendar.getCopy();
+        Context context = mContext.getApplicationContext();
+        // the sunrise with the base level ray-traces for up to a second: on the main thread that was an ANR
+        BACKGROUND_EXECUTOR.execute(() -> setAllNotifications(context, roZmanimCalendar));
+    }
+
+    private static void setAllNotifications(Context mContext, ROZmanimCalendar roZmanimCalendar) {
         roZmanimCalendar.setLocalDate(LocalDate.now()); // do this in order to always set the notifications on the current date
         ROZmanimCalendar tomorrow = roZmanimCalendar.getCopy();
         tomorrow.setLocalDate(tomorrow.getLocalDate().plusDays(1));
