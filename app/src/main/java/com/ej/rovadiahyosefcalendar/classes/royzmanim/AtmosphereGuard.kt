@@ -2,7 +2,6 @@ package com.ej.rovadiahyosefcalendar.classes.royzmanim
 
 import android.util.Log
 import com.kosherjava.zmanim.util.GeoLocation
-import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
 import java.util.Collections
@@ -189,14 +188,14 @@ object AtmosphereGuard {
             "$here C at ${h.toInt()} m, outside this place's climate (${range[0].toInt()}..${range[1].toInt()} C)" else null
     }
 
-    private val checkedHorizons = java.util.WeakHashMap<JSONObject, MutableMap<String, String?>>()
+    private val checkedHorizons = java.util.WeakHashMap<HorizonClient.RawHorizon, MutableMap<String, String?>>()
 
     /**
-     * Why a horizon set from the server (its JSON, as [HorizonClient] downloads and [RefractionRepository] stores it) cannot be
-     * this location's terrain, or null if it can (see the header). Checked once per set and location.
+     * Why a horizon set from the server (as [HorizonClient] downloads and [RefractionRepository] stores it) cannot be this location's
+     * terrain, or null if it can (see the header). Checked once per set and location.
      */
     @JvmStatic
-    fun horizonProblem(set: JSONObject?, lat: Double, lon: Double): String? {
+    fun horizonProblem(set: HorizonClient.RawHorizon?, lat: Double, lon: Double): String? {
         if (set == null) return "not a horizon"
         val key = "$lat,$lon"
         synchronized(checkedHorizons) { checkedHorizons[set]?.let { if (it.containsKey(key)) return it[key] } }
@@ -205,17 +204,23 @@ object AtmosphereGuard {
         return r
     }
 
+    /** [horizonProblem] for a set's JSON. */
+    @JvmStatic
+    fun horizonProblem(set: JSONObject?, lat: Double, lon: Double): String? =
+        horizonProblem(set?.let { HorizonClient.read(java.io.StringReader(it.toString())) }, lat, lon)
+
     private fun num(o: JSONObject?, k: String): Double? = if (o == null || !o.has(k) || o.isNull(k)) null else o.optDouble(k, Double.NaN)
 
-    private fun num2(a: JSONArray, i: Int): Double? = if (i >= a.length() || a.isNull(i)) null else a.optDouble(i, Double.NaN)
+    /** A value as read (NaN: missing, null or not a number) as null. */
+    private fun n(v: Double): Double? = v.takeIf { !it.isNaN() }
 
-    private fun checkHorizon(set: JSONObject, lat: Double, lon: Double): String? {
-        val points = set.optJSONArray("points")
-        if (points == null || points.length() == 0) return "no points"
+    private fun checkHorizon(set: HorizonClient.RawHorizon, lat: Double, lon: Double): String? {
+        val points = set.points
+        if (points.isNullOrEmpty()) return "no points"
         val placeDeg = HORIZON_PLACE_KM / KM_PER_DEG
         // in an area: the location inside its box, the points too (the vantage grid, 100 m, may reach a little past it);
         // elsewhere the points around the location
-        val area = set.optJSONObject("area")
+        val area = set.meta.optJSONObject("area")
         val b = area?.optJSONArray("bbox")
         val box = if (b != null && b.length() == 4 && (0 until 4).all { b.optDouble(it, Double.NaN).isFinite() }) DoubleArray(4) { b.getDouble(it) } else null
         fun inBox(la: Double, lo: Double): Boolean {
@@ -226,10 +231,10 @@ object AtmosphereGuard {
         if (box != null && !inBox(lat, lon))
             return "area ${area?.optString("name", area.optString("id", ""))} [${box.joinToString(",")}] does not contain $lat, $lon"
         val eyeRange = doubleArrayOf(GROUND_M[0], GROUND_M[1] + OBSERVER_ABOVE_GROUND_M)
-        for (i in 0 until points.length()) {
-            val p = points.optJSONObject(i) ?: return "observer $i"
-            val pLat = num(p, "lat")
-            val pLon = num(p, "lon")
+        for (i in points.indices) {
+            val p = points[i] ?: return "observer $i"
+            val pLat = n(p.lat)
+            val pLon = n(p.lon)
             if (!within(pLat, doubleArrayOf(-90.0, 90.0)) || !within(pLon, doubleArrayOf(-180.0, 180.0))) return "observer at $pLat, $pLon"
             if (box != null) {
                 if (!inBox(pLat!!, pLon!!)) return "observer at $pLat, $pLon, outside its area"
@@ -238,34 +243,33 @@ object AtmosphereGuard {
                 val dx = (((pLon!! - lon) % 360 + 540) % 360 - 180) * cos(Math.toRadians(lat))
                 if (hypot(dx, dy) > placeDeg) return "observer at $pLat, $pLon, more than $HORIZON_PLACE_KM km from $lat, $lon"
             }
-            val height = num(p, "height")
-            val ground = num(p, "ground") ?: height
+            val height = n(p.height)
+            val ground = n(p.ground) ?: height
             if (!within(ground, GROUND_M)) return "ground $ground m at $pLat, $pLon"
             if (!within(height, eyeRange)) return "observer $height m at $pLat, $pLon"
-            for (event in arrayOf("sunrise", "sunset")) {
-                if (!p.has(event) || p.isNull(event)) continue
-                val entries = p.optJSONArray(event) ?: return "$event horizon at $pLat, $pLon"
-                for (k in 0 until entries.length()) {
-                    val e = entries.optJSONObject(k) ?: return "$event horizon entry $k"
-                    val az = num(e, "azimuthDeg")
+            for ((event, profile) in arrayOf("sunrise" to p.sunrise, "sunset" to p.sunset)) {
+                if (profile == null) continue
+                val entries = profile.entries ?: return "$event horizon at $pLat, $pLon"
+                for (k in entries.indices) {
+                    val e = entries[k] ?: return "$event horizon entry $k"
+                    val az = n(e.azimuthDeg)
                     if (!within(az, doubleArrayOf(-360.0, 720.0))) return "$event azimuth $az"
                     // a measured horizon (an apparent angle) instead of terrain
-                    if (!e.has("distanceKm") && e.has("elevationDeg")) {
-                        val el = num(e, "elevationDeg")
+                    if (!e.hasDistance && e.hasElevation) {
+                        val el = n(e.elevationDeg)
                         if (!within(el, doubleArrayOf(-90.0, HORIZON_MAX_DEG))) return "$event horizon $el deg at $az"
                         continue
                     }
-                    val alts = e.optJSONArray("alternates")
-                    val floor = num(e, "floorM")
-                    val why = terrainPointProblem(height!!, num(e, "distanceKm"), num(e, "heightM"))
-                        ?: alts?.let { a -> (0 until a.length()).firstNotNullOfOrNull { j -> a.optJSONArray(j)?.let { terrainPointProblem(height, num2(it, 0), num2(it, 1)) } } }
-                        ?: (if (e.has("floorM") && !e.isNull("floorM") && !within(floor, GROUND_M)) "floor $floor m" else null)
+                    val floor = n(e.floorM)
+                    val why = terrainPointProblem(height!!, n(e.distanceKm), n(e.heightM))
+                        ?: e.alternates?.firstNotNullOfOrNull { a -> a?.let { terrainPointProblem(height, n(it[0]), n(it[1])) } }
+                        ?: (if (floor != null && !within(floor, GROUND_M)) "floor $floor m" else null)
                     if (why != null) return "$event horizon at $az deg from $pLat, $pLon: $why"
                 }
             }
         }
         // the composite moon horizon: each direction seen from its own spot's eye (observerM)
-        val moon = set.optJSONObject("moon")
+        val moon = set.meta.optJSONObject("moon")
         for (event in arrayOf("moonrise", "moonset")) {
             val entries = moon?.optJSONArray(event) ?: continue
             for (k in 0 until entries.length()) {

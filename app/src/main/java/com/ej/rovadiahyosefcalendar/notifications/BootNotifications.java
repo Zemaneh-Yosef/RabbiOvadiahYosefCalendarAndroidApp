@@ -14,6 +14,8 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 
 import androidx.core.app.ActivityCompat;
 import androidx.preference.PreferenceManager;
@@ -67,6 +69,18 @@ public class BootNotifications extends BroadcastReceiver {
                 if (!geoLocation.equals(new GeoLocation())) {
                     setDailyNotifications(context, new ROZmanimCalendar(geoLocation));
                     finishBroadcast();
+                } else {
+                    // The system can drop the location request without ever calling back (e.g. when the app was just force stopped),
+                    // and the broadcast must finish within 60 s. Its own timeout is 30 s, so after 35 s use the last known location.
+                    new Handler(Looper.getMainLooper()).postDelayed(() -> new Thread(() -> {
+                        if (mGotLocation.compareAndSet(false, true)) {
+                            try {
+                                setDailyNotifications(context, new ROZmanimCalendar(mLocationResolver.getLastKnownGeoLocation()));
+                            } finally {
+                                finishBroadcast();
+                            }
+                        }
+                    }).start(), 35_000);
                 }
             } else {
                 setDailyNotifications(context, new ROZmanimCalendar(mLocationResolver.getRealtimeNotificationData(null, false)));

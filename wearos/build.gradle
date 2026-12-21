@@ -25,6 +25,9 @@ android {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             shrinkResources true
+            ndk {
+                debugSymbolLevel 'FULL'
+            }
         }
         // A release-speed build for testing with the phone's debug build: the phone sends the watch its times only between apps
         // with the same ID and signing key, so this one takes the phone debug build's ID and the debug key.

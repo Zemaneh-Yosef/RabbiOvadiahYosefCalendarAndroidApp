@@ -372,11 +372,13 @@ object RefractionRepository {
 
     private fun readJson(f: File?): JSONObject? = try { if (f != null && f.isFile) JSONObject(f.readText()) else null } catch (e: Exception) { null }
 
-    private fun writeJson(id: String?, f: File?, j: JSONObject) {
+    private fun writeJson(id: String?, f: File?, j: JSONObject) = writeText(id, f) { it.write(j.toString()) }
+
+    private fun writeText(id: String?, f: File?, write: (java.io.Writer) -> Unit) {
         if (f == null) return
         try {
             val tmp = File(f.parentFile, f.name + ".tmp")
-            tmp.writeText(j.toString())
+            tmp.bufferedWriter().use(write)
             tmp.renameTo(f)
             if (id != null) prune(id)
         } catch (e: Exception) {
@@ -596,7 +598,7 @@ object RefractionRepository {
     private class HorizonRefusedException : java.io.IOException("refused (not this place's terrain)")
 
     /** The horizon if it can be this location's terrain ([AtmosphereGuard.horizonProblem]), else null, reported once. */
-    private fun guardHorizon(horizon: JSONObject?, lat: Double, lon: Double, source: String): JSONObject? {
+    private fun guardHorizon(horizon: HorizonClient.RawHorizon?, lat: Double, lon: Double, source: String): HorizonClient.RawHorizon? {
         if (horizon == null) return null
         val why = AtmosphereGuard.horizonProblem(horizon, lat, lon) ?: return horizon
         AtmosphereGuard.report("$source: $why", "terrain horizon")
@@ -659,14 +661,14 @@ object RefractionRepository {
             readInBackground(rawLat, rawLon, p.key)
             return null
         }
-        val stat = readJson(fileFor(p.horizon.id, Kind.HORIZON.file))
+        val stat = HorizonClient.readStored(fileFor(p.horizon.id, Kind.HORIZON.file))
         val fc = readJson(fileFor(p.forecast.id, Kind.FORECAST.file))?.takeIf { DataEnvironment.now() - it.optLong("fetchedAt") <= FORECAST_MAX_AGE_MS }
         val haze = hazeFromStored(readJson(fileFor(p.haze.id, Kind.HAZE.file)), readSky(p.sky.id))
         val normals = readNormals(p.normals.id)
         if (stat == null && fc == null && haze == null && normals == null) return null
         readClimateEnvelope(rawLat, rawLon)// for the guardrails, before the provider is used
         // a damaged stored horizon, or another place's (AtmosphereGuard), is not used: downloaded again
-        val horizon = guardHorizon(stat?.optJSONObject("horizon"), rawLat, rawLon, "stored horizon")?.let { try { HorizonClient.ServerHorizon(it) } catch (e: Exception) { null } }
+        val horizon = guardHorizon(stat?.first, rawLat, rawLon, "stored horizon")?.let { try { HorizonClient.ServerHorizon(it) } catch (e: Exception) { null } }
         val provider = Refraction.chainProviders(fc?.optJSONObject("table")?.let { providerFromSnapshot(it) }, normals?.provider())
         val data = RefractionData(provider, horizon?.set, horizon?.areaName, normals, haze, fc?.optLong("fetchedAt"), true, emptyList(),
             forecastHasHumidity = fc?.optBoolean("humidity") == true)
@@ -754,7 +756,7 @@ object RefractionRepository {
         val useTerrain = RefractionSupport.terrain
         val useHaze = RefractionSupport.hazeTzet
         val useHumidity = RefractionSupport.humidity
-        val stat = readJson(fileFor(p.horizon.id, Kind.HORIZON.file))
+        val stat = HorizonClient.readStored(fileFor(p.horizon.id, Kind.HORIZON.file))
         val storedForecast = readJson(fileFor(p.forecast.id, Kind.FORECAST.file))
         val fcLat = p.forecast.lat
         val fcLon = p.forecast.lon
@@ -902,27 +904,29 @@ object RefractionRepository {
     private class FetchedForecast(val fresh: Boolean, val forecast: AtmosphereProvider?, val serverPaths: ServerPathAtmosphere?, val cell: DoubleArray? = null)
 
     /** The stored horizon, checked about once a day against the server's terrain, downloaded again only where that changed. */
-    private fun loadHorizon(p: Places, stat: JSONObject?, rawLat: Double, rawLon: Double, now: Long, force: Boolean, useTerrain: Boolean,
+    private fun loadHorizon(p: Places, stat: Pair<HorizonClient.RawHorizon?, Long?>?, rawLat: Double, rawLon: Double, now: Long, force: Boolean, useTerrain: Boolean,
                             notes: MutableList<String>): Pair<HorizonClient.ServerHorizon?, Int?> {
         val hLat = p.horizon.lat
         val hLon = p.horizon.lon
         // a damaged stored horizon, or another place's (AtmosphereGuard), is not used: downloaded again
-        val storedHorizon = guardHorizon(stat?.optJSONObject("horizon"), rawLat, rawLon, "stored horizon")
+        val storedHorizon = guardHorizon(stat?.first, rawLat, rawLon, "stored horizon")
         /** a horizon that can't be this place's terrain: refused (the stored one is kept, else none) */
-        fun guarded(h: JSONObject): JSONObject = guardHorizon(h, rawLat, rawLon, "server horizon") ?: throw HorizonRefusedException()
-        var terrainCheckedAt = stat?.optLong("terrainCheckedAt", 0)?.takeIf { it > 0 }
+        fun guarded(h: HorizonClient.RawHorizon): HorizonClient.RawHorizon = guardHorizon(h, rawLat, rawLon, "server horizon") ?: throw HorizonRefusedException()
+        // kept in the place's cells since the check is daily (rewriting the horizon for it was a ~10 MB file a day); older files carry it
+        val storedCheckedAt = maxOf(stat?.second ?: 0L, cells[p.horizon.id]?.optLong("terrainCheckedAt", 0L) ?: 0L).takeIf { it > 0 }
+        var terrainCheckedAt = storedCheckedAt
         var horizonRetryS: Int? = null
-        val horizonJson: JSONObject? = if (!useTerrain) storedHorizon else try {
+        val horizonJson: HorizonClient.RawHorizon? = if (!useTerrain) storedHorizon else try {
             when {
-                storedHorizon == null -> guarded(HorizonClient.fetchHorizonForArea(REFRACTION_SERVER, hLat, hLon, version = TERRAIN_VERSION).json).also { terrainCheckedAt = now }
+                storedHorizon == null -> guarded(HorizonClient.fetchHorizonForArea(REFRACTION_SERVER, hLat, hLon, version = TERRAIN_VERSION)).also { terrainCheckedAt = now }
                 !force && terrainCheckedAt != null && now - terrainCheckedAt!! < TERRAIN_CHECK_MS -> storedHorizon
                 else -> {
                     val current = HorizonClient.fetchTerrainVersion(REFRACTION_SERVER, hLat, hLon)
-                    if (HorizonClient.sameTerrain(current, HorizonClient.terrainOf(storedHorizon))) { terrainCheckedAt = now; storedHorizon }
+                    if (HorizonClient.sameTerrain(current, HorizonClient.terrainOf(storedHorizon.meta))) { terrainCheckedAt = now; storedHorizon }
                     else {
                         notes.add("terrain changed here: horizon downloaded again")
                         // a new URL, so a cached copy of the old one isn't used
-                        guarded(HorizonClient.fetchHorizonForArea(REFRACTION_SERVER, hLat, hLon, version = "$TERRAIN_VERSION.${current.layers ?: "-"}.${current.fine ?: "-"}.${current.algo}.${current.base ?: "-"}").json).also { terrainCheckedAt = now }
+                        guarded(HorizonClient.fetchHorizonForArea(REFRACTION_SERVER, hLat, hLon, version = "$TERRAIN_VERSION.${current.layers ?: "-"}.${current.fine ?: "-"}.${current.algo}.${current.base ?: "-"}")).also { terrainCheckedAt = now }
                     }
                 }
             }.also { if (it !== storedHorizon || terrainCheckedAt == now) ElevationSetting.reportServerReachable(true) }
@@ -935,14 +939,19 @@ object RefractionRepository {
             storedHorizon
         }
         val horizon = horizonJson?.let { try { HorizonClient.ServerHorizon(it) } catch (e: Exception) { notes.add("horizon: ${e.message}"); null } }
-        if (horizonJson != null && (horizonJson !== storedHorizon || terrainCheckedAt != stat?.optLong("terrainCheckedAt"))) {
-            writeJson(p.horizon.id, fileFor(p.horizon.id, Kind.HORIZON.file), JSONObject().apply {
-                put("horizon", horizonJson)
-                terrainCheckedAt?.let { put("terrainCheckedAt", it) }
-            })
-            setCell(p.horizon.id, "horizon", areaJson(horizonJson))
+        val downloaded = horizonJson?.text
+        if (horizonJson != null && horizonJson !== storedHorizon && downloaded != null) {
+            // the answer's text as it came, around it the stored file's object: no JSON tree of the set is built to store it
+            writeText(p.horizon.id, fileFor(p.horizon.id, Kind.HORIZON.file)) { w ->
+                w.write("{\"horizon\":")
+                w.write(downloaded)
+                terrainCheckedAt?.let { w.write(",\"terrainCheckedAt\":$it") }
+                w.write("}")
+            }
+            setCell(p.horizon.id, "horizon", areaJson(horizonJson.meta))
             remember(Kind.HORIZON, p.horizon)
         }
+        if (horizonJson != null && terrainCheckedAt != null && terrainCheckedAt != storedCheckedAt) setCell(p.horizon.id, "terrainCheckedAt", terrainCheckedAt!!)
         return Pair(horizon, horizonRetryS)
     }
 

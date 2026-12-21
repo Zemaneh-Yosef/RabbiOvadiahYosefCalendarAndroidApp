@@ -1,7 +1,12 @@
 package com.ej.rovadiahyosefcalendar.classes.royzmanim
 
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.Reader
+import java.io.StringReader
 import java.net.URLEncoder
 import java.util.Locale
 
@@ -18,11 +23,37 @@ object HorizonClient {
     /** A horizon's terrain, as /v1/terrain-version gives it (base: the version of the server's base levels). */
     data class TerrainVersion(val fine: String?, val layers: String?, val algo: Int, val base: String? = null)
 
-    /** A horizon set as the server sent it: the raw JSON (to store) and the parsed set (for the calculator). */
-    class ServerHorizon(val json: JSONObject) {
-        val set: HorizonSet = parseSet(json)
-        val areaName: String? = json.optJSONObject("area")?.optString("name")?.takeIf { it.isNotEmpty() }
-        val terrain: TerrainVersion get() = terrainOf(json)
+    /**
+     * A horizon set as read ([read]), not yet checked or turned into a [HorizonSet]: [meta] holds every member but the points (a few KB:
+     * the area, the terrain, the params), [points] the vantage points in compact form (NaN: missing, null or not a number). A set's
+     * points are most of its size (around 10 MB of JSON for a city's vantage points): as an org.json tree they took ~150 MB, which ran
+     * the app out of memory, so they are read in one pass straight into arrays.
+     * [text]: the JSON as downloaded, to store; null when read from storage.
+     */
+    class RawHorizon internal constructor(val meta: JSONObject, val points: List<RawPoint?>?, val text: String?)
+
+    /** A vantage point as read: null profiles are missing or null in the JSON; a null entry or pair is not an object / array. */
+    class RawPoint internal constructor(
+        val lat: Double, val lon: Double, val ground: Double, val height: Double,
+        val sunrise: RawProfile?, val sunset: RawProfile?, val wins: Map<SolarEvent, List<DoubleArray?>>?,
+    )
+
+    /** A profile as read; entries null: the member was there but not an array. */
+    class RawProfile internal constructor(val entries: List<RawEntry?>?)
+
+    /** A profile entry as read (has*: whether the member was there, even null). */
+    class RawEntry internal constructor(
+        val azimuthDeg: Double, val hasElevation: Boolean, val elevationDeg: Double, val hasDistance: Boolean, val distanceKm: Double,
+        val heightM: Double, val floorM: Double, val alternates: List<DoubleArray?>?, val baseCandidates: List<DoubleArray?>?,
+    )
+
+    /** A horizon set for the calculator ([set]) and what is kept of the rest of the server's answer ([meta], [text]). */
+    class ServerHorizon(raw: RawHorizon) {
+        val set: HorizonSet = buildSet(raw)
+        val meta: JSONObject = raw.meta
+        val text: String? = raw.text
+        val areaName: String? = meta.optJSONObject("area")?.optString("name")?.takeIf { it.isNotEmpty() }
+        val terrain: TerrainVersion get() = terrainOf(meta)
     }
 
     private fun query(lat: Double, lon: Double, area: Boolean, radiusKm: Double?, heightM: Double?, moon: Boolean, version: String?, outline: Boolean = false): String {
@@ -42,20 +73,35 @@ object HorizonClient {
         try {
             return WeatherHttp.getJson(url, 60000, what)
         } catch (e: WeatherHttpException) {
-            val body = e.body
-            if (e.status == 503 && body != null && body.optBoolean("computing", false)) {
-                val retry = body.optInt("retryAfterS", 0).takeIf { it > 0 } ?: 15
-                throw HorizonPendingException("$what: ${body.optString("error", "computing")}", retry, body.optInt("etaS", 0).takeIf { it > 0 })
-            }
-            throw e
+            throw pendingOr(e, what)
         }
+    }
+
+    private fun pendingOr(e: WeatherHttpException, what: String): Exception {
+        val body = e.body
+        if (e.status == 503 && body != null && body.optBoolean("computing", false)) {
+            val retry = body.optInt("retryAfterS", 0).takeIf { it > 0 } ?: 15
+            return HorizonPendingException("$what: ${body.optString("error", "computing")}", retry, body.optInt("etaS", 0).takeIf { it > 0 })
+        }
+        return e
+    }
+
+    /** A horizon set from the server, read without an org.json tree of it ([RawHorizon]). */
+    private fun getHorizon(url: String): RawHorizon {
+        val what = "horizon"
+        val (status, text) = WeatherHttp.get(url, 60000)
+        if (status !in 200..299) {
+            val body = try { JSONObject(text) } catch (e: Exception) { null }// an error answer: a few bytes
+            throw pendingOr(WeatherHttpException("$what failed: ${body?.optString("error")?.takeIf { it.isNotEmpty() } ?: "HTTP $status"}", status, body), what)
+        }
+        return try { read(StringReader(text), text) } catch (e: Exception) { throw WeatherHttpException("$what failed: not JSON", status) }
     }
 
     /** The horizon set for a point (radiusKm 0, the eye heightM above sea level) or for vantage points within radiusKm. */
     @JvmStatic
     @JvmOverloads
-    fun fetchHorizon(baseUrl: String, lat: Double, lon: Double, radiusKm: Double? = null, heightM: Double? = null, version: String? = null): ServerHorizon =
-        ServerHorizon(get("${baseUrl.trimEnd('/')}/v1/horizon?${query(lat, lon, false, radiusKm, heightM, false, version)}", "horizon"))
+    fun fetchHorizon(baseUrl: String, lat: Double, lon: Double, radiusKm: Double? = null, heightM: Double? = null, version: String? = null): RawHorizon =
+        getHorizon("${baseUrl.trimEnd('/')}/v1/horizon?${query(lat, lon, false, radiusKm, heightM, false, version)}")
 
     /**
      * Vantage search over the official area (neighbourhood, village, city) containing the point; the server picks the area. The
@@ -63,8 +109,8 @@ object HorizonClient {
      */
     @JvmStatic
     @JvmOverloads
-    fun fetchHorizonForArea(baseUrl: String, lat: Double, lon: Double, moon: Boolean = false, version: String? = null): ServerHorizon =
-        ServerHorizon(get("${baseUrl.trimEnd('/')}/v1/horizon?${query(lat, lon, true, null, null, moon, version, outline = true)}", "horizon"))
+    fun fetchHorizonForArea(baseUrl: String, lat: Double, lon: Double, moon: Boolean = false, version: String? = null): RawHorizon =
+        getHorizon("${baseUrl.trimEnd('/')}/v1/horizon?${query(lat, lon, true, null, null, moon, version, outline = true)}")
 
     /** What the server would build the area's horizon from, without computing it (a few bytes). */
     @JvmStatic
@@ -88,47 +134,189 @@ object HorizonClient {
     @JvmStatic
     fun sameTerrain(a: TerrainVersion, b: TerrainVersion) = a.fine == b.fine && a.layers == b.layers && a.algo == b.algo && a.base == b.base
 
-    private fun parseProfile(a: JSONArray?): HorizonProfile? {
-        if (a == null || a.length() == 0) return null
-        val pts = (0 until a.length()).map { i ->
-            val p = a.getJSONObject(i)
-            if (p.has("elevationDeg") && !p.isNull("elevationDeg")) ObservedHorizonPoint(p.getDouble("azimuthDeg"), p.getDouble("elevationDeg"))
-            else {
-                val alts = p.optJSONArray("alternates")
-                val base = p.optJSONArray("baseCandidates")
-                DemHorizonPoint(
-                    p.getDouble("azimuthDeg"), p.getDouble("distanceKm"), p.getDouble("heightM"),
-                    if (alts == null) emptyList() else pairs(alts),
-                    WeatherHttp.numOrNull(p, "floorM"),
-                    base?.let { pairs(it) },
-                )
+    // ------------------------------------------------------------------------------------- reading a set in one pass
+
+    /** A horizon set's JSON (an object), read in one pass ([RawHorizon]). Throws on JSON that isn't one. */
+    @JvmStatic
+    @JvmOverloads
+    fun read(json: Reader, text: String? = null): RawHorizon = JsonReader(json).use { r -> readSet(r, text).also { r.peek() } }
+
+    /**
+     * A stored horizon file ({"horizon": set, "terrainCheckedAt": ms}), read in one pass: the set (null when it isn't an object) and
+     * when its terrain was last checked. Null when the file is missing or unreadable.
+     */
+    @JvmStatic
+    fun readStored(f: File?): Pair<RawHorizon?, Long?>? = try {
+        if (f == null || !f.isFile) null else JsonReader(f.bufferedReader()).use { r ->
+            var set: RawHorizon? = null
+            var checkedAt: Long? = null
+            r.beginObject()
+            while (r.hasNext()) when (r.nextName()) {
+                "horizon" -> if (r.peek() == JsonToken.BEGIN_OBJECT) set = readSet(r, null) else r.skipValue()
+                "terrainCheckedAt" -> checkedAt = r.num().takeIf { it.isFinite() }?.toLong()
+                else -> r.skipValue()
             }
+            r.endObject()
+            Pair(set, checkedAt)
         }
-        return HorizonProfile(pts)
+    } catch (e: Exception) {
+        null
     }
 
-    /** [distance km, height m] pairs. */
-    private fun pairs(a: JSONArray): List<DoubleArray> =
-        (0 until a.length()).map { k -> a.getJSONArray(k).let { doubleArrayOf(it.getDouble(0), it.getDouble(1)) } }
+    private fun readSet(r: JsonReader, text: String?): RawHorizon {
+        val meta = JSONObject()
+        var points: List<RawPoint?>? = null
+        r.beginObject()
+        while (r.hasNext()) {
+            val name = r.nextName()
+            if (name == "points") {
+                if (r.peek() == JsonToken.BEGIN_ARRAY) points = r.list { readPoint(it) } else { r.skipValue(); points = null }
+            } else meta.put(name, r.tree())
+        }
+        r.endObject()
+        return RawHorizon(meta, points, text)
+    }
 
-    /** A HorizonSet from the server's JSON. */
-    @JvmStatic
-    fun parseSet(j: JSONObject): HorizonSet {
-        val points = j.optJSONArray("points") ?: JSONArray()
-        return HorizonSet(j.optString("mode", "point"), (0 until points.length()).map { i ->
-            val p = points.getJSONObject(i)
-            val wins = HashMap<SolarEvent, List<DoubleArray>>()
-            p.optJSONObject("wins")?.let { w ->
-                for (ev in SolarEvent.entries) {
-                    val a = w.optJSONArray(ev.name.lowercase()) ?: continue
-                    wins[ev] = (0 until a.length()).map { k -> a.getJSONArray(k).let { doubleArrayOf(it.getDouble(0), it.getDouble(1)) } }
-                }
+    private fun readPoint(r: JsonReader): RawPoint? {
+        if (r.peek() != JsonToken.BEGIN_OBJECT) { r.skipValue(); return null }
+        var lat = Double.NaN; var lon = Double.NaN; var ground = Double.NaN; var height = Double.NaN
+        var sunrise: RawProfile? = null; var sunset: RawProfile? = null
+        var wins: Map<SolarEvent, List<DoubleArray?>>? = null
+        r.beginObject()
+        while (r.hasNext()) when (r.nextName()) {
+            "lat" -> lat = r.num()
+            "lon" -> lon = r.num()
+            "ground" -> ground = r.num()
+            "height" -> height = r.num()
+            "sunrise" -> sunrise = readProfile(r)
+            "sunset" -> sunset = readProfile(r)
+            "wins" -> wins = readWins(r)
+            else -> r.skipValue()
+        }
+        r.endObject()
+        return RawPoint(lat, lon, ground, height, sunrise, sunset, wins)
+    }
+
+    /** Null when missing or null; entries null when not an array. */
+    private fun readProfile(r: JsonReader): RawProfile? = when (r.peek()) {
+        JsonToken.NULL -> { r.nextNull(); null }
+        JsonToken.BEGIN_ARRAY -> RawProfile(r.list { readEntry(it) })
+        else -> { r.skipValue(); RawProfile(null) }
+    }
+
+    private fun readEntry(r: JsonReader): RawEntry? {
+        if (r.peek() != JsonToken.BEGIN_OBJECT) { r.skipValue(); return null }
+        var az = Double.NaN; var el = Double.NaN; var dist = Double.NaN; var h = Double.NaN; var floor = Double.NaN
+        var hasEl = false; var hasDist = false
+        var alts: List<DoubleArray?>? = null; var base: List<DoubleArray?>? = null
+        r.beginObject()
+        while (r.hasNext()) when (r.nextName()) {
+            "azimuthDeg" -> az = r.num()
+            "elevationDeg" -> { hasEl = true; el = r.num() }
+            "distanceKm" -> { hasDist = true; dist = r.num() }
+            "heightM" -> h = r.num()
+            "floorM" -> floor = r.num()
+            "alternates" -> alts = r.pairsOrNull()
+            "baseCandidates" -> base = r.pairsOrNull()
+            else -> r.skipValue()
+        }
+        r.endObject()
+        return RawEntry(az, hasEl, el, hasDist, dist, h, floor, alts, base)
+    }
+
+    private fun readWins(r: JsonReader): Map<SolarEvent, List<DoubleArray?>>? {
+        if (r.peek() != JsonToken.BEGIN_OBJECT) { r.skipValue(); return null }
+        val wins = HashMap<SolarEvent, List<DoubleArray?>>()
+        r.beginObject()
+        while (r.hasNext()) {
+            val ev = r.nextName().let { n -> SolarEvent.entries.firstOrNull { it.name.lowercase() == n } }
+            val pairs = r.pairsOrNull()
+            if (ev != null && pairs != null) wins[ev] = pairs
+        }
+        r.endObject()
+        return wins
+    }
+
+    /** A number (NaN: null or not a number). */
+    private fun JsonReader.num(): Double = when (peek()) {
+        JsonToken.NUMBER -> nextDouble()
+        JsonToken.STRING -> nextString().toDoubleOrNull() ?: Double.NaN
+        JsonToken.NULL -> { nextNull(); Double.NaN }
+        else -> { skipValue(); Double.NaN }
+    }
+
+    private fun <T> JsonReader.list(item: (JsonReader) -> T): List<T> {
+        val out = ArrayList<T>()
+        beginArray()
+        while (hasNext()) out.add(item(this))
+        endArray()
+        out.trimToSize()
+        return out
+    }
+
+    /** [a, b] pairs (null: not an array); a pair null when not an array, its missing numbers NaN. */
+    private fun JsonReader.pairsOrNull(): List<DoubleArray?>? {
+        if (peek() != JsonToken.BEGIN_ARRAY) { skipValue(); return null }
+        return list { r ->
+            if (r.peek() != JsonToken.BEGIN_ARRAY) { r.skipValue(); null } else {
+                val p = doubleArrayOf(Double.NaN, Double.NaN)
+                var i = 0
+                r.beginArray()
+                while (r.hasNext()) { if (i < 2) p[i] = r.num() else r.skipValue(); i++ }
+                r.endArray()
+                p
             }
-            HorizonSetPoint(p.getDouble("lat"), p.getDouble("lon"), p.optDouble("ground", 0.0), p.optDouble("height", 0.0),
-                parseProfile(p.optJSONArray("sunrise")), parseProfile(p.optJSONArray("sunset")), wins)
+        }
+    }
+
+    /** A small value as org.json (the set's members but the points). */
+    private fun JsonReader.tree(): Any = when (peek()) {
+        JsonToken.BEGIN_OBJECT -> JSONObject().also { o -> beginObject(); while (hasNext()) o.put(nextName(), tree()); endObject() }
+        JsonToken.BEGIN_ARRAY -> JSONArray().also { a -> beginArray(); while (hasNext()) a.put(tree()); endArray() }
+        JsonToken.NUMBER -> nextString().let { it.toLongOrNull() ?: it.toDouble() }
+        JsonToken.BOOLEAN -> nextBoolean()
+        JsonToken.NULL -> { nextNull(); JSONObject.NULL }
+        else -> nextString()
+    }
+
+    // ------------------------------------------------------------------------------------- the set for the calculator
+
+    private fun need(v: Double, what: String): Double = if (v.isNaN()) throw IllegalArgumentException("horizon: no $what") else v
+
+    private fun pairs(a: List<DoubleArray?>, what: String): List<DoubleArray> =
+        a.map { p -> if (p == null || p[0].isNaN() || p[1].isNaN()) throw IllegalArgumentException("horizon: bad $what") else p }
+
+    private fun buildProfile(p: RawProfile?): HorizonProfile? {
+        val entries = p?.entries
+        if (entries.isNullOrEmpty()) return null
+        return HorizonProfile(entries.map { e ->
+            if (e == null) throw IllegalArgumentException("horizon: an entry is not an object")
+            if (e.hasElevation && !e.elevationDeg.isNaN()) ObservedHorizonPoint(need(e.azimuthDeg, "azimuthDeg"), e.elevationDeg)
+            else DemHorizonPoint(
+                need(e.azimuthDeg, "azimuthDeg"), need(e.distanceKm, "distanceKm"), need(e.heightM, "heightM"),
+                e.alternates?.let { pairs(it, "alternates") } ?: emptyList(),
+                e.floorM.takeIf { it.isFinite() },
+                e.baseCandidates?.let { pairs(it, "baseCandidates") },
+            )
+        })
+    }
+
+    /** The calculator's HorizonSet (throws when a point lacks what it needs, as reading it as JSON did). */
+    private fun buildSet(raw: RawHorizon): HorizonSet {
+        val j = raw.meta
+        return HorizonSet(j.optString("mode", "point"), (raw.points ?: emptyList()).map { p ->
+            if (p == null) throw IllegalArgumentException("horizon: a point is not an object")
+            val wins = HashMap<SolarEvent, List<DoubleArray>>()
+            p.wins?.forEach { (ev, w) -> wins[ev] = pairs(w, "wins") }
+            HorizonSetPoint(need(p.lat, "lat"), need(p.lon, "lon"), p.ground.takeIf { !it.isNaN() } ?: 0.0, p.height.takeIf { !it.isNaN() } ?: 0.0,
+                buildProfile(p.sunrise), buildProfile(p.sunset), wins)
         }, j.optJSONObject("terrain")?.optInt("algo", 1), terrainKeyOf(j),
             j.optJSONObject("params")?.let { WeatherHttp.numOrNull(it, "minKm") })
     }
+
+    /** A HorizonSet from the server's JSON. */
+    @JvmStatic
+    fun parseSet(j: JSONObject): HorizonSet = ServerHorizon(read(StringReader(j.toString()))).set
 
     /** The fine and layer versions a horizon was built from, as one file-name-safe key; null when the answer carries neither. */
     @JvmStatic

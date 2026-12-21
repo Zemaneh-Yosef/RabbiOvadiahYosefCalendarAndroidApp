@@ -16,7 +16,6 @@ android {
         versionName "28.9"
         multiDexEnabled true
 
-        ndk { debugSymbolLevel 'FULL' }
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 
