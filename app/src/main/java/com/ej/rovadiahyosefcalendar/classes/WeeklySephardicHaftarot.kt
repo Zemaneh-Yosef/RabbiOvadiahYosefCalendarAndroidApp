@@ -16,7 +16,7 @@ class WeeklySephardicHaftarot {
 
     companion object {
         private val specialShabbatot: Map<Parshah, HaftarahReading> = mapOf(
-            Parshah.SHKALIM to HaftarahReading("ויכרות יהוידע", "מלכים ב י\"א"),
+            Parshah.SHKALIM to HaftarahReading("ויכרת יהוידע", "מלכים ב י\"א"),
             Parshah.ZACHOR to HaftarahReading("ויאמר שמואל", "שמואל א ט\"ו"),
             Parshah.PARA to HaftarahReading("ויהי דבר", "יחזקאל ל\"ו"),
             Parshah.HACHODESH to HaftarahReading("כה אמר", "יחזקאל מ\"ה"),
@@ -49,7 +49,7 @@ class WeeklySephardicHaftarot {
                     JewishCalendar.ROSH_HASHANA -> HaftarahReading("ויהי איש", "שמואל א א")
                     JewishCalendar.YOM_KIPPUR -> HaftarahReading("סלו סלו", "ישעיה נ\"ז")
                     JewishCalendar.SUCCOS -> HaftarahReading("הנה יום", "זכריה י\"ד")
-                    JewishCalendar.CHOL_HAMOED_SUCCOS -> HaftarahReading("ויהי ביום", "יחזקאל לח")
+                    JewishCalendar.CHOL_HAMOED_SUCCOS -> HaftarahReading("והיה ביום", "יחזקאל ל\"ח")
                     JewishCalendar.SHEMINI_ATZERES -> {
                         if (jCal.inIsrael) {
                             HaftarahReading("ויהי אחרי", "יהושע א")
@@ -78,7 +78,7 @@ class WeeklySephardicHaftarot {
 
             // Chanukah
             if (jCal.isChanukah) {
-                return if (jCal.dayOfChanukah in listOf(7, 8)) {
+                return if (jCal.dayOfChanukah == 8) {
                     HaftarahReading("ויעש חירום", "מלכים א ז")
                 } else {
                     HaftarahReading("רני ושמחי", "זכריה ב")
@@ -86,17 +86,13 @@ class WeeklySephardicHaftarot {
             }
 
             // Rosh Chodesh / Erev Rosh Chodesh
-            if (jCal.parshah !in listOf(Parshah.MATOS_MASEI, Parshah.REEH)) {
+            if (jCal.parshah !in listOf(Parshah.MASEI, Parshah.MATOS_MASEI, Parshah.REEH)) {
                 if (jCal.isErevRoshChodesh) {
                     return HaftarahReading("מחר חודש", "שמואל א כ")
                 } else if (jCal.isRoshChodesh) {
                     return HaftarahReading("השמים כסאי", "ישעיה ס\"ו" + " [הפטרת ר\"ח]")
                 }
             }
-
-            // Prepare 17 Tammuz date (for later conditional logic)
-            val tammuz17 = jCal.clone() as JewishCalendarWithExtraMethods
-            tammuz17.setJewishDate(tammuz17.jewishYear, JewishCalendar.TAMMUZ, 17)
 
             // Default weekly parasha mapping
             return when (jCal.parshah) {
@@ -115,11 +111,11 @@ class WeeklySephardicHaftarot {
                 Parshah.SHEMOS -> HaftarahReading("דברי ירמיהו", "ירמיה א")
                 Parshah.VAERA -> HaftarahReading("כה אמר", "יחזקאל כ\"ח")
                 Parshah.BO -> HaftarahReading("הדבר אשר", "ירמיה מ\"ו")
-                Parshah.BESHALACH -> HaftarahReading("ותשר דבורה", "שופטים ד")
+                Parshah.BESHALACH -> HaftarahReading("ותשר דבורה", "שופטים ה")
                 Parshah.YISRO -> HaftarahReading("בשנת מות", "ישעיה ו")
                 Parshah.MISHPATIM -> HaftarahReading("הדבר אשר", "ירמיה ל\"ד")
                 Parshah.TERUMAH -> HaftarahReading("וה' נתן", "מלכים א ה")
-                Parshah.TETZAVEH -> HaftarahReading("אתה בן אדם", "יחזקאל מ\"ג")// TODO double check this title
+                Parshah.TETZAVEH -> HaftarahReading("אתה בן אדם", "יחזקאל מ\"ג")
                 Parshah.KI_SISA -> HaftarahReading("וישלח אחאב", "מלכים א י\"ח")
                 Parshah.VAYAKHEL -> HaftarahReading("וישלח המלך", "מלכים א ז")
                 Parshah.PEKUDEI, Parshah.VAYAKHEL_PEKUDEI -> HaftarahReading("ויעש חירום", "מלכים א ז")
@@ -141,8 +137,9 @@ class WeeklySephardicHaftarot {
                 Parshah.CHUKAS -> HaftarahReading("ויפתח הגלעדי", "שופטים י\"א")
                 Parshah.BALAK, Parshah.CHUKAS_BALAK -> HaftarahReading("והיה שארית", "מיכה ה")
                 Parshah.PINCHAS -> {
-                    if (jCal < tammuz17) {
-                        HaftarahReading("ויד יהוה", "מלכים י\"ח")
+                    // On or before 17 Tammuz (Shabbat 17 Tammuz reads Pinchas's own haftarah, the fast is pushed off)
+                    if (jCal.jewishMonth == JewishCalendar.TAMMUZ && jCal.jewishDayOfMonth <= 17) {
+                        HaftarahReading("ויד יהוה", "מלכים א י\"ח")
                     } else {
                         HaftarahReading("דברי ירמיהו", "ירמיה א")
                     }
@@ -154,7 +151,7 @@ class WeeklySephardicHaftarot {
                 Parshah.EIKEV -> HaftarahReading("ותאמר ציון", "ישעיה מ\"ט")
                 Parshah.REEH -> HaftarahReading("עניה סערה", "ישעיה נ\"ד")
                 Parshah.SHOFTIM -> HaftarahReading("אנכי אנכי", "ישעיה נ\"א")
-                Parshah.KI_SEITZEI -> HaftarahReading("רוני עקרה", "ישעיה נ\"ד")
+                Parshah.KI_SEITZEI -> HaftarahReading("רני עקרה", "ישעיה נ\"ד")
                 Parshah.KI_SAVO -> HaftarahReading("קומי אורי", "ישעיה ס")
                 Parshah.NITZAVIM, Parshah.NITZAVIM_VAYEILECH -> HaftarahReading("שוש אשיש", "ישעיה ס\"א")
                 Parshah.VAYEILECH -> HaftarahReading("שובה ישראל", "הושע י\"ד")
