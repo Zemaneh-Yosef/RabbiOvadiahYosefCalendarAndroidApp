@@ -58,7 +58,7 @@ public class RefractionRefreshJob extends JobService {
         double latitude = params.getExtras().getDouble(EXTRA_LAT);
         double longitude = params.getExtras().getDouble(EXTRA_LON);
         // runs on RefractionRepository's loading thread; true = still working, jobFinished is called when it's done
-        return RefractionRepository.refreshIfStale(latitude, longitude, () -> jobFinished(params, false));
+        return RefractionRepository.refreshIfStale(latitude, longitude, null, () -> jobFinished(params, false));
     }
 
     @Override

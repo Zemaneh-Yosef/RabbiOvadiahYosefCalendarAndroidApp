@@ -770,7 +770,7 @@
     <string name="use_refraction_data">מזג אוויר</string>
     <string name="use_refraction_data_summary">חישוב הזריחה והשקיעה לפי האוויר בפועל של אותו יום (Open-Meteo ושרת השבירה של ROYZmanim). נתוני מזג האוויר מ-Open-Meteo.com.</string>
     <string name="use_ground_and_horizon_elevation">גובה</string>
-    <string name="use_ground_and_horizon_elevation_summary">שימוש בגובה הקרקע של המיקום שלך ובאופק פני השטח שמסביב לזריחה ולשקיעה (שרת השבירה של ROYZmanim). כבוי: זמנים לפי מישור.</string>
+    <string name="use_ground_and_horizon_elevation_summary">שימוש בגובה הקרקע של המיקום שלך לזריחה ולשקיעה. כבוי: זמנים לפי מישור. הזריחה הנראית זהה בשני המצבים.</string>
     <string name="use_humidity">לחות בחישוב השבירה</string>
     <string name="use_humidity_summary">הכללת אדי מים בחישוב השבירה לפי מזג האוויר. משנה את הזריחה והשקיעה בשניות ספורות לכל היותר. נקודות טל מ־Open-Meteo.com.</string>
     <string name="use_haze_tzet">אובך לזמן צאת השבת</string>

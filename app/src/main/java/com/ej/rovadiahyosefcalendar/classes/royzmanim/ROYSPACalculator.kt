@@ -773,12 +773,24 @@ class ROYSPACalculator @JvmOverloads constructor(
 
     /**
      * [getBaseLevel] for a horizon set from the server, for the person's own place and height (the GeoLocation's elevation is the
-     * eye): the candidates of the set's point nearest the place with an entry within 1 degree of the Sun's azimuth. Null when no
-     * point has candidates there (the times are counted as before).
+     * eye). With the server's candidates for this very place and height ([own]), the base is found from that place and eye, at the
+     * entry nearest the Sun's azimuth (they lie every 0.5 degrees, so at most 0.25 off), and fromKm is 0. Without them: the candidates
+     * of the set's point nearest the place with an entry within 1 degree of the Sun's azimuth. Null when no point has candidates
+     * there (the times are counted as before).
      */
-    fun getBaseLevelFromSet(date: LocalDate, geo: GeoLocation, set: HorizonSet, event: SolarEvent, azimuthDeg: Double): SetBaseLevel? {
+    @JvmOverloads
+    fun getBaseLevelFromSet(date: LocalDate, geo: GeoLocation, set: HorizonSet, event: SolarEvent, azimuthDeg: Double, own: OwnBase? = null): SetBaseLevel? {
         val lat = geo.latitude
         val lon = geo.longitude
+        if (own != null) {
+            fun gapTo(q: HorizonPoint) = abs((((q.azimuthDeg - azimuthDeg) % 360 + 360) % 360 + 540) % 360 - 180)
+            val e = own.point.profile(event)?.points?.filter { it is DemHorizonPoint && it.baseCandidates != null }?.minByOrNull { gapTo(it) } as DemHorizonPoint?
+            if (e != null) {
+                val eye = own.point.height
+                val b = getBaseLevel(date, GeoLocation("base", lat, lon, max(0.0, eye), geo.zoneId), e.baseCandidates!!, event, eye, own.point.ground)
+                if (b != null) return SetBaseLevel(b.baseM, max(0.0, eye - b.baseM), eye, b.horizonKm, b.apparentDeg, 0.0)
+            }
+        }
         val kx = cos(Math.toRadians(lat))
         var entry: DemHorizonPoint? = null
         var point: HorizonSetPoint? = null
@@ -804,13 +816,14 @@ class ROYSPACalculator @JvmOverloads constructor(
 
     /**
      * The base level of a date's sunrise or sunset at the place: the Sun's azimuth at the sea-level time picks the horizon set's
-     * entry. Kept per date, event, place and set (the calculator is per data, so new data start afresh).
+     * entry. Kept per date, event, place, set and own candidates (the calculator is per data, so new data start afresh).
      */
-    fun baseLevel(date: LocalDate, geo: GeoLocation, set: HorizonSet, event: SolarEvent, seaLevel: Instant?): SetBaseLevel? {
+    @JvmOverloads
+    fun baseLevel(date: LocalDate, geo: GeoLocation, set: HorizonSet, event: SolarEvent, seaLevel: Instant?, own: OwnBase? = null): SetBaseLevel? {
         if (seaLevel == null) return null
-        val key = "$date|$event|${geo.latitude}|${geo.longitude}|${geo.elevation}|${System.identityHashCode(set)}"
+        val key = "$date|$event|${geo.latitude}|${geo.longitude}|${geo.elevation}|${System.identityHashCode(set)}|${if (own == null) 0 else System.identityHashCode(own)}"
         synchronized(baseLevelCache) { baseLevelCache[key] }?.let { return it[0] }
-        val level = getBaseLevelFromSet(date, geo, set, event, getSolarAzimuth(seaLevel, geo))
+        val level = getBaseLevelFromSet(date, geo, set, event, getSolarAzimuth(seaLevel, geo), own)
         synchronized(baseLevelCache) { baseLevelCache[key] = listOf(level) }
         return level
     }
@@ -818,7 +831,7 @@ class ROYSPACalculator @JvmOverloads constructor(
     /** [getBaseLevel]'s answer: the base (m above sea level), the eye above it, and the candidate seen highest. */
     data class BaseLevel(val baseM: Double, val aboveM: Double, val horizonKm: Double, val apparentDeg: Double)
 
-    /** [getBaseLevelFromSet]'s answer, for the person's own eye (eyeM), from the vantage point fromKm away. */
+    /** [getBaseLevelFromSet]'s answer, for the person's own eye (eyeM), from the vantage point fromKm away (0: the person's own place). */
     data class SetBaseLevel(val baseM: Double, val aboveM: Double, val eyeM: Double, val horizonKm: Double, val apparentDeg: Double, val fromKm: Double)
 
     /**
@@ -885,7 +898,7 @@ class ROYSPACalculator @JvmOverloads constructor(
             val isa = synchronized(horizonCache) { horizonCache[k] } ?: doubleArrayOf(0.0, atm.refraction(0.0, 0.0, R)).also { synchronized(horizonCache) { horizonCache[k] = it } }
             refraction / isa[1]
         }
-        val byProfile = synchronized(thresholdCache) { thresholdCache.getOrPut(profile) { lruMap(64) } }
+        val byProfile = synchronized(thresholdCache) { thresholdCache.getOrPut(profile) { lruMap(THRESHOLD_DAYS) } }
         val key = listOf(atm.key, scale, ho, floorM, base, nearDist, R, terrainRays, terrainImages, earlySunImages).joinToString("|")
         val log = timing.get()
         synchronized(byProfile) { byProfile[key] }?.let { log?.let { l -> l.cached++ }; return it }
@@ -910,7 +923,8 @@ class ROYSPACalculator @JvmOverloads constructor(
     ) {
         /**
          * A server horizon point's apparent elevation exactly as the visible times reduce it (getHorizonThresholds): traced over the
-         * point's own floor, the highest of the point and its alternates, and never below the sea horizon over that floor.
+         * point's own floor, the highest of the point and its alternates, never below the sea horizon over that floor where that
+         * counts ([Refraction.floorHorizonCounts]), nor below the sea's (the basin floor's).
          */
         fun ridgeOf(point: DemHorizonPoint): Double = ridge(point)
         /** The true altitude seen at an apparent altitude (degrees). */
@@ -973,10 +987,12 @@ class ROYSPACalculator @JvmOverloads constructor(
         // as computeThresholds reduces a DEM point
         fun ridge(p: DemHorizonPoint): Double {
             val fl = p.floorM?.takeIf { it.isFinite() } ?: floorM
+            fun seaAltOver(f: Double) = synchronized(seaOver) { seaOver.getOrPut(f) { atm.seaHorizon(ho, R, f, nearFor(f)) } }
             var a = elevationOver(fl, p.heightM, p.distanceKm * 1000)
-            for (alt in p.alternates) a = max(a, elevationOver(fl, alt[1], alt[0] * 1000))
-            val sea = synchronized(seaOver) { seaOver.getOrPut(fl) { atm.seaHorizon(ho, R, fl, nearFor(fl)) } }
-            return max(a, sea)
+            var farM = p.distanceKm * 1000
+            for (alt in p.alternates) { a = max(a, elevationOver(fl, alt[1], alt[0] * 1000)); farM = max(farM, alt[0] * 1000) }
+            if (Refraction.floorHorizonCounts(atm, ho, p.heightM, farM, fl, R, terrainRays)) a = max(a, seaAltOver(fl))
+            return max(a, seaAltOver(min(floorM, fl)))
         }
         return AirRefraction(provided != null, ::refr, { hm, dm -> elevationOver(floorM, hm, dm) }, ::ridge, getApparentSolarRadius(date))
     }
@@ -1023,6 +1039,10 @@ class ROYSPACalculator @JvmOverloads constructor(
         val seaAlts = HashMap<Double, Double>()
         seaAlts[floorM] = seaAlt
         fun seaAltOver(fl: Double): Double = seaAlts.getOrPut(fl) { timing.get()?.let { it.rays++ }; traced(Rays.SEA) { air().seaHorizon(ho, R, fl, nearFor(fl)) } }
+        // Behind a ridge its floor says nothing, but the sea (or the basin floor) is still there: no ray aimed below its horizon gets
+        // past, so a point seen lower than that (a hilltop with the open sea beyond) is hidden by it
+        val lowFloor = min(base, floorM)
+        val lowSea = seaAltOver(lowFloor)
         val points = profile.points
         val n = points.size
         require(n >= 2) { "Horizon profile needs at least two points" }
@@ -1043,16 +1063,17 @@ class ROYSPACalculator @JvmOverloads constructor(
                     is ObservedHorizonPoint -> p.elevationDeg
                     is DemHorizonPoint -> {
                         val fl = floorOf(p)
-                        sea = seaAltOver(fl)
                         fun elevation(hm: Double, dm: Double, main: Boolean = false) = if (terrainRays) Refraction.terrainElevation(air(), ho, hm, dm, R, fl, terrainImages, nearFor(fl), if (main) hint else null)
                         else Refraction.geometricElevation(ho, hm, dm, R) + Refraction.terrestrialRefraction(air(), ho, hm, kotlin.math.hypot(dm, (R + hm) * cos(dm / R) - (R + ho)))
                         timing.get()?.let { it.rays += 1 + p.alternates.size }
                         var e = elevation(p.heightM, p.distanceKm * 1000, true)
-                        for (alt in p.alternates) e = max(e, elevation(alt[1], alt[0] * 1000))
+                        var farM = p.distanceKm * 1000
+                        for (alt in p.alternates) { e = max(e, elevation(alt[1], alt[0] * 1000)); farM = max(farM, alt[0] * 1000) }
+                        sea = if (Refraction.floorHorizonCounts(air(), ho, p.heightM, farM, fl, R, terrainRays)) seaAltOver(fl) else lowSea
                         e
                     }
                 }
-                apps[i] = max(a, sea)
+                apps[i] = max(max(a, sea), lowSea)
             }
         }
         /** the k-th point by azimuth's apparent elevation */
@@ -1065,6 +1086,8 @@ class ROYSPACalculator @JvmOverloads constructor(
         val ladder = refractionLadder(atm.key, ho, R, seaAlt, floorM, near)
         /** cubic Hermite interpolation on the table's (uneven) nodes; a direct trace where a node is a blocked ray */
         fun refrAt(a: Double): Double {
+            // a ridge below the level horizon over floorM: outside the table, and beyond the ridge only lowFloor holds
+            if (a < seaAlt) return scale * traced(Rays.TABLE) { air().refraction(ho, max(a, lowSea + 1e-7), R, lowFloor) }
             val tb = ladder.around(a) { m -> traced(Rays.TABLE) { m(air()) } }
             val A = tb.a
             val tab = tb.refr
@@ -1119,9 +1142,9 @@ class ROYSPACalculator @JvmOverloads constructor(
                 if (thr[k].isNaN()) { val app = appAt(k); thr[k] = app - refrAt(app) }
                 thr[k]
             }
-            // every point is at or above the sea horizon over the lowest floor (seaAlt), so its threshold is at or above that
-            // horizon's (the true altitude climbs with the apparent one)
-            lowerBound = seaAlt - refrAt(seaAlt)
+            // every point is at or above the sea horizon over lowFloor (lowSea), so its threshold is at or above that horizon's
+            // (the true altitude climbs with the apparent one)
+            lowerBound = lowSea - refrAt(lowSea)
         }
         // A ridge is never seen below its geometric elevation less a margin that follows from the air: a ray bending away from
         // the Earth with curvature c over a length L arrives at most c L / 2 under the straight line (terrestrialRefraction's
@@ -1148,7 +1171,13 @@ class ROYSPACalculator @JvmOverloads constructor(
                 is ObservedHorizonPoint -> p.elevationDeg
                 is DemHorizonPoint -> p.alternates.fold(lowestSeen(p.distanceKm, p.heightM)) { g, alt -> max(g, lowestSeen(alt[0], alt[1])) }
             }
-            return (if (lowest <= seaAlt) lowerBound else lowest - refrAt(lowest)).also { bounds[k] = it }
+            val bound = when {
+                lowest <= lowSea -> lowerBound
+                // from a ray of its own (refrAt), while the point's threshold may be interpolated in the table
+                lowest < seaAlt -> (lowest - refrAt(lowest) - THRESHOLD_SLACK_DEG).let { if (it.isFinite()) max(it, lowerBound) else lowerBound }
+                else -> lowest - refrAt(lowest)
+            }
+            return bound.also { bounds[k] = it }
         }
         return Thresholds(azimuthDeg, ::appAt, thrAt, lowerBound, ::boundAt)
     }
@@ -1403,6 +1432,16 @@ class ROYSPACalculator @JvmOverloads constructor(
         const val ROY_REFRACTION_ARCMIN = 34.478885263888294
         private const val TAG = "ROYSPACalculator"
         private const val GEOMETRIC_ZENITH = 90.0
+        /**
+         * How many days' thresholds (or airs, or limb options) are kept per vantage point: each keeps arrays as long as the profile,
+         * for every point, some 20 MB a day for a large area (the website measured it, and keeps as many).
+         */
+        private const val THRESHOLD_DAYS = 4
+        /**
+         * How much lower (degrees) a threshold interpolated in the refraction table is taken to be than one from a ray of its own, at
+         * most (the website's THRESHOLD_SLACK_DEG): it decides only which points are traced.
+         */
+        private const val THRESHOLD_SLACK_DEG = 0.01
         /** where the ray tracer's search for a ridge stops: within this of the target (secantElevation) */
         private const val RAY_TOLERANCE_M = 0.01
         /** how closely a visible sunrise / sunset is searched for, in seconds */

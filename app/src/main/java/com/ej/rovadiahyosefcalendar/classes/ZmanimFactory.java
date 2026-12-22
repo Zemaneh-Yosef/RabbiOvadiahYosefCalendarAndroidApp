@@ -57,24 +57,8 @@ public class ZmanimFactory {
         }
         mROZmanimCalendar.setAmudehHoraah(mSettingsPreferences.getBoolean("LuachAmudeiHoraah", false));
 
-        ZmanimNames zmanimNames = new ZmanimNames(
-                mSharedPreferences.getBoolean("isZmanimInHebrew", false),
-                mSharedPreferences.getBoolean("isZmanimEnglishTranslated", false),
-                mSharedPreferences.getBoolean("isZmanimAmericanized", false));
-        if (mJewishDateInfo.getJewishCalendar().isTaanis()
-                && mJewishDateInfo.getJewishCalendar().getYomTovIndex() != JewishCalendar.TISHA_BEAV
-                && mJewishDateInfo.getJewishCalendar().getYomTovIndex() != JewishCalendar.YOM_KIPPUR) {
-            zmanim.add(new ZmanListEntry(zmanimNames.getTaanitString() + zmanimNames.getStartsString(),
-                    mROZmanimCalendar.getAlotHashachar(),
-                    ROUND_EARLIER,
-                    FAST_STARTS_NON_TISHA_BAV_ZMAN,
-                    ""));
-        }
-        zmanim.add(new ZmanListEntry(zmanimNames.getAlotString(),
-                mROZmanimCalendar.getAlotHashachar(),
-                ROUND_EARLIER,
-                ALOT_HASHACHAR_ZMAN,
-                "Alot"));
+        ZmanimNames zmanimNames = names(mSharedPreferences);
+        addDawn(zmanim, mROZmanimCalendar, mJewishDateInfo, zmanimNames);
         if (isForWeeklyZmanim) {
             ZmanListEntry misheyakir66 = new ZmanListEntry(zmanimNames.getTalitTefilinString() + " (66)",
                     mROZmanimCalendar.getMisheyakir66ZmaniyotMinutes(),
@@ -294,11 +278,54 @@ public class ZmanimFactory {
                 || mSettingsPreferences.getBoolean("AlwaysShowRT", false)) {
             addRTZman(zmanim, mSettingsPreferences, mROZmanimCalendar, zmanimNames, false);
         }
+        addChatzotLayla(zmanim, mROZmanimCalendar, zmanimNames);
+    }
+
+    private static ZmanimNames names(SharedPreferences mSharedPreferences) {
+        return new ZmanimNames(
+                mSharedPreferences.getBoolean("isZmanimInHebrew", false),
+                mSharedPreferences.getBoolean("isZmanimEnglishTranslated", false),
+                mSharedPreferences.getBoolean("isZmanimAmericanized", false));
+    }
+
+    /** The first zman of a day's list: dawn, and on a fast day its start. */
+    private static void addDawn(List<ZmanListEntry> zmanim, ROZmanimCalendar mROZmanimCalendar, JewishDateInfo mJewishDateInfo, ZmanimNames zmanimNames) {
+        if (mJewishDateInfo.getJewishCalendar().isTaanis()
+                && mJewishDateInfo.getJewishCalendar().getYomTovIndex() != JewishCalendar.TISHA_BEAV
+                && mJewishDateInfo.getJewishCalendar().getYomTovIndex() != JewishCalendar.YOM_KIPPUR) {
+            zmanim.add(new ZmanListEntry(zmanimNames.getTaanitString() + zmanimNames.getStartsString(),
+                    mROZmanimCalendar.getAlotHashachar(),
+                    ROUND_EARLIER,
+                    FAST_STARTS_NON_TISHA_BAV_ZMAN,
+                    ""));
+        }
+        zmanim.add(new ZmanListEntry(zmanimNames.getAlotString(),
+                mROZmanimCalendar.getAlotHashachar(),
+                ROUND_EARLIER,
+                ALOT_HASHACHAR_ZMAN,
+                "Alot"));
+    }
+
+    /** The last zman of a day's list. It needs no sunrise or sunset, so it is known without the day's weather. */
+    private static void addChatzotLayla(List<ZmanListEntry> zmanim, ROZmanimCalendar mROZmanimCalendar, ZmanimNames zmanimNames) {
         zmanim.add(new ZmanListEntry(zmanimNames.getChatzotLaylaString(),
                 mROZmanimCalendar.getSolarMidnight(),
                 ROUND_LATER,
                 CHATZOT_LAYLA_ZMAN,
                 "NightChatzot"));
+    }
+
+    /**
+     * What may still be to come, after 12 AM, of the calendar's date when that is yesterday: chatzot layla, the last zman of its list. The rest
+     * of the list has passed by then (up to about 62 degrees north or south, where the nights are always long enough), so nothing of
+     * yesterday's sunrise or sunset is calculated.
+     */
+    public static void addLastNight(List<ZmanListEntry> zmanim, SharedPreferences mSettingsPreferences, SharedPreferences mSharedPreferences, ROZmanimCalendar mROZmanimCalendar, JewishDateInfo mJewishDateInfo) {
+        if (mROZmanimCalendar instanceof ZmanimListProvider) {// a calendar with its own list of zmanim: its last one isn't known here
+            addZmanim(zmanim, false, mSettingsPreferences, mSharedPreferences, mROZmanimCalendar, mJewishDateInfo, true);
+        } else {
+            addChatzotLayla(zmanim, mROZmanimCalendar, names(mSharedPreferences));
+        }
     }
 
     private static void addRTZman(List<ZmanListEntry> zmanim, SharedPreferences mSettingsPreferences, ROZmanimCalendar mROZmanimCalendar, ZmanimNames zmanimNames, boolean isForTomorrow) {
@@ -369,33 +396,43 @@ public class ZmanimFactory {
     }
 
     /**
-     * The next {@code count} zmanim after now, in time order, drawn from the same list the app shows for yesterday, today
-     * and tomorrow.
+     * The next {@code count} zmanim after now, in time order, from the lists the app shows. Only what can hold them is calculated:
+     * today's list, last night's chatzot (it may be after 12 AM), and tomorrow's list once today's hasn't enough left (only
+     * tomorrow's dawn, for the single next zman).
      */
     public static List<ZmanListEntry> getUpcomingZmanim(LocalDate mCurrentDateShown, ROZmanimCalendar roZmanimCalendar, JewishDateInfo mJewishDateInfo, SharedPreferences mSettingsPreferences, SharedPreferences mSharedPreferences, int count) {
+        LocalDate today = LocalDate.now(roZmanimCalendar.getGeoLocation().getZoneId());// the place's date: the phone may be in another zone
+        return getUpcomingZmanim(today, Instant.now(), mCurrentDateShown, roZmanimCalendar, mJewishDateInfo, mSettingsPreferences, mSharedPreferences, count);
+    }
+
+    static List<ZmanListEntry> getUpcomingZmanim(LocalDate today, Instant now, LocalDate mCurrentDateShown, ROZmanimCalendar roZmanimCalendar, JewishDateInfo mJewishDateInfo, SharedPreferences mSettingsPreferences, SharedPreferences mSharedPreferences, int count) {
         List<ZmanListEntry> zmanim = new ArrayList<>();
-        LocalDate today = LocalDate.now();
         ROZmanimCalendar mROZmanimCalendar = roZmanimCalendar.getCopy();
+        mROZmanimCalendar.setAmudehHoraah(mSettingsPreferences.getBoolean("LuachAmudeiHoraah", false));
 
-        today = today.minusDays(1);
+        mROZmanimCalendar.setLocalDate(today.minusDays(1));
+        mJewishDateInfo.setLocalDate(today.minusDays(1));
+        addLastNight(zmanim, mSettingsPreferences, mSharedPreferences, mROZmanimCalendar, mJewishDateInfo);
+
         mROZmanimCalendar.setLocalDate(today);
         mJewishDateInfo.setLocalDate(today);
-        // we only care about the date
-        addZmanim(zmanim, false, mSettingsPreferences, mSharedPreferences, mROZmanimCalendar, mJewishDateInfo, true);//for the previous day
+        addZmanim(zmanim, false, mSettingsPreferences, mSharedPreferences, mROZmanimCalendar, mJewishDateInfo, true);
 
-        today = today.plusDays(1);
-        mROZmanimCalendar.setLocalDate(today);
-        mJewishDateInfo.setLocalDate(today);
-        addZmanim(zmanim, false, mSettingsPreferences, mSharedPreferences, mROZmanimCalendar, mJewishDateInfo, true);//for the current day
+        // today's list may also hold times of tomorrow (when Shabbat or Yom Tov ends): those come after tomorrow's own first zmanim
+        Instant tonight = mROZmanimCalendar.getSolarMidnight();
+        long left = zmanim.stream().filter(z -> z.getZman() != null && z.getZman().isAfter(now) && (tonight == null || !z.getZman().isAfter(tonight))).count();
+        if (left < count || mROZmanimCalendar instanceof ZmanimListProvider) {
+            mROZmanimCalendar.setLocalDate(today.plusDays(1));
+            mJewishDateInfo.setLocalDate(today.plusDays(1));
+            boolean onlyDawn = count == 1 && !(mROZmanimCalendar instanceof ZmanimListProvider) && mROZmanimCalendar.getAlotHashachar() != null;
+            if (onlyDawn) {
+                addDawn(zmanim, mROZmanimCalendar, mJewishDateInfo, names(mSharedPreferences));
+            } else {
+                addZmanim(zmanim, false, mSettingsPreferences, mSharedPreferences, mROZmanimCalendar, mJewishDateInfo, true);
+            }
+        }
 
-        today = today.plusDays(1);
-        mROZmanimCalendar.setLocalDate(today);
-        mJewishDateInfo.setLocalDate(today);
-        addZmanim(zmanim, false, mSettingsPreferences, mSharedPreferences, mROZmanimCalendar, mJewishDateInfo, true);//for the next day
-
-        mROZmanimCalendar.setLocalDate(mCurrentDateShown);
         mJewishDateInfo.setLocalDate(mCurrentDateShown);//reset
-        Instant now = Instant.now();
         List<ZmanListEntry> upcoming = new ArrayList<>();
         for (ZmanListEntry zmanListEntry : zmanim) {
             if (zmanListEntry.getZman() != null && zmanListEntry.getZman().isAfter(now)) {

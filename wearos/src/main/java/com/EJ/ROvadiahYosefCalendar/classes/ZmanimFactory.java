@@ -262,11 +262,27 @@ public class ZmanimFactory {
                 || mSharedPreferences.getBoolean("AlwaysShowRT", false)) {
             addRTZman(zmanim, mSharedPreferences, mROZmanimCalendar, zmanimNames, false);
         }
+        addChatzotLayla(zmanim, mROZmanimCalendar, zmanimNames);
+    }
+
+    /** The last zman of a day's list. It needs no sunrise or sunset. */
+    private static void addChatzotLayla(List<ZmanListEntry> zmanim, ROZmanimCalendar mROZmanimCalendar, ZmanimNames zmanimNames) {
         zmanim.add(new ZmanListEntry(zmanimNames.getChatzotLaylaString(),
                 mROZmanimCalendar.getSolarMidnight(),
                 ROUND_LATER,
                 CHATZOT_LAYLA_ZMAN,
                 "NightChatzot"));
+    }
+
+    /**
+     * What may still be to come, after 12 AM, of the calendar's date when that is yesterday: chatzot layla, the last zman of its list. The rest
+     * of the list has passed by then (up to about 62 degrees north or south, where the nights are always long enough).
+     */
+    public static void addLastNight(List<ZmanListEntry> zmanim, SharedPreferences mSharedPreferences, ROZmanimCalendar mROZmanimCalendar) {
+        addChatzotLayla(zmanim, mROZmanimCalendar, new ZmanimNames(
+                mSharedPreferences.getBoolean("isZmanimInHebrew", false),
+                mSharedPreferences.getBoolean("isZmanimEnglishTranslated", false),
+                mSharedPreferences.getBoolean("isZmanimAmericanized", false)));
     }
 
     private static void addRTZman(List<ZmanListEntry> zmanim, SharedPreferences mSettingsPreferences, ROZmanimCalendar mROZmanimCalendar, ZmanimNames zmanimNames, boolean isForTomorrow) {
@@ -333,7 +349,8 @@ public class ZmanimFactory {
     }
 
     public static ZmanListEntry getNextUpcomingZman(LocalDate mCurrentDateShown, ROZmanimCalendar roZmanimCalendar, JewishDateInfo mJewishDateInfo, SharedPreferences mSharedPreferences) {
-        return getPreviousAndNextZman(mCurrentDateShown, roZmanimCalendar, mJewishDateInfo, mSharedPreferences)[1];
+        List<ZmanListEntry> upcoming = getUpcomingZmanim(mCurrentDateShown, roZmanimCalendar, mJewishDateInfo, mSharedPreferences);
+        return upcoming.isEmpty() ? null : upcoming.get(0);
     }
 
     /**
@@ -343,7 +360,7 @@ public class ZmanimFactory {
     public static ZmanListEntry[] getPreviousAndNextZman(LocalDate mCurrentDateShown, ROZmanimCalendar roZmanimCalendar, JewishDateInfo mJewishDateInfo, SharedPreferences mSharedPreferences) {
         ZmanListEntry theZman = null;
         ZmanListEntry previous = null;
-        List<ZmanListEntry> zmanim = zmanimFromYesterdayToTomorrow(mCurrentDateShown, roZmanimCalendar, mJewishDateInfo, mSharedPreferences);
+        List<ZmanListEntry> zmanim = zmanimFromYesterdayToTomorrow(mCurrentDateShown, roZmanimCalendar, mJewishDateInfo, mSharedPreferences, false);
         //find the next upcoming zman that is after the current time and before all the other zmanim
         Instant now = Instant.now();
         for (ZmanListEntry zmanListEntry: zmanim) {
@@ -363,7 +380,7 @@ public class ZmanimFactory {
     public static List<ZmanListEntry> getUpcomingZmanim(LocalDate mCurrentDateShown, ROZmanimCalendar roZmanimCalendar, JewishDateInfo mJewishDateInfo, SharedPreferences mSharedPreferences) {
         Instant now = Instant.now();
         List<ZmanListEntry> upcoming = new ArrayList<>();
-        for (ZmanListEntry zmanListEntry : zmanimFromYesterdayToTomorrow(mCurrentDateShown, roZmanimCalendar, mJewishDateInfo, mSharedPreferences)) {
+        for (ZmanListEntry zmanListEntry : zmanimFromYesterdayToTomorrow(mCurrentDateShown, roZmanimCalendar, mJewishDateInfo, mSharedPreferences, true)) {
             if (zmanListEntry.getZman() != null && zmanListEntry.getZman().isAfter(now)) {
                 upcoming.add(zmanListEntry);
             }
@@ -372,7 +389,8 @@ public class ZmanimFactory {
         return upcoming;
     }
 
-    private static List<ZmanListEntry> zmanimFromYesterdayToTomorrow(LocalDate mCurrentDateShown, ROZmanimCalendar roZmanimCalendar, JewishDateInfo mJewishDateInfo, SharedPreferences mSharedPreferences) {
+    /** onlyUpcoming: of yesterday, only what may still be to come ({@link #addLastNight}). */
+    private static List<ZmanListEntry> zmanimFromYesterdayToTomorrow(LocalDate mCurrentDateShown, ROZmanimCalendar roZmanimCalendar, JewishDateInfo mJewishDateInfo, SharedPreferences mSharedPreferences, boolean onlyUpcoming) {
         List<ZmanListEntry> zmanim = new ArrayList<>();
         LocalDate today = LocalDate.now();
         ROZmanimCalendar mROZmanimCalendar = roZmanimCalendar.getCopy();
@@ -381,7 +399,11 @@ public class ZmanimFactory {
         mROZmanimCalendar.setLocalDate(today);
         mJewishDateInfo.setLocalDate(today);
         // we only care about the date
-        addZmanim(zmanim, false, mSharedPreferences, mROZmanimCalendar, mJewishDateInfo, true);//for the previous day
+        if (onlyUpcoming) {
+            addLastNight(zmanim, mSharedPreferences, mROZmanimCalendar);
+        } else {
+            addZmanim(zmanim, false, mSharedPreferences, mROZmanimCalendar, mJewishDateInfo, true);//for the previous day
+        }
 
         today = today.plusDays(1);
         mROZmanimCalendar.setLocalDate(today);

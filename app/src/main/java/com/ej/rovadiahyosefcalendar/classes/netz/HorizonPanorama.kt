@@ -18,7 +18,7 @@ import kotlin.math.sqrt
 import kotlin.math.tan
 
 /**
- * What to look at. eyeM: eye height above sea level, or null = ground height under (lat, lon) + 1.7 m. horizon: the server's
+ * What to look at. eyeM: eye height above sea level, or null = ground height under (lat, lon) + 1.8 m (the server's eye height, ChaiTables'). horizon: the server's
  * horizon from this point (its DEM points say how far the ridge is in each direction, so rays stop just past it and the tiles
  * behind it aren't downloaded); terrainKey: the terrain version that horizon was built from (see [TerrainTiles]).
  */
@@ -271,7 +271,7 @@ object PanoramaRenderer {
         val t2 = System.nanoTime() // clock-read-ok
         val eye = view.eyeM ?: run {
             ray.atObserver()
-            field.height(14, ray.xf, ray.yf) + 1.7
+            field.height(14, ray.xf, ray.yf) + 1.8
         }
 
         // Pass 2: march front to back with a y-buffer; in bands on all cores, as pass 1: each column writes only its own pixels,

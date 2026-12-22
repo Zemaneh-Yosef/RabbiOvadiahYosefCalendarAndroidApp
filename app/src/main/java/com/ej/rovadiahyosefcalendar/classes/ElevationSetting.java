@@ -11,8 +11,8 @@ import androidx.preference.PreferenceManager;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * The one switch for elevation: the ground elevation of each location (its height above sea level) and the terrain horizon
- * downloaded for the visible sunrise and sunset (the ROYZmanim refraction server). Both are on or off together.
+ * The switch for elevation: whether sunrise and sunset, and the zmanim counted from them, are the elevated ones (the ground elevation
+ * of each location, over its base level) or the sea-level (mishor) ones. The visible sunrise doesn't depend on it.
  * <p>
  * Until the user sets it, it is on, unless the refraction server could not be reached: then it falls back to the old default,
  * on in Israel and off outside it. The server is assumed reachable each time the app starts, until a request to it fails.
@@ -36,7 +36,7 @@ public final class ElevationSetting {
 
     private ElevationSetting() {}
 
-    /** Whether the ground elevation and the terrain horizon are used: the user's choice, else the default. */
+    /** Whether the ground elevation is used: the user's choice, else the default. */
     public static boolean isEnabled(Context context) {
         SharedPreferences settings = PreferenceManager.getDefaultSharedPreferences(context);
         if (settings.contains(KEY)) {

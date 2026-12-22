@@ -87,8 +87,8 @@ import java.util.List;
  * <br>
  * {@link #getSofZmanBiurChametzMGA()} for sof zman biur chametz, not in kosherjava.
  * <br>
- * {@link #getChatzot()} reimplemented to use elevation, even though it does not affect the time, I did it this way just because the Ohr Hachaim
- * calendar does the same.
+ * {@link #getChatzot()} is when the Sun is highest ({@link #getSunTransit()}), not halfway between sunrise and sunset, so it doesn't depend on
+ * the weather or the elevation. (The Ohr Hachaim calendar takes the halfway point, up to half a minute away at most latitudes.)
  * <br>
  * {@link #getMinchaGedolaGreaterThan30()}
  * <br>
@@ -497,17 +497,11 @@ public class ROZmanimCalendar extends ZmanimCalendar {
     }
 
     /**
-     * Returns midday but with elevation included if set to true. The {@link #getSunTransit()} method uses sea level sunrise and sunset. Whereas, all
-     * of the zmanim in the Ohr HaChaim use sunrise and sunset adjusted for elevation. This method allows the option of using elevation.
-     * This has almost no effect on the time for midday.
-     * @return midday but with elevation included if set, and setUseElevation() was set to true.
+     * Midday: when the Sun is highest. It needs no sunrise or sunset, so it is known without the weather and never moves when that loads.
+     * Halachic midnight ({@link #getSolarMidnight()}) is likewise when the Sun is lowest, the night after this date's day.
      */
     public Instant getChatzot() {
-        Instant chatzot = getChatzos(getSunriseBasedOnElevationSetting(), getSunsetBasedOnElevationSetting());
-        if (chatzot == null) {
-            return getSunTransit();
-        }
-        return chatzot;
+        return getSunTransit();
     }
 
     public Instant getMinchaGedolaGreaterThan30() {
@@ -557,6 +551,7 @@ public class ROZmanimCalendar extends ZmanimCalendar {
     public BaseLevelDay getBaseLevelDay() {
         String key = getLocalDate() + "|" + getGeoLocation().getLatitude() + "|" + getGeoLocation().getLongitude() + "|"
                 + getGeoLocation().getElevation() + "|" + getGeoLocation().getZoneId() + "|" + isUseElevation() + "|"
+                + RefractionSupport.getElevation() + "|" + com.ej.rovadiahyosefcalendar.classes.royzmanim.OwnBases.getVersion() + "|"
                 + System.identityHashCode(refractionData);
         if (!key.equals(baseLevelDayKey)) {
             BaseLevelDay day = computeBaseLevelDay();
@@ -587,19 +582,21 @@ public class ROZmanimCalendar extends ZmanimCalendar {
 
     /**
      * The listed pair over each event's own base, and the hours' pair with one base at both ends (the longer day). Null without
-     * a base level: elevation off (no terrain horizon), a calculator other than ROYSPACalculator, or no candidates in the
+     * a base level: elevation off, no terrain horizon, a calculator other than ROYSPACalculator, or no candidates in the
      * directions of the day's sunrise or sunset.
      */
     private BaseLevelDay computeBaseLevelDay() {
         ROYSPACalculator calc = getROYCalculator();
-        if (!isUseElevation() || calc == null || refractionData == null || refractionData.getHorizon() == null) {
+        if (!isUseElevation() || !RefractionSupport.getElevation() || calc == null || refractionData == null || refractionData.getHorizon() == null) {
             return null;
         }
         com.ej.rovadiahyosefcalendar.classes.royzmanim.HorizonSet set = refractionData.getHorizon();
         GeoLocation geo = getGeoLocation();
         LocalDate date = getLocalDate();
-        ROYSPACalculator.SetBaseLevel rise = calc.baseLevel(date, geo, set, com.ej.rovadiahyosefcalendar.classes.royzmanim.SolarEvent.SUNRISE, getSeaLevelSunrise());
-        ROYSPACalculator.SetBaseLevel set_ = calc.baseLevel(date, geo, set, com.ej.rovadiahyosefcalendar.classes.royzmanim.SolarEvent.SUNSET, getSeaLevelSunset());
+        // the candidates for this very place and elevation; while they aren't here (they are asked for), the nearest vantage point's
+        com.ej.rovadiahyosefcalendar.classes.royzmanim.OwnBase own = hasBaseCandidates(set) ? com.ej.rovadiahyosefcalendar.classes.royzmanim.OwnBases.forCalendar(geo, set) : null;
+        ROYSPACalculator.SetBaseLevel rise = calc.baseLevel(date, geo, set, com.ej.rovadiahyosefcalendar.classes.royzmanim.SolarEvent.SUNRISE, getSeaLevelSunrise(), own);
+        ROYSPACalculator.SetBaseLevel set_ = calc.baseLevel(date, geo, set, com.ej.rovadiahyosefcalendar.classes.royzmanim.SolarEvent.SUNSET, getSeaLevelSunset(), own);
         if (rise == null || set_ == null) {
             return null;
         }
@@ -740,7 +737,8 @@ public class ROZmanimCalendar extends ZmanimCalendar {
      * such as <em>Sof Zman Krias Shema</em> and <em>Plag Hamincha</em>. His calendars do not publish a <em>zman</em>
      * for <em>Tzais</em>. It should also be noted that <em>Chacham</em> Harari-Raful provided a 25 minute <em>zman</em>
      * for Israel. This API uses 40 minutes year round in any place on the globe by default. This offset can be change
-     *  by calling {@link #setAteretTorahSunsetOffset(double)}.
+     *  by calling {@link #setAteretTorahSunsetOffset(double)}. It is never later than {@link #getSolarMidnight() halachic midnight},
+     *  which comes first only in the far north or south (from about 65 degrees).
      *
      * @return the <code>Instant</code> representing 40 minutes (configurable via {@link #setAteretTorahSunsetOffset})
      *         after sea level sunset. If the calculation can't be computed such as in the Arctic Circle where there is
@@ -751,7 +749,9 @@ public class ROZmanimCalendar extends ZmanimCalendar {
      */
     public Instant getTzaisAteretTorah() {
         long totalNanos = (long) (getAteretTorahSunsetOffset() * MINUTE_NANOS);
-        return getTimeOffset(getListedSunset(), Duration.ofNanos(totalNanos));
+        Instant tzais = getTimeOffset(getListedSunset(), Duration.ofNanos(totalNanos));
+        Instant midnight = getSolarMidnight();
+        return tzais != null && midnight != null && tzais.isAfter(midnight) ? midnight : tzais;
     }
 
     /**
@@ -872,23 +872,6 @@ public class ROZmanimCalendar extends ZmanimCalendar {
         } else {// now is after alot hashachar and solar midnight, so it is definitely after solar midnight
             return true;
         }
-    }
-
-    /**
-     * Overrides the getSolarMidnight method to use the halfway point between two mid-days instead of
-     * the default NOAA calculation.
-     * @return midnight between two mid-days or the default NOAA calculation if sunrise or sunset is null
-     */
-    @Override
-    public Instant getSolarMidnight() {
-        ROZmanimCalendar tomorrow = getCopy();
-        tomorrow.setLocalDate(getLocalDate().plusDays(1));
-        Instant chatzotToday = getChatzot();
-        Instant chatzotTomorrow = tomorrow.getChatzot();
-        if (getSunsetBasedOnElevationSetting() == null || getSunriseBasedOnElevationSetting() == null) {
-            return super.getSolarMidnight();
-        }
-        return getTimeOffset(chatzotToday, Duration.between(chatzotToday, chatzotTomorrow).dividedBy(2));
     }
 
     /**

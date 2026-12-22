@@ -84,7 +84,7 @@ public class SetupElevationActivity extends AppCompatActivity {
                     .putString("elevation" + sCurrentLocationName, "0")// some readers (the widget, the watch) don't check the setting
                     .putString(ElevationSetting.SOURCE_KEY_PREFIX + sCurrentLocationName, ElevationSetting.SOURCE_USER)
                     .putBoolean("isSetup", true).apply();
-            ElevationSetting.set(this, false);// mishor: neither the ground elevation nor the terrain horizon
+            ElevationSetting.set(this, false);// mishor: sea-level times (the visible sunrise stays)
             finish();
         });
 

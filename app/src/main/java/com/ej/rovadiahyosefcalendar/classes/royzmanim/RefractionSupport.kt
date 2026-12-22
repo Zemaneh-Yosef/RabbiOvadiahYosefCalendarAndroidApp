@@ -20,8 +20,13 @@ object RefractionSupport {
 
     /** Whether the weather is used (settings); off = the calculator's default refraction (34.48'). */
     @JvmStatic @Volatile var weather = true
-    /** Whether the terrain horizon is used (settings): the visible sunrise; off = the sea-level (mishor) sunrise. */
+    /** Whether the terrain horizon is used: the visible sunrise, and the base level. Always in the app, whatever its settings. */
     @JvmStatic @Volatile var terrain = true
+    /**
+     * Whether sunrise and sunset are the elevated ones (the elevation setting): over the base level where there is one. The visible
+     * sunrise doesn't depend on it. Off, the calendars are also given an elevation of 0.
+     */
+    @JvmStatic @Volatile var elevation = true
     /** Apply the haze delay to Tzet by degrees (settings; the website's hazeTzet): its haze data are downloaded only while on. */
     @JvmStatic @Volatile var hazeTzet = true
     /** Include water vapour in the refraction (settings; the website's refrHumidity): dew points are downloaded only while on. */
@@ -34,6 +39,11 @@ object RefractionSupport {
     /** The data and the humidity setting (which changes every ray-traced time, so the caches keyed by this are kept apart). */
     private fun dataKey(data: RefractionData?) = (if (data == null) "none" else "d" + System.identityHashCode(data)) + (if (humidity) "|h" else "")
     private fun placeKey(geo: GeoLocation) = "${geo.latitude}|${geo.longitude}|${geo.elevation}|${geo.zoneId}"
+    /**
+     * As [placeKey] without the elevation: the visible sunrise is traced from the horizon's own vantage points at their own heights,
+     * so the place's (which the elevation setting changes) has no part in it.
+     */
+    private fun visiblePlaceKey(geo: GeoLocation) = "${geo.latitude}|${geo.longitude}|${geo.zoneId}"
 
     /** The data for a place as stored, less what the settings turn off (null when all is off or nothing is stored yet). */
     @JvmStatic
@@ -178,9 +188,9 @@ object RefractionSupport {
     @JvmStatic
     fun isVisibleSunriseKnown(data: RefractionData?, geo: GeoLocation, date: LocalDate, options: VisibleOptions, tag: String = ""): Boolean {
         if (data?.horizon == null) return true
-        val key = dataKey(data) + "|" + placeKey(geo) + "|" + options + "|" + tag + "|"
+        val key = dataKey(data) + "|" + visiblePlaceKey(geo) + "|" + options + "|" + tag + "|"
         if (synchronized(visibleCache) { visibleCache[key + date] } != null) return true
-        val stored = VisibleSunriseStore.get(placeKey(geo) + "|" + options + "|" + tag + "|" + date)
+        val stored = VisibleSunriseStore.get(visiblePlaceKey(geo) + "|" + options + "|" + tag + "|" + date)
         return stored != null && stored.first == fingerprint(data)
     }
 
@@ -188,17 +198,17 @@ object RefractionSupport {
     @JvmStatic
     fun isVisibleSunrisePending(data: RefractionData?, geo: GeoLocation, date: LocalDate, options: VisibleOptions, tag: String = ""): Boolean {
         if (data?.horizon == null) return false
-        val key = dataKey(data) + "|" + placeKey(geo) + "|" + options + "|" + tag + "|"
+        val key = dataKey(data) + "|" + visiblePlaceKey(geo) + "|" + options + "|" + tag + "|"
         return synchronized(pending) { pending.contains(key + date) }
     }
 
     @JvmStatic
     fun visibleSunrise(data: RefractionData?, geo: GeoLocation, date: LocalDate, options: VisibleOptions, defer: Boolean, tag: String = ""): Pair<Double, Boolean> {
         val horizon = data?.horizon ?: return Pair(Double.NaN, false)
-        val key = dataKey(data) + "|" + placeKey(geo) + "|" + options + "|" + tag + "|"
+        val key = dataKey(data) + "|" + visiblePlaceKey(geo) + "|" + options + "|" + tag + "|"
         synchronized(visibleCache) { visibleCache[key + date] }?.let { return Pair(it, false) }
         // computed in an earlier run of the app: the same data -> the same time; older data -> a close estimate meanwhile
-        val storeKey = placeKey(geo) + "|" + options + "|" + tag + "|" + date
+        val storeKey = visiblePlaceKey(geo) + "|" + options + "|" + tag + "|" + date
         val fingerprint = fingerprint(data)
         val stored = VisibleSunriseStore.get(storeKey)
         if (stored != null && stored.first == fingerprint) {
@@ -210,7 +220,8 @@ object RefractionSupport {
         val compute = {
             // another copy of the same data (a reload: another key here) may have queued this day too and just finished it
             val done = VisibleSunriseStore.get(storeKey)?.takeIf { it.first == fingerprint }?.second
-            val ms = done ?: try { calc.getVisibleSunrise(date, geo, horizon, options) } catch (e: Exception) {
+            val place = GeoLocation(geo.locationName, geo.latitude, geo.longitude, 0.0, geo.zoneId)// see visiblePlaceKey
+            val ms = done ?: try { calc.getVisibleSunrise(date, place, horizon, options) } catch (e: Exception) {
                 Log.e(TAG, "Visible sunrise failed", e)
                 RefractionStatus.computeFailed(geo.latitude, geo.longitude)// the screens tell the user (the sea-level sunrise is shown)
                 Double.NaN
@@ -252,22 +263,7 @@ object RefractionSupport {
     private fun fingerprint(data: RefractionData): String {
         val k = dataKey(data)
         synchronized(fingerprints) { fingerprints[k] }?.let { return it }
-        var h = 17L
-        fun mix(v: Double) { h = h * 31 + v.toBits() }
-        fun mixProfile(p: HorizonProfile?) {
-            if (p == null) { mix(-1.0); return }
-            mix(p.points.size.toDouble())
-            for (pt in p.points) {
-                mix(pt.azimuthDeg)
-                when (pt) {
-                    is DemHorizonPoint -> { mix(pt.distanceKm); mix(pt.heightM) }
-                    is ObservedHorizonPoint -> mix(pt.elevationDeg)
-                }
-            }
-        }
-        data.horizon?.let { set ->
-            for (p in set.points) { mix(p.lat); mix(p.lon); mix(p.height); mixProfile(p.sunrise); mixProfile(p.sunset) }
-        }
+        val h = data.horizon?.contentHash ?: 17L
         // the build too: a calculation changed by an update (or a new debug build) gives other times from the same data
         val f = "${data.forecastFetchedAt ?: "none"}|${data.normals != null}|${java.lang.Long.toHexString(h)}${if (humidity) "|h" else ""}|${RefractionRepository.buildId}"
         synchronized(fingerprints) { fingerprints[k] = f }

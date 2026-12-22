@@ -433,6 +433,35 @@ object Refraction {
         return -acos(min(1.0, (1 + atm.nm1(floorM)) * (R + floorM) / ((1 + atm.nm1(ho)) * (R + ho)))) / DEG
     }
 
+    /**
+     * Ground distance (m) from the eye to where its level horizon over a surface at floorM lies, with rays bent by one curvature,
+     * -dn/dh at the mean height of the eye and the floor (as [terrestrialRefraction] bends them): over an Earth of radius
+     * 1 / (1/R - curvature) they are straight, and touch it at Re * acos(Re / (Re + ho - floorM)). 0 when the eye is not above the
+     * floor; infinite where the rays bend as sharply as the Earth curves (they never come down to it).
+     */
+    @JvmStatic
+    fun floorTangentM(atm: Medium, ho: Double, floorM: Double, R: Double): Double {
+        if (!(ho > floorM)) return 0.0
+        val inv = 1 / R + atm.dndh((ho + floorM) / 2)
+        if (!(inv > 0)) return Double.POSITIVE_INFINITY
+        val re = 1 / inv
+        return re * acos(re / (re + ho - floorM))
+    }
+
+    /**
+     * Whether the level horizon over a direction's floor counts for its point of the server's horizon ([heightM], the farthest of it
+     * and its alternates [farM] away). The floor is the lowest surface out to the farthest point only: it says nothing of the land
+     * beyond, so the level horizon over it (a plain at that height out to wherever its horizon lies) holds only where that surface
+     * is known to be there:
+     *  - the point itself is on the floor: the horizon is that surface (the sea, a lake, a plain);
+     *  - the floor's horizon lies nearer than the farthest point: a ray to the point would pass beneath it (the far shore across Lake
+     *    Michigan). A ray traced through the air ([Medium.hasHeightAt], [terrainRays]) finds that itself: it stops at the surface, and
+     *    the point's elevation is the surface's edge.
+     * A ridge nearer than the floor's horizon (a hill's valley below a nearer ridge) stands as it is seen.
+     */
+    internal fun floorHorizonCounts(atm: Medium, ho: Double, heightM: Double, farM: Double, floorM: Double, R: Double, terrainRays: Boolean): Boolean =
+        !(heightM > floorM) || !(terrainRays && atm.hasHeightAt) && floorTangentM(atm, ho, floorM, R) <= farM
+
     /** Terrestrial refraction (degrees) toward a target: the ray's curvature at the mean height times half the path. */
     @JvmStatic
     fun terrestrialRefraction(atm: Medium, h1: Double, h2: Double, pathM: Double) = -atm.dndh((h1 + h2) / 2) * pathM / 2 / DEG
@@ -994,7 +1023,11 @@ object Refraction {
                 else { hi = m; ghi = clr(m); if (side > 0) glo /= 2; side = 1 }
                 it++
             }
-            val aHit = hi + 1e-7
+            // Within ~1e-6 deg of the edge a ray's steps can fall either side of its lowest point, so clear and blocked directions
+            // alternate there. The horizon and the ray 1e-7 deg above it (where the refraction table starts) must both be clear,
+            // or no refraction can be had for it.
+            var aHit = hi + 1e-7
+            for (i in 0 until 50) { if (!blocked(aHit) && !blocked(aHit + 1e-7)) break; aHit += 1e-6 }
             if (!warmWater || floorM < 0) return aHit
             fun trueAlt(a: Double): Double { val x = run(ho, a, R, 0.0, false); return if (x.isNaN()) Double.POSITIVE_INFINITY else a - x }
             val span = 0.6

@@ -33,7 +33,7 @@ class J(raw: Any?) {
 }
 
 object Fixtures {
-    private fun text(name: String): String =
+    fun text(name: String): String =
         (Fixtures::class.java.classLoader!!.getResource(name) ?: error("missing test resource $name")).readText()
 
     fun json(name: String): J = J(JSONObject(text(name)))

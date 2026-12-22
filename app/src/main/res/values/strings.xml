@@ -516,7 +516,7 @@
     <string name="use_refraction_data">Weather</string>
     <string name="use_refraction_data_summary">Compute sunrise and sunset through the actual air of the day (Open-Meteo and the ROYZmanim refraction server). Weather data by Open-Meteo.com.</string>
     <string name="use_ground_and_horizon_elevation">Elevation</string>
-    <string name="use_ground_and_horizon_elevation_summary">Use the ground elevation of your location and the terrain horizon around you for sunrise and sunset (the ROYZmanim refraction server). Off: sea-level (mishor) times.</string>
+    <string name="use_ground_and_horizon_elevation_summary">Use the ground elevation of your location for sunrise and sunset. Off: sea-level (mishor) times. The visible sunrise is the same either way.</string>
     <string name="use_humidity">Humidity in the Refraction</string>
     <string name="use_humidity_summary">Include water vapor in the refraction of the weather. Moves sunrise and sunset by a few seconds at most. Dew points by Open-Meteo.com.</string>
     <string name="use_haze_tzet">Haze for Shabbat Ends</string>

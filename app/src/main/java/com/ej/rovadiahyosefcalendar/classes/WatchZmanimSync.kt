@@ -136,7 +136,7 @@ object WatchZmanimSync {
                 val zone = java.time.ZoneId.of(j.optString("tz", java.time.ZoneId.systemDefault().id))
                 val elevation = if (ElevationSetting.isEnabled(app)) groundHeight(app, lat, lon) else 0.0
                 val geo = GeoLocation("", lat, lon, elevation, zone)
-                val loading = RefractionRepository.refreshIfStale(lat, lon) { executor.execute { sendHere(app, nodeId, geo) } }
+                val loading = RefractionRepository.refreshIfStale(lat, lon, elevation.takeIf { RefractionSupport.elevation }) { executor.execute { sendHere(app, nodeId, geo) } }
                 Log.d(TAG, "The watch asked for its place, weather loading: $loading")
                 sendHere(app, nodeId, geo)
             } catch (e: Exception) {
@@ -194,7 +194,8 @@ object WatchZmanimSync {
                 // the seasonal hours' pair (with a base level, one base at both ends)
                 .put("hsr", iso(cal.sunriseBasedOnElevationSetting))
                 .put("hss", iso(cal.sunsetBasedOnElevationSetting))
-                .put("netz", iso(cal.getHaNetz(true)))
+                // yesterday's has passed: sent when it is known, not calculated for this
+                .put("netz", iso(if (i >= 0 || cal.isHaNetzKnown) cal.getHaNetz(true) else null))
                 .put("tz7165", iso(cal.getDegreeTzetWithHaze(7.165)))
                 // the 8.5 degree limits of the Amudei Horaah dawn and nightfall, from the phone's calculator
                 .put("r85", iso(cal.getSunriseOffsetByDegrees(ZmanimCalendar.GEOMETRIC_ZENITH + 8.5)))

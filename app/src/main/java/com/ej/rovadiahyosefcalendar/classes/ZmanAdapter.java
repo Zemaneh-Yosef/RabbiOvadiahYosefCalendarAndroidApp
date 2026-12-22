@@ -53,6 +53,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 
 public class ZmanAdapter extends RecyclerView.Adapter<ZmanAdapter.ZmanViewHolder> {
 
@@ -82,6 +83,35 @@ public class ZmanAdapter extends RecyclerView.Adapter<ZmanAdapter.ZmanViewHolder
 
     public List<ZmanListEntry> getZmanim() {
         return zmanim;
+    }
+
+    /**
+     * Takes a newly calculated list if every row would look the same as now, so the rows on the screen can stay as they are.
+     * @param next the zman marked as the next one in the new list
+     * @param shownNext the one marked in the rows shown now
+     * @return false if any row differs: the list must be drawn again (nothing was changed here)
+     */
+    public boolean replaceIfLooksSame(List<ZmanListEntry> newZmanim, Instant next, Instant shownNext) {
+        if (zmanim == null || newZmanim == null || zmanim.size() != newZmanim.size()
+                || isZmanimInHebrew != mSharedPreferences.getBoolean("isZmanimInHebrew", false)) {
+            return false;
+        }
+        for (int i = 0; i < zmanim.size(); i++) {
+            ZmanListEntry a = zmanim.get(i);
+            ZmanListEntry b = newZmanim.get(i);
+            if (!Objects.equals(a.getTitle(), b.getTitle()) || a.getZmanListEntryType() != b.getZmanListEntryType()
+                    || a.isNoteworthyZman() != b.isNoteworthyZman() || a.isShouldBeDimmed() != b.isShouldBeDimmed()
+                    || a.getSecondTreatment() != b.getSecondTreatment() || !Objects.equals(a.getNotificationKey(), b.getNotificationKey())
+                    || (a.getZman() == null) != (b.getZman() == null)) {
+                return false;
+            }
+            if (a.getZman() != null && (a.getZman().equals(shownNext) != b.getZman().equals(next)
+                    || (!a.getZman().equals(b.getZman()) && !Utils.formatZmanTime(context, a).equals(Utils.formatZmanTime(context, b))))) {
+                return false;
+            }
+        }
+        zmanim = newZmanim;// the exact times (a fraction of a second may differ): what the arrow is matched with
+        return true;
     }
 
     @NotNull

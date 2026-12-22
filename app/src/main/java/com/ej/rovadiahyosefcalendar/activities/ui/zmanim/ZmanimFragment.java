@@ -187,7 +187,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                     // This calculation replaces any still running, including the first one when the screen opens (the stored data
                     // are read in the background, so they can land while it runs). The replaced one leaves revealing the list to
                     // this one, so this has to hide the loading shimmer too.
-                    showDailyZmanimWhenReady(() -> {
+                    showDailyZmanimWhenReady(true, () -> {
                         if (binding != null && binding.shimmerLayout.getVisibility() == View.VISIBLE) {
                             binding.shimmerLayout.setVisibility(View.GONE);
                             setWeeklyViewVisibility(false);
@@ -265,6 +265,8 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
     private static final ExecutorService BACKGROUND_EXECUTOR = Executors.newSingleThreadExecutor();
     private int mNextZmanRequest;// only the latest request's result is used
     private int mDailyListRequest;// same for the zmanim list
+    private boolean mDailyListMustRedraw = true;// something besides the data changed since the list was drawn (a setting, the date)
+    private Instant mDailyListNextZman;// the next zman marked in the list as drawn
     private int mLatestBackgroundDailyListRequest;// the newest request calculated in the background, see showDailyZmanimWhenReady
 
     //android views:
@@ -908,7 +910,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
         }
         sROZmanimCalendar.setAmudehHoraah(sSettingsPreferences.getBoolean("LuachAmudeiHoraah", false));
         // the place's weather, terrain horizon and haze, fetched in the background when stale (the list redraws when they land)
-        RefractionRepository.ensureFresh(sLatitude, sLongitude);
+        RefractionRepository.ensureFresh(sLatitude, sLongitude, ElevationSetting.isEnabled(mContext) ? sElevation : null);
     }
 
     /**
@@ -989,6 +991,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
     @SuppressLint("NotifyDataSetChanged")
     private void updateDailyZmanim() {
         mDailyListRequest++;// a list still being calculated in the background (see showDailyZmanimWhenReady) is now out of date
+        mDailyListMustRedraw = true;
         updateDailyZmanim(null);
     }
 
@@ -1002,6 +1005,17 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
      *                summary are filled in.
      */
     private void showDailyZmanimWhenReady(Runnable onShown) {
+        showDailyZmanimWhenReady(false, onShown);
+    }
+
+    /**
+     * @param onlyNewData only the place or the data the times are calculated from may have changed (not a setting, such as the colors): the rows shown are
+     *                    left alone when every one of them would look the same
+     */
+    private void showDailyZmanimWhenReady(boolean onlyNewData, Runnable onShown) {
+        if (!onlyNewData) {
+            mDailyListMustRedraw = true;// also if a request for new data replaces this one
+        }
         int request = ++mDailyListRequest;
         mLatestBackgroundDailyListRequest = request;
         LocalDate dateShown = sCurrentDateShown;
@@ -1041,7 +1055,18 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
             boolean sameDay = Objects.equals(sCurrentDateShown, mDailyListDate);
             mDailyListDate = sCurrentDateShown;
             int scrollY = mNestedScrollView != null ? mNestedScrollView.getScrollY() : 0;
-            mMainRecyclerView.setAdapter(new ZmanAdapter(mContext, prebuiltZmanim != null ? finishZmanimList(prebuiltZmanim) : getZmanimList(false),
+            List<ZmanListEntry> zmanim = prebuiltZmanim != null ? finishZmanimList(prebuiltZmanim) : getZmanimList(false);
+            boolean mustRedraw = mDailyListMustRedraw;
+            Instant shownNextZman = mDailyListNextZman;
+            mDailyListMustRedraw = false;
+            mDailyListNextZman = sNextUpcomingZman;
+            if (!mustRedraw && sameDay && mMainRecyclerView.getAdapter() instanceof ZmanAdapter shown
+                    && shown.replaceIfLooksSame(zmanim, sNextUpcomingZman, shownNextZman)) {
+                MainFragmentManagerActivity.refreshSidebar();
+                startShowcaseIfNeeded();
+                return;
+            }
+            mMainRecyclerView.setAdapter(new ZmanAdapter(mContext, zmanim,
                     () -> {
                         ZmanAdapter zmanAdapter = (ZmanAdapter) mMainRecyclerView.getAdapter();
                         if (zmanAdapter != null) {
@@ -1150,7 +1175,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                 }
                 return true;
             } else if (itemId == R.id.use_elevation) {
-                ElevationSetting.set(mContext, !ElevationSetting.isEnabled(mContext));// the ground elevation and the terrain horizon
+                ElevationSetting.set(mContext, !ElevationSetting.isEnabled(mContext));// the ground elevation (not the visible sunrise)
                 item.setChecked(ElevationSetting.isEnabled(mContext));
                 resolveElevation(() -> {
                     instantiateZmanimCalendar();
@@ -1216,7 +1241,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
 
     /**
      * Finds the next upcoming zman (the one marked with an arrow in the list) on a background thread. It calculates every zman of
-     * yesterday, today and tomorrow, which takes about half a second with the SPA calculator: on the main thread, that froze the app
+     * today, which may take a few tenths of a second with the SPA calculator: on the main thread, that froze the app
      * (and the loading shimmer) every time the zmanim were loaded. The calculation works on copies, so it never touches the calendar
      * and the date info that the screen is using. When it is done, the arrow is updated and the next update is scheduled.
      *
@@ -1237,6 +1262,9 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
             Instant next = nextZman == null || nextZman.getZman() == null
                     ? Instant.now().plusSeconds(30)// try again in 30 seconds
                     : nextZman.getZman();
+            // today's visible sunrise was asked for above: tomorrow's is calculated after it, ready for a swipe to the next day
+            calendar.setLocalDate(LocalDate.now(calendar.getGeoLocation().getZoneId()).plusDays(1));
+            calendar.getHaNetz();
             mHandler.post(() -> {
                 if (request != mNextZmanRequest || binding == null) {
                     return;// a newer request replaced this one, or the screen is gone
@@ -1257,6 +1285,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                         updateWeeklyZmanim();
                     } else if (mMainRecyclerView != null && mMainRecyclerView.getAdapter() != null) {
                         mMainRecyclerView.getAdapter().notifyDataSetChanged();// the rows draw the arrow next to sNextUpcomingZman
+                        mDailyListNextZman = next;
                     }
                 }
                 createBackgroundThreadForNextUpcomingZman();
@@ -2429,8 +2458,9 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                                         setWeeklyViewVisibility(true);
                                     }
                                 } else {// the shimmer keeps animating while the zmanim are calculated in the background
-                                    showDailyZmanimWhenReady(() -> {
-                                        if (mNestedScrollView != null) {
+                                    // often the same place as shown already: the list then stays as it is, where the user scrolled it to
+                                    showDailyZmanimWhenReady(true, () -> {
+                                        if (mNestedScrollView != null && binding != null && binding.shimmerLayout.getVisibility() == View.VISIBLE) {
                                             mNestedScrollView.scrollTo(0, mCurrentPosition);
                                         }
                                         if (binding != null) {

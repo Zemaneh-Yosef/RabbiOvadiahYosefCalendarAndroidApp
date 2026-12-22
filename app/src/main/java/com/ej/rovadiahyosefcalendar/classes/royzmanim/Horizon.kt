@@ -50,8 +50,31 @@ class HorizonSetPoint(
  * can be the same ones; null when the server didn't say.
  * minKm: the server's params.minKm, the distance from which each point's floorM hold (it leaves out the terrain nearer); null when
  * the server didn't say (1 km, its default, is then used).
+ * base: the server's base level settings its baseCandidates were computed with (terrain.base).
  */
-class HorizonSet(val mode: String, val points: List<HorizonSetPoint>, val algorithm: Int? = null, val terrainKey: String? = null, val minKm: Double? = null, val fullHorizons: Boolean = false) : Horizon
+class HorizonSet(val mode: String, val points: List<HorizonSetPoint>, val algorithm: Int? = null, val terrainKey: String? = null, val minKm: Double? = null, val fullHorizons: Boolean = false,
+                 knownHash: Long? = null, val base: String? = null) : Horizon {
+    /** A hash of what the visible sunrise depends on, the same in every run of the app (knownHash: as stored with the set). */
+    val contentHash: Long by lazy { knownHash ?: computeHash() }
+
+    private fun computeHash(): Long {
+        var h = 17L
+        fun mix(v: Double) { h = h * 31 + v.toBits() }
+        fun mixProfile(p: HorizonProfile?) {
+            if (p == null) { mix(-1.0); return }
+            mix(p.points.size.toDouble())
+            for (pt in p.points) {
+                mix(pt.azimuthDeg)
+                when (pt) {
+                    is DemHorizonPoint -> { mix(pt.distanceKm); mix(pt.heightM) }
+                    is ObservedHorizonPoint -> mix(pt.elevationDeg)
+                }
+            }
+        }
+        for (p in points) { mix(p.lat); mix(p.lon); mix(p.height); mixProfile(p.sunrise); mixProfile(p.sunset) }
+        return h
+    }
+}
 
 /** Which part of the Sun's disk decides a visible sunrise / sunset. */
 enum class Limb {

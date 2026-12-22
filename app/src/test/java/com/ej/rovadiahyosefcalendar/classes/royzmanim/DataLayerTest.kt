@@ -130,7 +130,7 @@ class DataLayerTest {
         // by listing the folder (so no "index"), and the horizon is not keyed by the terrain version.
         val files = data.dir.list()!!.toSet()
         val id = "31.78330_35.21670"
-        for (f in listOf("$id.cells.json", "$id.forecast.json", "$id.normals.json", "$id.haze.json", "$id.sky.json", "$id.static.json",
+        for (f in listOf("$id.cells.json", "$id.forecast.json", "$id.normals.json", "$id.haze.json", "$id.sky.json", "$id.static.bin",
             "reference_climate_30_35.json")) assertTrue("missing $f in ${files.sorted()}", f in files)
 
         // a new launch (nothing in memory, the same folder) half an hour later: what is stored is read without any network
@@ -152,6 +152,44 @@ class DataLayerTest {
         val near = RefractionRepository.cached(place.lat + 0.0001, place.lon + 0.0001)
         assertNotNull(near)
         assertNotNull(near!!.forecastFetchedAt)
+    }
+
+    private fun packedHorizon() = java.io.File(data.dir, "31.78330_35.21670.static.bin")
+    private fun jsonHorizon() = java.io.File(data.dir, "31.78330_35.21670.static.json")
+
+    /** A horizon stored as JSON by an older version of the app is used, and packed once, without downloading it again. */
+    @Test
+    fun aHorizonStoredAsJsonIsPacked() {
+        val place = jerusalem()
+        val r = start(place)
+        val hash = data.load(place).horizon!!.contentHash
+        val body = String(r.get(r.asked.first { "/v1/horizon?" in it }, emptyMap(), 0, 0).body, Charsets.UTF_8)
+        assertTrue(packedHorizon().delete())
+        jsonHorizon().writeText("{\"horizon\":$body,\"terrainCheckedAt\":${place.clock}}")
+        data.relaunch()
+        val r2 = place.replay().also { data.transport(it) }
+        assertEquals(hash, RefractionRepository.cached(place.lat, place.lon)!!.horizon!!.contentHash)
+        val until = System.nanoTime() + 20_000_000_000L
+        while ((jsonHorizon().exists() || !packedHorizon().exists()) && System.nanoTime() < until) Thread.sleep(20)
+        assertTrue("packed", packedHorizon().exists())
+        assertFalse("the JSON is gone", jsonHorizon().exists())
+        data.relaunch()
+        assertEquals(hash, data.load(place).horizon!!.contentHash)
+        assertFalse("not downloaded again", r2.asked.any { "/v1/horizon?" in it })
+    }
+
+    @Test
+    fun aDamagedHorizonIsDownloadedAgain() {
+        val place = jerusalem()
+        start(place)
+        val hash = data.load(place).horizon!!.contentHash
+        packedHorizon().writeBytes(packedHorizon().readBytes().also { it[it.size / 2]++ })
+        data.relaunch()
+        val r2 = place.replay().also { data.transport(it) }
+        assertNull(RefractionRepository.cached(place.lat, place.lon)!!.horizon)
+        assertEquals(hash, data.load(place).horizon!!.contentHash)
+        assertTrue(r2.asked.any { "/v1/horizon?" in it })
+        assertNotNull(PackedHorizon.unpack(packedHorizon().readBytes()))
     }
 
     @Test

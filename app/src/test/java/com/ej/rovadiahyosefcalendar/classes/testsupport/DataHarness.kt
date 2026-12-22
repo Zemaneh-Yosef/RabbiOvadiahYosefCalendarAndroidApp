@@ -58,6 +58,7 @@ class DataHarness : ExternalResource() {
         RefractionSupport.terrain = terrain
         RefractionSupport.hazeTzet = haze
         RefractionSupport.humidity = humidity
+        RefractionSupport.elevation = true
     }
 
     /** Loads a place's data as the app does, with the clock at the place's recording time (or [clockMs]). */

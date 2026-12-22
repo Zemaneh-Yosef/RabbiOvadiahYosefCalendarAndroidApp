@@ -28,7 +28,7 @@ public final class AppLog {
      * tag in the app's Log calls is here.
      */
     public static final Set<String> APP_TAGS = Collections.unmodifiableSet(new LinkedHashSet<>(List.of(
-            "NetzPanorama", "NetzSky", "NetzActivity", "HorizonViewActivity", "RefractionRepository", "RefractionSupport",
+            "NetzPanorama", "NetzSky", "NetzActivity", "HorizonViewActivity", "RefractionRepository", "RefractionSupport", "OwnBases",
             "AtmosphereGuard", "ROYSPACalculator", "RefractionRefreshJob", "VisibleSunriseJob", "WatchZmanimSync",
             "ZmanimFragment", "LimudFragment", "From main app", "Exception")));
 

@@ -19,7 +19,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 
 /**
- * Computes the visible sunrise of yesterday, today and tomorrow for the notifications, then sets them again with it.
+ * Computes the visible sunrise of today and tomorrow for the notifications, then sets them again with it.
  * <p>
  * The notifications are set from a broadcast receiver, often with no screen of the app open. When a day's visible sunrise isn't
  * computed yet (it takes a few seconds), the receiver can't wait for it (that risks an ANR), so HaNetz is first set at the sea-level
@@ -65,7 +65,7 @@ public class VisibleSunriseJob extends JobService {
             try {
                 ROZmanimCalendar calendar = new ROZmanimCalendar(geo);
                 LocalDate today = LocalDate.now(geo.getZoneId());
-                for (int i = -1; i <= 1; i++) {
+                for (int i = 0; i <= 1; i++) {
                     calendar.setLocalDate(today.plusDays(i));
                     // Already being computed in the background (e.g. the notifications just asked for it): wait for that rather than
                     // compute it a second time, which would also slow both down (they share the air's ray tracer). Waiting keeps the

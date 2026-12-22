@@ -130,9 +130,9 @@ class GoldenDataTest {
 
     private fun noteKey(n: String) = n.substringBefore(':')
 
-    /** The horizon as the server sent it, from what the app stored. */
+    /** The horizon's members other than its points as the server sent them, from what the app stored. */
     private fun storedHorizon(): JSONObject? =
-        data.dir.listFiles { f -> f.name.endsWith(".static.json") }?.firstOrNull()?.let { JSONObject(it.readText()).optJSONObject("horizon") }
+        data.dir.listFiles { f -> f.name.endsWith(".static.bin") }?.firstOrNull()?.let { PackedHorizon.unpack(it.readBytes())?.meta }
 
     private fun check(place: RefractionPlace, scenario: String, run: Run, d: RefractionData) {
         val g = place.golden(scenario)

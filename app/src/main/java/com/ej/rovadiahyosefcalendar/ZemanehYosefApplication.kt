@@ -46,7 +46,7 @@ class ZemanehYosefApplication : Application() {
         val settings = PreferenceManager.getDefaultSharedPreferences(this)
         RefractionSupport.weather = settings.getBoolean(PREF_REFRACTION, true)
         ElevationSetting.removeRetiredKeys(this)// the old elevation and terrain switches are reset: not read any more
-        RefractionSupport.terrain = ElevationSetting.isEnabled(this)
+        RefractionSupport.elevation = ElevationSetting.isEnabled(this)
         RefractionSupport.hazeTzet = settings.getBoolean(PREF_HAZE_TZET, true)
         RefractionSupport.humidity = settings.getBoolean(PREF_HUMIDITY, false)
         settings.registerOnSharedPreferenceChangeListener(settingsListener)
@@ -115,12 +115,18 @@ class ZemanehYosefApplication : Application() {
         if (key == "inIsrael") elevationSettingMayHaveChanged()
     }
 
-    /** The elevation setting (or its default) may have changed: the terrain horizon follows it, and the times shown with it. */
+    /**
+     * The elevation setting (or its default) may have changed: the elevated times follow it. The data don't depend on it, so nothing is
+     * downloaded or read again, and the visible sunrise stays as it is.
+     */
     private fun elevationSettingMayHaveChanged() {
         val enabled = ElevationSetting.isEnabled(this)
-        if (RefractionSupport.terrain == enabled) return
-        RefractionSupport.terrain = enabled
-        RefractionRepository.settingsChanged()
+        if (RefractionSupport.elevation == enabled) return
+        RefractionSupport.elevation = enabled
+        val stored = if (!enabled) null else getSharedPreferences(MainFragmentManagerActivity.SHARED_PREF, android.content.Context.MODE_PRIVATE)
+            .getString("elevation" + MainFragmentManagerActivity.sCurrentLocationName, null)
+        MainFragmentManagerActivity.sElevation = com.ej.rovadiahyosefcalendar.classes.Utils.parseDoubleOrDefault(stored ?: "0", 0.0)
+        RefractionRepository.notifyListeners(MainFragmentManagerActivity.sLatitude, MainFragmentManagerActivity.sLongitude)
         settingsChangedTimes()
     }
 

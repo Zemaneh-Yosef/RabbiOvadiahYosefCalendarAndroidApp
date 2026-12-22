@@ -28,9 +28,10 @@ object HorizonClient {
      * the area, the terrain, the params), [points] the vantage points in compact form (NaN: missing, null or not a number). A set's
      * points are most of its size (around 10 MB of JSON for a city's vantage points): as an org.json tree they took ~150 MB, which ran
      * the app out of memory, so they are read in one pass straight into arrays.
-     * [text]: the JSON as downloaded, to store; null when read from storage.
+     * [text]: the JSON as downloaded, to store; null when read from storage. [built]: the calculator's set, when the storage held it
+     * ready ([PackedHorizon]; the points are then only where they are, without their profiles).
      */
-    class RawHorizon internal constructor(val meta: JSONObject, val points: List<RawPoint?>?, val text: String?)
+    class RawHorizon internal constructor(val meta: JSONObject, val points: List<RawPoint?>?, val text: String?, val built: HorizonSet? = null)
 
     /** A vantage point as read: null profiles are missing or null in the JSON; a null entry or pair is not an object / array. */
     class RawPoint internal constructor(
@@ -48,8 +49,8 @@ object HorizonClient {
     )
 
     /** A horizon set for the calculator ([set]) and what is kept of the rest of the server's answer ([meta], [text]). */
-    class ServerHorizon(raw: RawHorizon) {
-        val set: HorizonSet = buildSet(raw)
+    class ServerHorizon(raw: RawHorizon, baseOnly: Boolean = false) {
+        val set: HorizonSet = raw.built ?: buildSet(raw, baseOnly)
         val meta: JSONObject = raw.meta
         val text: String? = raw.text
         val areaName: String? = meta.optJSONObject("area")?.optString("name")?.takeIf { it.isNotEmpty() }
@@ -87,8 +88,7 @@ object HorizonClient {
     }
 
     /** A horizon set from the server, read without an org.json tree of it ([RawHorizon]). */
-    private fun getHorizon(url: String): RawHorizon {
-        val what = "horizon"
+    private fun getHorizon(url: String, what: String = "horizon"): RawHorizon {
         val (status, text) = WeatherHttp.get(url, 60000)
         if (status !in 200..299) {
             val body = try { JSONObject(text) } catch (e: Exception) { null }// an error answer: a few bytes
@@ -111,6 +111,16 @@ object HorizonClient {
     @JvmOverloads
     fun fetchHorizonForArea(baseUrl: String, lat: Double, lon: Double, moon: Boolean = false, version: String? = null): RawHorizon =
         getHorizon("${baseUrl.trimEnd('/')}/v1/horizon?${query(lat, lon, true, null, null, moon, version, outline = true)}")
+
+    /**
+     * The base level's candidates for one place and one eye heightM above sea level (/v1/base), with no horizon: a set with one point
+     * (`height` the eye asked for, `ground` the ground there) whose sunrise / sunset entries, every 0.5 degrees over 0-180 and
+     * 180-360, carry only their `baseCandidates`. The first request near a place can fail with [HorizonPendingException] while the
+     * server builds the base surface (seconds). version: the base settings (`terrain.base`), so another's cached answer isn't used.
+     */
+    @JvmStatic
+    fun fetchBase(baseUrl: String, lat: Double, lon: Double, heightM: Double, version: String? = null): ServerHorizon =
+        ServerHorizon(getHorizon("${baseUrl.trimEnd('/')}/v1/base?${query(lat, lon, false, null, heightM, false, version)}", "base level"), baseOnly = true)
 
     /** What the server would build the area's horizon from, without computing it (a few bytes). */
     @JvmStatic
@@ -286,12 +296,14 @@ object HorizonClient {
     private fun pairs(a: List<DoubleArray?>, what: String): List<DoubleArray> =
         a.map { p -> if (p == null || p[0].isNaN() || p[1].isNaN()) throw IllegalArgumentException("horizon: bad $what") else p }
 
-    private fun buildProfile(p: RawProfile?): HorizonProfile? {
+    /** baseOnly: a /v1/base answer, whose entries are directions with their candidates and no ridge (its distance and height are 0). */
+    private fun buildProfile(p: RawProfile?, baseOnly: Boolean): HorizonProfile? {
         val entries = p?.entries
         if (entries.isNullOrEmpty()) return null
         return HorizonProfile(entries.map { e ->
             if (e == null) throw IllegalArgumentException("horizon: an entry is not an object")
-            if (e.hasElevation && !e.elevationDeg.isNaN()) ObservedHorizonPoint(need(e.azimuthDeg, "azimuthDeg"), e.elevationDeg)
+            if (baseOnly) DemHorizonPoint(need(e.azimuthDeg, "azimuthDeg"), 0.0, 0.0, baseCandidates = e.baseCandidates?.let { pairs(it, "baseCandidates") })
+            else if (e.hasElevation && !e.elevationDeg.isNaN()) ObservedHorizonPoint(need(e.azimuthDeg, "azimuthDeg"), e.elevationDeg)
             else DemHorizonPoint(
                 need(e.azimuthDeg, "azimuthDeg"), need(e.distanceKm, "distanceKm"), need(e.heightM, "heightM"),
                 e.alternates?.let { pairs(it, "alternates") } ?: emptyList(),
@@ -302,17 +314,20 @@ object HorizonClient {
     }
 
     /** The calculator's HorizonSet (throws when a point lacks what it needs, as reading it as JSON did). */
-    private fun buildSet(raw: RawHorizon): HorizonSet {
-        val j = raw.meta
-        return HorizonSet(j.optString("mode", "point"), (raw.points ?: emptyList()).map { p ->
+    private fun buildSet(raw: RawHorizon, baseOnly: Boolean): HorizonSet {
+        return setOf(raw.meta, (raw.points ?: emptyList()).map { p ->
             if (p == null) throw IllegalArgumentException("horizon: a point is not an object")
             val wins = HashMap<SolarEvent, List<DoubleArray>>()
             p.wins?.forEach { (ev, w) -> wins[ev] = pairs(w, "wins") }
             HorizonSetPoint(need(p.lat, "lat"), need(p.lon, "lon"), p.ground.takeIf { !it.isNaN() } ?: 0.0, p.height.takeIf { !it.isNaN() } ?: 0.0,
-                buildProfile(p.sunrise), buildProfile(p.sunset), wins)
-        }, j.optJSONObject("terrain")?.optInt("algo", 1), terrainKeyOf(j),
-            j.optJSONObject("params")?.let { WeatherHttp.numOrNull(it, "minKm") }, j.optBoolean("fullHorizons"))
+                buildProfile(p.sunrise, baseOnly), buildProfile(p.sunset, baseOnly), wins)
+        })
     }
+
+    /** A set from its other members ([RawHorizon.meta]) and its points. hash: its [HorizonSet.contentHash], when known. */
+    internal fun setOf(j: JSONObject, points: List<HorizonSetPoint>, hash: Long? = null) =
+        HorizonSet(j.optString("mode", "point"), points, j.optJSONObject("terrain")?.optInt("algo", 1), terrainKeyOf(j),
+            j.optJSONObject("params")?.let { WeatherHttp.numOrNull(it, "minKm") }, j.optBoolean("fullHorizons"), hash, terrainOf(j).base)
 
     /** A HorizonSet from the server's JSON. */
     @JvmStatic

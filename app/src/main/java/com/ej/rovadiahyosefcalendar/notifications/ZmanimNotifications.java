@@ -3,6 +3,7 @@ package com.ej.rovadiahyosefcalendar.notifications;
 import static android.content.Context.ALARM_SERVICE;
 import static android.content.Context.MODE_PRIVATE;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.SHARED_PREF;
+import static com.ej.rovadiahyosefcalendar.classes.ZmanimFactory.addLastNight;
 import static com.ej.rovadiahyosefcalendar.classes.ZmanimFactory.addZmanim;
 import static com.ej.rovadiahyosefcalendar.notifications.NotificationUtils.setExactAndAllowWhileIdle;
 
@@ -111,7 +112,7 @@ public class ZmanimNotifications extends BroadcastReceiver implements Consumer<L
         jDateInfo.setLocalDate(jDateInfo.getJewishCalendar().getLocalDate().minusDays(1));
         c.setLocalDate(jDateInfo.getJewishCalendar().getLocalDate());// set the calendars to the previous day
         ArrayList<ZmanListEntry> zmanimOver3Days = new ArrayList<>();
-        addZmanim(zmanimOver3Days, false, mSettingsPreferences, mSharedPreferences, c, jDateInfo, false);
+        addLastNight(zmanimOver3Days, mSettingsPreferences, mSharedPreferences, c, jDateInfo);
 
         jDateInfo.setLocalDate(jDateInfo.getJewishCalendar().getLocalDate().plusDays(1));
         c.setLocalDate(jDateInfo.getJewishCalendar().getLocalDate());// set the calendars to the current day
