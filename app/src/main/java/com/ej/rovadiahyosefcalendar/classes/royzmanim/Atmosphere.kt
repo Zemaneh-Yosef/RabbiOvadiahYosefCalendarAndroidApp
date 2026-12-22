@@ -140,6 +140,11 @@ interface Medium {
     /** Path media only: the ray's height at ground distance distM (see terrainElevation); null for 1D air. */
     fun heightAt(ho: Double, aDeg: Double, R: Double, distM: Double, floorM: Double = 0.0, near: NearFloor? = null): Double? = null
     fun maxCurvature(zLo: Double, zHi: Double): Double? = null
+    /**
+     * The least a ray between those heights bends towards the Earth (1/m), negative where it can bend away (air cooling faster
+     * than about 34 K/km). steepest: the sine of the steepest ray asked about, for air that also changes along the ground.
+     */
+    fun minCurvature(zLo: Double, zHi: Double, steepest: Double): Double
     fun trapLimit(ho: Double, aDeg: Double, R: Double): Double? = null
     val hasHeightAt: Boolean get() = false
     /**
@@ -856,14 +861,12 @@ object Refraction {
         private fun nearCol(z: Double): DoubleArray { val o = DoubleArray(2); columnInto(tabs[0], z, o, 0); return o }
 
         /** Siblings 1, 2, ...: the same air built again, so each has its own scratch arrays and lazily filled tables. */
-        private val siblings = ArrayList<Medium>()
+        private val siblings = java.util.concurrent.ConcurrentHashMap<Int, Medium>()
 
         override fun sibling(i: Int): Medium {
             if (i == 0) return this
-            synchronized(siblings) {
-                while (siblings.size < i) siblings.add(PathMedium(profiles, givenKey, surfaceLayer, humidity, latitudeDeg))
-                return siblings[i - 1]
-            }
+            // each core builds its own: under one lock they waited for each other's
+            return siblings.computeIfAbsent(i) { PathMedium(profiles, givenKey, surfaceLayer, humidity, latitudeDeg) }
         }
 
         @Synchronized override fun nm1(h: Double) = nearCol(h)[0]
@@ -884,6 +887,26 @@ object Refraction {
                 while (z <= zHi) { columnInto(t, z, v, 0); best = max(best, -v[1] / (1 + v[0])); z += 2 }
             }
             return best
+        }
+
+        @Synchronized
+        override fun minCurvature(zLo: Double, zHi: Double, steepest: Double): Double {
+            // between two columns the field is their linear mix, so the extremes are at the columns
+            var vertical = Double.POSITIVE_INFINITY
+            var along = 0.0
+            val v = DoubleArray(4)
+            var z = zLo
+            while (true) {
+                val at = min(z, zHi)
+                for (j in tabs.indices) {
+                    columnInto(tabs[j], at, v, 0)
+                    vertical = min(vertical, -v[1] / (1 + v[0]))
+                    if (j + 1 < tabs.size) { columnInto(tabs[j + 1], at, v, 2); along = max(along, kotlin.math.abs(v[2] - v[0]) / (ds[j + 1] - ds[j])) }
+                }
+                if (at >= zHi) break
+                z += COL_D1
+            }
+            return vertical - along * steepest
         }
 
         private fun invariantGrid(R: Double): Pair<DoubleArray, List<DoubleArray>> {
@@ -1002,6 +1025,12 @@ object Refraction {
         override val key = atm.key
         override fun nm1(h: Double) = atm.nm1(h)
         override fun dndh(h: Double) = atm.dndh(h)
+        override fun minCurvature(zLo: Double, zHi: Double, steepest: Double): Double {
+            var least = -atm.dndh(zHi)
+            var z = zLo
+            while (z < zHi) { least = min(least, -atm.dndh(z)); z += COL_D1 }
+            return least
+        }
         // A surface above the eye from near.m out (NearFloor): no ray aimed down clears it, and the lowest that does is the
         // one-curvature estimate of the climb to it at near.m (as this air's terrain points are, see terrainElevation). One below
         // the eye: its own tangent ray (beyond near.m but for an eye within ~0.1 m of it).
@@ -1015,9 +1044,16 @@ object Refraction {
         }
     }
 
-    /** The medium for a spec (the standard atmosphere when null). */
+    /**
+     * The medium for a spec (the standard atmosphere when null). [latitudeDeg] sets only the gravity, and is taken to the 0.01 deg
+     * the media's keys give it: a vantage set's spots then share one air (built once, and the tables keyed by it don't depend on
+     * which spot came first). Within 0.005 deg gravity changes by less than 1 part in 2 million (its whole change from equator to
+     * pole is 0.5 %).
+     */
     @JvmStatic
     fun atmosphereFromSpec(heightM: Double, spec: AtmosphereSpec?, surfaceLayer: Boolean = false, humidity: Boolean = false, latitudeDeg: Double = Double.NaN): Medium {
+        @Suppress("NAME_SHADOWING")
+        val latitudeDeg = if (latitudeDeg.isFinite()) Math.round(latitudeDeg * 100) / 100.0 else latitudeDeg
         return when (spec) {
             null -> mediumOf(createAtmosphere(ISA_T0 - 273.15, 1013.25, 0.0))
             is PathAir -> synchronized(spec) {

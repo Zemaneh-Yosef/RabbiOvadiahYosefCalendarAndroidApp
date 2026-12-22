@@ -51,7 +51,7 @@ class HorizonSetPoint(
  * minKm: the server's params.minKm, the distance from which each point's floorM hold (it leaves out the terrain nearer); null when
  * the server didn't say (1 km, its default, is then used).
  */
-class HorizonSet(val mode: String, val points: List<HorizonSetPoint>, val algorithm: Int? = null, val terrainKey: String? = null, val minKm: Double? = null) : Horizon
+class HorizonSet(val mode: String, val points: List<HorizonSetPoint>, val algorithm: Int? = null, val terrainKey: String? = null, val minKm: Double? = null, val fullHorizons: Boolean = false) : Horizon
 
 /** Which part of the Sun's disk decides a visible sunrise / sunset. */
 enum class Limb {

@@ -311,7 +311,7 @@ object HorizonClient {
             HorizonSetPoint(need(p.lat, "lat"), need(p.lon, "lon"), p.ground.takeIf { !it.isNaN() } ?: 0.0, p.height.takeIf { !it.isNaN() } ?: 0.0,
                 buildProfile(p.sunrise), buildProfile(p.sunset), wins)
         }, j.optJSONObject("terrain")?.optInt("algo", 1), terrainKeyOf(j),
-            j.optJSONObject("params")?.let { WeatherHttp.numOrNull(it, "minKm") })
+            j.optJSONObject("params")?.let { WeatherHttp.numOrNull(it, "minKm") }, j.optBoolean("fullHorizons"))
     }
 
     /** A HorizonSet from the server's JSON. */
