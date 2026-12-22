@@ -764,15 +764,16 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                             sSharedPreferences.edit().putBoolean("inIsrael", false).apply();// the elevation setting's fallback default follows it
                             sSettingsPreferences.edit().putBoolean("LuachAmudeiHoraah", true).apply();
                             Toast.makeText(mContext, R.string.settings_updated, Toast.LENGTH_SHORT).show();
-                            sElevation = 0;
-                            instantiateZmanimCalendar();
-                            setNextUpcomingZman();
-                            if (sSharedPreferences.getBoolean("weeklyMode", false)) {
-                                updateWeeklyZmanim();
-                            } else {
-                                updateDailyZmanim();
-                            }
-                            createBackgroundThreadForNextUpcomingZman();
+                            resolveElevation(() -> {// leaving Israel doesn't turn the elevation setting off: the height follows the setting
+                                instantiateZmanimCalendar();
+                                setNextUpcomingZman();
+                                if (sSharedPreferences.getBoolean("weeklyMode", false)) {
+                                    updateWeeklyZmanim();
+                                } else {
+                                    updateDailyZmanim();
+                                }
+                                createBackgroundThreadForNextUpcomingZman();
+                            });
                             initMenu();
                         })
                         .setNegativeButton(R.string.no_i_have_not_left_israel, (dialog, which) -> dialog.dismiss())

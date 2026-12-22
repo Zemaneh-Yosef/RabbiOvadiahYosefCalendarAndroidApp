@@ -949,8 +949,7 @@ public class LocationResolver {
             mElevation = Utils.parseDoubleOrDefault(mSharedPreferences.getString("elevation" + mLocationName, "0"), 0);//get the last value of the current location or 0 if it doesn't exist
         }
 
-        if (!sUserIsOffline && ElevationSetting.isEnabled(mContext)
-                && !PreferenceManager.getDefaultSharedPreferences(mContext).getBoolean("LuachAmudeiHoraah", false)) {//update if the user is online and the elevation setting is enabled
+        if (!sUserIsOffline && ElevationSetting.isEnabled(mContext)) {//update if the user is online and the elevation setting is enabled (in Amudei Horaah mode too, as on the screen)
             if (!ElevationSetting.hasElevation(mSharedPreferences, mLocationName)
                     && !ElevationSetting.hasTemporaryElevation(mSharedPreferences, mLocationName)) {//never set, or stored before it came from the refraction server
                 Thread thread = new Thread(() -> getElevationFromWebService(new Handler(Looper.getMainLooper()),
@@ -963,7 +962,7 @@ public class LocationResolver {
                 refreshTemporaryElevation();
                 codeToRunAfter.run();
             }
-        } else {// user does not want elevation or is in Amudei Horaah mode
+        } else {// user does not want elevation
             mElevation = 0;
             codeToRunAfter.run();
         }
