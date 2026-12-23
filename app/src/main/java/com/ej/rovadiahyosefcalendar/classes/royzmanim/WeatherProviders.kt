@@ -433,31 +433,47 @@ object OpenMeteoPath {
         return doubleArrayOf(p2 / DEG, ((l2 / DEG + 540) % 360) - 180)
     }
 
-    private fun declination(ms: Double): Double {
+    /** How often [eventTime] takes the Sun's place again at the time found (the website's EVENT_PASSES). */
+    private const val EVENT_PASSES = 3
+
+    /**
+     * The Sun's declination and the equation of time (how far the sundial is ahead of the clock), both deg, low precision
+     * (Astronomical Almanac: 0.01 deg, 0.1 min).
+     */
+    private fun sunAt(ms: Double): Pair<Double, Double> {
         val n = ms / 86400000 - 10957.5
         val g = (357.529 + 0.98560028 * n) * DEG
         val q = 280.459 + 0.98564736 * n
         val L = (q + 1.915 * sin(g) + 0.020 * sin(2 * g)) * DEG
-        return asin(sin(23.439 * DEG) * sin(L)) / DEG
+        val ra = atan2(cos(23.439 * DEG) * sin(L), cos(L)) / DEG
+        return Pair(asin(sin(23.439 * DEG) * sin(L)) / DEG, ((q - ra) % 360 + 540) % 360 - 180)
     }
 
     /** Azimuth of sunrise / sunset (deg east of north), to ~0.5 deg. */
     @JvmStatic
     fun eventAzimuth(lat: Double, ms: Double, event: SolarEvent): Double {
-        val c = max(-1.0, min(1.0, sin(declination(ms) * DEG) / cos(lat * DEG)))
+        val c = max(-1.0, min(1.0, sin(sunAt(ms).first * DEG) / cos(lat * DEG)))
         val a = acos(c) / DEG
         return if (event == SolarEvent.SUNRISE) a else 360 - a
     }
 
-    /** Rough sunrise / sunset time (epoch ms); NaN if the Sun doesn't rise or set. */
+    /**
+     * Sunrise / sunset (epoch ms) over a flat horizon, to a few seconds, as the server reckons it for its profiles (sun_event); NaN if
+     * the Sun doesn't rise or set.
+     */
     @JvmStatic
     fun eventTime(date: LocalDate, lat: Double, lon: Double, event: SolarEvent): Double {
         val noon = date.atTime(12, 0).toInstant(ZoneOffset.UTC).toEpochMilli() - lon / 15 * 3600000
-        val dec = declination(noon) * DEG
-        val cosH = (sin(-0.833 * DEG) - sin(lat * DEG) * sin(dec)) / (cos(lat * DEG) * cos(dec))
-        if (cosH < -1 || cosH > 1) return Double.NaN
-        val H = acos(cosH) / DEG
-        return noon + (if (event == SolarEvent.SUNRISE) -H else H) / 15 * 3600000
+        var t = noon
+        repeat(EVENT_PASSES) {
+            val (dec, ahead) = sunAt(t)
+            val d = dec * DEG
+            val cosH = (sin(-0.833 * DEG) - sin(lat * DEG) * sin(d)) / (cos(lat * DEG) * cos(d))
+            if (cosH < -1 || cosH > 1) return Double.NaN
+            val H = acos(cosH) / DEG
+            t = noon + ((if (event == SolarEvent.SUNRISE) -H else H) - ahead) / 15 * 3600000
+        }
+        return t
     }
 
     private class Series(val times: LongArray, val cols: JSONObject, val elevation: Double, val levels: List<Int>, val cell: DoubleArray? = null) {
