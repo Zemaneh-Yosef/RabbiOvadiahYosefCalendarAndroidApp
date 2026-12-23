@@ -145,6 +145,11 @@ interface Medium {
      * than about 34 K/km). steepest: the sine of the steepest ray asked about, for air that also changes along the ground.
      */
     fun minCurvature(zLo: Double, zHi: Double, steepest: Double): Double
+    /**
+     * How far the true altitude a ray leads to can fall as the ray is aimed higher, as a part of the angle it is aimed below the
+     * level (0: it only climbs), over a surface at zLo.
+     */
+    fun thresholdDip(zLo: Double, ho: Double, R: Double): Double = 0.0
     fun trapLimit(ho: Double, aDeg: Double, R: Double): Double? = null
     val hasHeightAt: Boolean get() = false
     /**
@@ -634,6 +639,8 @@ object Refraction {
     private const val CLEAR_DEPTH_M = 50.0
     private const val WAVE_CLEARANCE_M = 0.5
     private const val COL_Z1 = 3000.0
+    /** The lowest land (m): the Dead Sea shore, about -430 */
+    private const val LOWEST_LAND_M = -440.0
     private const val COL_D1 = 2.0
     private const val COL_D2 = 20.0
     private const val COL_ZEXACT = 3.0
@@ -938,10 +945,49 @@ object Refraction {
             return vertical - along * steepest
         }
 
+        /** thresholdDip's K by radius: each column's, every COL_D1 from LOWEST_LAND_M to COL_Z1 */
+        private val bendings = HashMap<Double, List<DoubleArray>>()
+
+        /**
+         * A ray aimed down turns back up at its lowest point, and just under a layer that bends light more than the air beneath it
+         * the refraction grows faster than the ray is raised. From Bouguer's invariant c = n r cos(a), with m = n r, k = curvature x R
+         * and K = k / (1 - k), the refraction below the eye is 2 x integral of K dm / sqrt(m^2 - c^2). Raising the ray from a to a'
+         * (x^2 = a^2 - a'^2) adds at most 2 V x to it, V the sum of K's rises with height below the eye, and takes off at least twice
+         * the least K there per degree raised; the air above the eye adds at most its largest K per degree. The ray itself rises by
+         * at least x^2 / 2|a|, so the most that can be lost is the largest value of 2 V x - q x^2 / 2|a| for x up to |a|,
+         * q = 1 + 2 least K below - largest K above. Each column is taken as if it filled the path.
+         */
+        @Synchronized
+        override fun thresholdDip(zLo: Double, ho: Double, R: Double): Double {
+            val rows = bendings.getOrPut(R) {
+                val v = DoubleArray(2)
+                tabs.map { t -> DoubleArray(((COL_Z1 - LOWEST_LAND_M) / COL_D1).toInt() + 1) { i ->
+                    columnInto(t, LOWEST_LAND_M + i * COL_D1, v, 0)
+                    val k = -v[1] / (1 + v[0]) * R
+                    if (k < 1) k / (1 - k) else Double.POSITIVE_INFINITY
+                } }
+            }
+            fun at(z: Double) = floor((z - LOWEST_LAND_M) / COL_D1).toInt().coerceIn(0, rows[0].size - 1)
+            val from = at(zLo)
+            val eye = at(ho)
+            var most = 0.0
+            for (K in rows) {
+                var rises = 0.0
+                var least = K[from]
+                var above = 0.0
+                for (i in from + 1..eye) { if (K[i] > K[i - 1]) rises += K[i] - K[i - 1]; if (K[i] < least) least = K[i] }
+                for (i in eye until K.size) if (K[i] > above) above = K[i]
+                val q = 1 + 2 * least - above
+                if (!(q > 0) || !rises.isFinite()) return Double.POSITIVE_INFINITY
+                most = max(most, if (2 * rises < q) 2 * rises * rises / q else 2 * rises - q / 2)
+            }
+            return most
+        }
+
         private fun invariantGrid(R: Double): Pair<DoubleArray, List<DoubleArray>> {
             grids[R]?.let { return it }
             val zl = ArrayList<Double>()
-            var z = -440.0
+            var z = LOWEST_LAND_M
             while (z < COL_Z1) { zl.add(z); z += COL_D1 }
             z = COL_Z1
             while (z <= COL_Z1 + COL_N2 * COL_D2) { zl.add(z); z += COL_D2 }
