@@ -6,8 +6,10 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import com.ej.rovadiahyosefcalendar.classes.testsupport.DataHarness;
 import com.kosherjava.zmanim.util.GeoLocation;
 
+import org.junit.Rule;
 import org.junit.Test;
 
 import java.time.LocalDate;
@@ -15,6 +17,10 @@ import java.time.ZoneId;
 
 /** The table the phone sends the watch reads back as the times the phone computes. */
 public class SyncedZmanimTest {
+    /** Empty storage: no weather or terrain from another test. */
+    @Rule
+    public final DataHarness data = new DataHarness();
+
     private final GeoLocation jerusalem = new GeoLocation("Jerusalem", 31.778, 35.2354, 754, ZoneId.of("Asia/Jerusalem"));
 
     @Test

@@ -2,6 +2,7 @@ package com.ej.rovadiahyosefcalendar.classes.royzmanim
 
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -24,6 +25,10 @@ class RefractionRepositoryPlacesTest {
         dir = tmp.newFolder("refraction-v2")
         RefractionRepository.useStorageForTests(dir)
     }
+
+    /** The storage is global: left here, the next test found this one's Jerusalem (a horizon still being packed outlives the folder). */
+    @After
+    fun leaveNothing() = RefractionRepository.useStorageForTests(null)
 
     private fun name(lat: Double, lon: Double, kind: String) = String.format(Locale.ROOT, "%.5f_%.5f.%s.json", lat, lon, kind)
     private fun write(lat: Double, lon: Double, kind: String, j: JSONObject) = File(dir, name(lat, lon, kind)).writeText(j.toString())
