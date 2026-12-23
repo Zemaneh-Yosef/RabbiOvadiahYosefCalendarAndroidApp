@@ -43,15 +43,19 @@
         android:descendantFocusability="blocksDescendants"
         tools:context=".activities.JerusalemDirectionMapsActivity" />
 
-        <ImageView
-            android:id="@+id/ivNorth"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+        <!-- Switches between north up and the compass view, where it turns to keep pointing north -->
+        <ImageButton
+            android:id="@+id/northButton"
+            android:layout_width="56dp"
+            android:layout_height="56dp"
             android:layout_marginStart="8dp"
             android:layout_marginTop="8dp"
             android:layout_marginEnd="8dp"
             android:layout_marginBottom="8dp"
-            android:contentDescription="@string/north_pointer"
+            android:background="@drawable/north_button_background"
+            android:contentDescription="@string/jer_dir_switch_to_compass"
+            android:elevation="4dp"
+            android:padding="8dp"
             android:scaleType="fitCenter"
             android:src="@drawable/north_with_tzadi" />
 

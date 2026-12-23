@@ -558,7 +558,8 @@
     <string name="did_you_start_your_meal_during_the_day">האם התחלת את ארוחתך לפני שקיעה?</string>
     <string name="jerusalem_direction">כיוון ירושלים</string>
     <string name="jerusalem">ירושלים</string>
-    <string name="north_pointer">מצביע צפוני</string>
+    <string name="jer_dir_switch_to_compass">מעבר לתצוגת מצפן</string>
+    <string name="jer_dir_switch_to_north_up">מעבר לתצוגה שהצפון למעלה</string>
     <string name="holy_of_holies">קודש הקדשים</string>
     <string name="jer_dir_help_text">בעת תפילת העמידה יש לכוון את עצמו לכיוון ארץ ישראל, ירושלים, הר הבית ומקום קודש הקודשים (ברכות ל ע״א, על פי מלכים א׳ ח:לה–מח ודברי הימים ב׳ ו:לב). קביעת הכיוון נעשית באמצעות שיטת "קו הרום" (Rhumb Line), אשר "מציירת" קו ממיקומו של האדם לנקודה מסוימת (ובמקרה שלנו – הר הבית). זו הייתה השיטה המועדפת על מרן זצ״ל כאשר נסע לאמריקה. כאשר המשולש הופך לירוק, סימן שאתה פונה לכיוון האידיאלי לעבר הר הבית. יש לזכור שגם אם ארון הקודש בבית הכנסת שבו אתה נמצא אינו ממוקם נכון, אין להיפרד מן הציבור; אלא יש לכוון רק את הראש לכיוון הנכון.</string>
     <string name="search_for_a_place_legacy">שינוי מקום (ישן)</string>
@@ -836,5 +837,6 @@
     <string name="showcase_jer_arrow">המשולש הזה מראה לאן הטלפון מכוון. החזיקו את הטלפון שטוח, או זקוף כשגבו פונה קדימה.</string>
     <string name="showcase_jer_line">הקו הזה מצביע לכיוון קודש הקדשים.</string>
     <string name="showcase_jer_bar">הסתובבו עד שיופיע כאן שאתם פונים לקודש הקדשים. המשולש יהפוך לירוק והטלפון ירטוט.</string>
+    <string name="showcase_jer_view">הקישו כאן כדי לעבור לתצוגת מצפן: המפה מסתובבת אתכם, ואתם נשארים בתחתית המסך. הסתובבו עד שהקו פונה ישר למעלה. הקישו שוב כדי להשאיר את הצפון למעלה.</string>
     <string name="showcase_jer_calibrate">אם המשולש נראה לא מדויק, או שמופיעה הודעה שדיוק החיישן נמוך, הזיזו את הטלפון כמה פעמים בתנועה של הספרה 8 כדי לכייל אותו.</string>
 </resources>

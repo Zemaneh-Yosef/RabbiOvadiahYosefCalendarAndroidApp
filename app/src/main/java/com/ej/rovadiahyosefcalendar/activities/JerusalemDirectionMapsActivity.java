@@ -37,13 +37,16 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.content.res.AppCompatResources;
+import androidx.appcompat.widget.TooltipCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
+import androidx.core.view.OneShotPreDrawListener;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.ej.rovadiahyosefcalendar.R;
 import com.ej.rovadiahyosefcalendar.databinding.ActivityJerusalemDirectionMapsBinding;
+import com.google.android.gms.maps.CameraUpdate;
 import com.google.android.gms.maps.CameraUpdateFactory;
 import com.google.android.gms.maps.GoogleMap;
 import com.google.android.gms.maps.OnMapReadyCallback;
@@ -51,6 +54,7 @@ import com.google.android.gms.maps.Projection;
 import com.google.android.gms.maps.SupportMapFragment;
 import com.google.android.gms.maps.model.BitmapDescriptor;
 import com.google.android.gms.maps.model.BitmapDescriptorFactory;
+import com.google.android.gms.maps.model.CameraPosition;
 import com.google.android.gms.maps.model.LatLng;
 import com.google.android.gms.maps.model.LatLngBounds;
 import com.google.android.gms.maps.model.MapColorScheme;
@@ -67,15 +71,16 @@ import com.kosherjava.zmanim.util.GeoLocation;
 
 import java.util.ArrayList;
 import java.util.LinkedList;
+import java.util.List;
 
 import uk.co.deanwild.materialshowcaseview.MaterialShowcaseSequence;
 import uk.co.deanwild.materialshowcaseview.MaterialShowcaseView;
 import uk.co.deanwild.materialshowcaseview.target.Target;
-import uk.co.deanwild.materialshowcaseview.target.ViewTarget;
 
 public class JerusalemDirectionMapsActivity extends AppCompatActivity implements OnMapReadyCallback, SensorEventListener {
 
     private static final String PREF_SHOW_WALKTHROUGH = "showJerusalemDirectionWalkthrough";
+    private static final String PREF_COMPASS_VIEW = "jerusalemDirectionCompassView";
 
     private SensorManager sensorManager;
     private Sensor rotationVector;
@@ -97,7 +102,9 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
     private double jerusalemBearing;
     private boolean isTriGreen = false;
     private boolean isCompassAccuracyLow = false;
-    private float previousZoomLevel = -1;
+    private boolean isCompassView;// the map turns with the phone, with the user near the bottom; otherwise north stays up
+    private boolean isZooming = false;// by the zoom buttons
+    private final List<MaterialShowcaseView> walkthroughSteps = new ArrayList<>();
     private ActivityJerusalemDirectionMapsBinding binding;
     private GoogleMap map;
     private int shownTurnDegrees = Integer.MIN_VALUE;// what the instruction bar says now, so it is only redrawn when that changes
@@ -146,6 +153,15 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
                 getOnBackPressedDispatcher().onBackPressed();
             }
             return false;
+        });
+
+        isCompassView = getSharedPreferences(SHARED_PREF, MODE_PRIVATE).getBoolean(PREF_COMPASS_VIEW, false);
+        updateViewButton();
+        binding.northButton.setOnClickListener(v -> {
+            isCompassView = !isCompassView;
+            getSharedPreferences(SHARED_PREF, MODE_PRIVATE).edit().putBoolean(PREF_COMPASS_VIEW, isCompassView).apply();
+            updateViewButton();
+            showMapView();
         });
 
         sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
@@ -223,10 +239,6 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
         map = googleMap;
         googleMap.setMapColorScheme(MapColorScheme.FOLLOW_SYSTEM);
 
-        int height = getResources().getDisplayMetrics().heightPixels;
-        int width = getResources().getDisplayMetrics().widthPixels;
-        googleMap.setPadding(width / 10, height / 10, width / 10, height / 10);
-
         googleMap.setMapType(GoogleMap.MAP_TYPE_NORMAL);
 
         googleMap.getUiSettings().setCompassEnabled(false);
@@ -274,7 +286,7 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
         triMarker = googleMap.addMarker(
                 new MarkerOptions().flat(false)
                         .position(new LatLng(0.0, 0.0))
-                        .icon(BitmapDescriptorFactory.fromResource(R.drawable.tri))
+                        .icon(BitmapDescriptorFactory.fromResource(isTriGreen ? R.drawable.trigreen : R.drawable.tri))
                         .draggable(false));
 
         // Our own small dot instead of Google's "my location" one, which hides the triangle and draws a second compass beam
@@ -284,30 +296,14 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
             triMarker.setPosition(currentLocation);
         }
 
-        double distanceInMeters = SphericalUtil.computeDistanceBetween(currentLocation, jer);
+        showMapView();
 
-        LatLng northEastCorner = SphericalUtil.computeOffset(currentLocation, 0.0, 45.0);
-        LatLng southWestCorner = SphericalUtil.computeOffset(currentLocation, 0.0, 225.0);
-        LatLngBounds bounds = new LatLngBounds(southWestCorner, northEastCorner);
-        bounds = bounds.including(jer);
-
-        if (distanceInMeters > 9500000.0 / 2) {
-            northEastCorner = SphericalUtil.computeOffset(currentLocation, 9500000.0 / 100, 45.0);
-            southWestCorner = SphericalUtil.computeOffset(currentLocation, 9500000.0 / 100, 225.0);
-            googleMap.animateCamera(CameraUpdateFactory.newLatLngBounds(new LatLngBounds(southWestCorner, northEastCorner), 0));
-        } else {
-            googleMap.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, 0));
-        }
-
+        googleMap.setOnCameraMoveStartedListener(reason -> isZooming = reason == GoogleMap.OnCameraMoveStartedListener.REASON_API_ANIMATION);
         googleMap.setOnCameraIdleListener(() -> {
-            float currentZoomLevel = googleMap.getCameraPosition().zoom;
-            // Check if zoom level has changed
-            if (previousZoomLevel != -1 && currentZoomLevel != previousZoomLevel) {
-                // Zoom event has occurred, move to current location
+            if (isZooming) {// the zoom buttons zoom around the middle of the map, so move back to the current location
+                isZooming = false;
                 googleMap.moveCamera(CameraUpdateFactory.newLatLng(currentLocation));
             }
-            // Update the previous zoom level
-            previousZoomLevel = currentZoomLevel;
             updateJerusalemEdgeLabel();
             if (!walkthroughChecked) {// once the map has settled, so the arrow and the line are where the walkthrough points
                 walkthroughChecked = true;
@@ -319,6 +315,65 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
             }
         });
         googleMap.setOnCameraMoveListener(this::updateJerusalemEdgeLabel);
+    }
+
+    /** Places the camera for the chosen view: north up, or turned the way the phone points with the user near the bottom. */
+    private void showMapView() {
+        if (map == null) {
+            return;// onMapReady calls this again
+        }
+        if (binding.map.getHeight() == 0) {// the map can be ready before the screen is laid out
+            OneShotPreDrawListener.add(binding.map, this::showMapView);
+            return;
+        }
+        isZooming = false;
+        int height = getResources().getDisplayMetrics().heightPixels;
+        int width = getResources().getDisplayMetrics().widthPixels;
+        map.setPadding(width / 10, height / 10, width / 10, height / 10);
+
+        LatLngBounds bounds;
+        if (SphericalUtil.computeDistanceBetween(currentLocation, jer) > 9500000.0 / 2) {// too far to show both
+            bounds = new LatLngBounds(SphericalUtil.computeOffset(currentLocation, 9500000.0 / 100, 225.0),
+                    SphericalUtil.computeOffset(currentLocation, 9500000.0 / 100, 45.0));
+        } else {
+            bounds = new LatLngBounds(currentLocation, currentLocation).including(jer);
+        }
+        CameraUpdate northUp = CameraUpdateFactory.newLatLngBounds(bounds, 0);
+        if (isCompassView) {
+            map.moveCamera(northUp);// for its zoom
+            // The camera's target is shown in the middle of what the padding leaves: a strip a fifth of the way up, tall enough for the zoom buttons
+            int mapHeight = binding.map.getHeight();
+            int strip = Math.round(100 * getResources().getDisplayMetrics().density);
+            int bottom = Math.max(0, mapHeight / 5 - strip / 2);
+            map.setPadding(width / 10, Math.max(0, mapHeight - bottom - strip), width / 10, bottom);
+            map.moveCamera(CameraUpdateFactory.newCameraPosition(
+                    new CameraPosition(currentLocation, map.getCameraPosition().zoom, 0, smoothedAzimuthDegrees)));
+        } else {
+            map.animateCamera(northUp);
+        }
+        showHeading();
+    }
+
+    /** Turns the triangle the way the phone points or, in the compass view, turns the map and the north button around it. */
+    private void showHeading() {
+        if (map == null || triMarker == null) {
+            return;
+        }
+        triMarker.setRotation(isCompassView ? 0 : smoothedAzimuthDegrees);
+        CameraPosition camera = map.getCameraPosition();
+        if (isCompassView && !isZooming && !isWalkthroughShowing()// turning the map would stop the zoom, or move what the walkthrough points to
+                && Math.abs(turnDegrees(camera.bearing, smoothedAzimuthDegrees)) >= 0.3) {// not for every tremor of the hand
+            camera = new CameraPosition(currentLocation, camera.zoom, 0, smoothedAzimuthDegrees);
+            map.moveCamera(CameraUpdateFactory.newCameraPosition(camera));
+        }
+        binding.northButton.setRotation(isCompassView ? -camera.bearing : 0);
+    }
+
+    /** Says what the north button does now. */
+    private void updateViewButton() {
+        String text = getString(isCompassView ? R.string.jer_dir_switch_to_north_up : R.string.jer_dir_switch_to_compass);
+        binding.northButton.setContentDescription(text);
+        TooltipCompat.setTooltipText(binding.northButton, text);
     }
 
     /** Shows the phone's own location as a small dot, if the app may read it. Nothing is shown without the permission. */
@@ -405,18 +460,15 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
         // The label's middle: back from the edge by half its width, then up off the line by half its height
         float back = label.getWidth() / 2f;
         float up = label.getHeight() / 2f;
-        float nx = uy, ny = -ux;// at right angles to the line
-        if (ny > 0 || (ny == 0 && nx > 0)) {// the one that points up the screen
-            nx = -nx;
-            ny = -ny;
-        }
+        float angle = (float) Math.toDegrees(Math.atan2(dy, dx));
+        // Turned around to keep the text upright, so the arrow goes on its left. Facing Jerusalem in the compass view, the line
+        // goes straight up: there it only turns around well past that, or it would keep jumping from side to side
+        int slack = !isCompassView ? 0 : Boolean.TRUE.equals(label.getTag()) ? -15 : 15;
+        boolean flipped = Math.abs(angle) > 90 + slack;
+        float nx = flipped ? -uy : uy, ny = flipped ? ux : -ux;// at right angles to the line, on the side above the text
         float x = you.x + t * dx - ux * back + nx * up;
         float y = you.y + t * dy - uy * back + ny * up;
-        float angle = (float) Math.toDegrees(Math.atan2(dy, dx));
-        boolean flipped = angle > 90 || angle < -90;// turned around to keep the text upright, so the arrow goes on its left
-        if (angle > 90) angle -= 180;
-        if (angle < -90) angle += 180;
-        label.setRotation(angle);
+        label.setRotation(flipped ? angle + 180 : angle);
         if (!Boolean.valueOf(flipped).equals(label.getTag())) {
             label.setTag(flipped);
             Drawable arrow = AppCompatResources.getDrawable(this, flipped ? R.drawable.baseline_arrow_back_24 : R.drawable.baseline_arrow_forward_24);
@@ -436,19 +488,21 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
         }
     }
 
-    /** Four steps: the triangle, the line, the instruction bar, and calibrating the compass. Shown once on the first visit, and again from the help dialog. */
+    /** Five steps: the triangle, the line, the instruction bar, the north button, and calibrating the compass. Shown once on the first visit, and again from the help dialog. */
     private void showWalkthrough() {
         if (map == null || isFinishing()) {
             return;
         }
+        walkthroughSteps.clear();
         int radius = (int) (48 * getResources().getDisplayMetrics().density);
         MaterialShowcaseSequence sequence = new MaterialShowcaseSequence(this);// no ShowcaseConfig: it would make every step a circle
         sequence.addSequenceItem(walkthroughStep(mapTarget(currentLocation, radius), R.string.showcase_jer_arrow, R.string.next));
         sequence.addSequenceItem(walkthroughStep(binding.jerusalemEdgeLabel.getVisibility() == View.VISIBLE
-                        ? new ViewTarget(binding.jerusalemEdgeLabel)
+                        ? viewTarget(binding.jerusalemEdgeLabel)
                         : mapTarget(jer, radius),
                 R.string.showcase_jer_line, R.string.next));
-        sequence.addSequenceItem(walkthroughStep(new ViewTarget(binding.jerDirInstruction), R.string.showcase_jer_bar, R.string.next));
+        sequence.addSequenceItem(walkthroughStep(viewTarget(binding.jerDirInstruction), R.string.showcase_jer_bar, R.string.next));
+        sequence.addSequenceItem(walkthroughStep(viewTarget(binding.northButton), R.string.showcase_jer_view, R.string.next));
         sequence.addSequenceItem(walkthroughStep(mapTarget(currentLocation, radius), R.string.showcase_jer_calibrate, R.string.got_it));
         sequence.start();
     }
@@ -460,14 +514,42 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
                 .setDismissText(getString(dismissText))
                 .setMaskColour(0xE6000000)
                 .setDelay(200);
-        if (target instanceof ViewTarget) {
+        if (text == R.string.showcase_jer_bar || text == R.string.showcase_jer_line) {// a strip across the screen
             builder.withRectangleShape(true);
         } else {
             builder.withCircleShape();
         }
         MaterialShowcaseView step = builder.build();
         step.setTarget(target);
+        walkthroughSteps.add(step);
         return step;
+    }
+
+    private boolean isWalkthroughShowing() {
+        for (MaterialShowcaseView step : walkthroughSteps) {
+            if (step.isAttachedToWindow()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** A view where it shows on the screen, turned or not (the library's ViewTarget misses one that is turned). */
+    private static Target viewTarget(View view) {
+        return new Target() {
+            @Override
+            public Point getPoint() {
+                Rect bounds = getBounds();
+                return new Point(bounds.centerX(), bounds.centerY());
+            }
+
+            @Override
+            public Rect getBounds() {
+                Rect bounds = new Rect();
+                view.getGlobalVisibleRect(bounds);
+                return bounds;
+            }
+        };
     }
 
     /** A circle around a place on the map, in window coordinates. */
@@ -548,9 +630,7 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
         SensorManager.remapCoordinateSystem(rotationMatrix, axisX, axisY, screenRotationMatrix);
         smoothedAzimuthDegrees = (filtrate(headingDegrees(screenRotationMatrix)) + declination + 360) % 360;
 
-        if (triMarker != null) {
-            triMarker.setRotation(smoothedAzimuthDegrees);
-        }
+        showHeading();
         updateDirection();
     }
 

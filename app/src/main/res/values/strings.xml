@@ -355,7 +355,8 @@
     <string name="did_you_start_your_meal_during_the_day">Did you start your meal before sunset?</string>
     <string name="jerusalem_direction">Jerusalem Direction</string>
     <string name="jerusalem">Jerusalem</string>
-    <string name="north_pointer">North pointer</string>
+    <string name="jer_dir_switch_to_compass">Switch to the compass view</string>
+    <string name="jer_dir_switch_to_north_up">Switch to north up</string>
     <string name="holy_of_holies">Kodesh HaKodashim</string>
     <string name="jer_dir_help_text"><![CDATA[When praying the Amidah, one should direct himself towards Israel, Jerusalem, the temple mount and the Kodesh Hakodashim (Holy of Holies) area (Berakhot Bavli 30a, based on Kings I 8:35–48 & Chronicles II 6:32). Determining which direction that is in can be done through the \"Rhumb line\" method, which \"draws\" a line from one\'s location to a specific point (which in our case, would be the Temple mount). This was the preferred method of Maran ZT\"L while he was traveling to America. Once the triangle turns green, you are facing the ideal direction towards the temple mount. Please keep in mind that even if the Aron in the synagogue that you are in is misplaced, you should not separate from the others. Rather, you should only adjust your head to the right direction.]]></string>
     <string name="search_for_a_place_legacy">Search for a place (Legacy)</string>
@@ -613,5 +614,6 @@
     <string name="showcase_jer_arrow">This triangle shows where your phone is pointing. Hold the phone flat, or upright with its back facing ahead.</string>
     <string name="showcase_jer_line">This line points to the Kodesh HaKodashim.</string>
     <string name="showcase_jer_bar">Turn until this says you are facing the Kodesh HaKodashim. The triangle turns green and the phone vibrates.</string>
+    <string name="showcase_jer_view">Tap here to switch to the compass view: the map turns with you, and you stay at the bottom of the screen. Turn until the line goes straight up. Tap again to keep north at the top.</string>
     <string name="showcase_jer_calibrate">If the triangle seems off, or a message says the sensor accuracy is low, move your phone in a figure 8 a few times to calibrate it.</string>
 </resources>
