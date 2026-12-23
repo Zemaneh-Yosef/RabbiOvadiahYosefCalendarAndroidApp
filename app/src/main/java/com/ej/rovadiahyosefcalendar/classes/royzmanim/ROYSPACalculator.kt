@@ -1053,6 +1053,7 @@ class ROYSPACalculator @JvmOverloads constructor(
         fun nearFor(fl: Double): NearFloor? = if (nearM > 0 && fl > base) NearFloor(nearM, base) else null
         val near = nearFor(floorM)
         val airKey = atm.key
+        val isPath = atm.hasHeightAt
         fun floorOf(p: DemHorizonPoint) = p.floorM?.takeIf { it.isFinite() } ?: floorM
         /** the water (or level ground) horizon over a floor, per floor height; each is traced when a point over it is */
         val seaAlts = HashMap<Double, Double>()
@@ -1079,6 +1080,30 @@ class ROYSPACalculator @JvmOverloads constructor(
         }
         /** an altitude the sea horizon over lowFloor is not below; itself once it is known */
         fun leastSea() = if (exactLowSea.isInitialized() || seaBound.isNaN()) lowSea else seaBound
+        /**
+         * The rays that tell which ridges stand clear of the sea horizon ([aboveSea], clearFrom): a table's nodes from the step at or
+         * below seaBound, so the sea horizon need not be known. Null: that horizon is a formula in this air (no path), or not bounded, or every ray counts.
+         */
+        val openLadder by lazy {
+            if (!isPath || earlySunImages || seaBound.isNaN()) null
+            else refractionLadder(airKey, ho, R, floor(seaBound / LADDER_STEP_DEG) * LADDER_STEP_DEG, floorM, near)
+        }
+        /** the lowest altitude a ray is known to clear the surface at, and the highest one is known to meet it at */
+        var clearAt = Double.POSITIVE_INFINITY
+        var meetsAt = Double.NEGATIVE_INFINITY
+        /**
+         * Whether a point seen at [a] surely stands above the sea horizon over floorM (so over lowFloor too): the ray of the table's
+         * node under it clears the surface. The same for a point whichever was asked about first.
+         */
+        fun aboveSea(a: Double): Boolean {
+            val open = openLadder ?: return false
+            val under = open.nodeUnder(a)
+            if (under >= clearAt) return true
+            if (under <= meetsAt || !(under > seaBound)) return false
+            val clears = traced(Rays.TABLE) { open.ray(under, air()) }.isFinite()
+            if (clears) clearAt = under else meetsAt = under
+            return clears
+        }
         val points = profile.points
         val n = points.size
         require(n >= 2) { "Horizon profile needs at least two points" }
@@ -1098,9 +1123,10 @@ class ROYSPACalculator @JvmOverloads constructor(
             val hint = hints[r] ?: RidgeHint().also { hints[r] = it }
             while (next[r] <= to) {
                 val i = next[r]
-                var sea = seaAlt
+                /** the horizon over the point's floor, where that counts */
+                var over = Double.NaN
                 val a = when (val p = points[i]) {
-                    is ObservedHorizonPoint -> p.elevationDeg
+                    is ObservedHorizonPoint -> { if (!aboveSea(p.elevationDeg)) over = seaAlt; p.elevationDeg }
                     is DemHorizonPoint -> {
                         val fl = floorOf(p)
                         fun elevation(hm: Double, dm: Double, main: Boolean = false) = if (terrainRays) Refraction.terrainElevation(air(), ho, hm, dm, R, fl, terrainImages, nearFor(fl), if (main) hint else null)
@@ -1109,11 +1135,11 @@ class ROYSPACalculator @JvmOverloads constructor(
                         var e = elevation(p.heightM, p.distanceKm * 1000, true)
                         var farM = p.distanceKm * 1000
                         for (alt in p.alternates) { e = max(e, elevation(alt[1], alt[0] * 1000)); farM = max(farM, alt[0] * 1000) }
-                        sea = if (Refraction.floorHorizonCounts(air(), ho, p.heightM, farM, fl, R, terrainRays)) seaAltOver(fl) else lowSea
+                        if (Refraction.floorHorizonCounts(air(), ho, p.heightM, farM, fl, R, terrainRays)) over = seaAltOver(fl)
                         e
                     }
                 }
-                apps[i] = max(max(a, sea), lowSea)
+                apps[i] = if (over.isNaN() && aboveSea(a)) a else max(if (over.isNaN()) a else max(a, over), lowSea)
                 next[r]++
             }
         }
@@ -1125,11 +1151,38 @@ class ROYSPACalculator @JvmOverloads constructor(
         }
 
         val ladder by lazy { refractionLadder(airKey, ho, R, seaAlt, floorM, near) }
-        /** from the table; a direct trace where one of its nodes is a blocked ray */
+        /**
+         * From the table; a direct trace where one of its nodes is a blocked ray. In a forecast's air (a path) always by a ray of its
+         * own: the table is checked at its midpoints only, and where such air changes sharply it was up to 0.9 s of sunrise off between
+         * them, while a day's Sun crosses too few ridges for it to save any time.
+         */
         fun refrAt(a: Double): Double {
+            val open = aboveSea(a)
             // a ridge below the level horizon over floorM: outside the table, and beyond the ridge only lowFloor holds
-            if (a < seaAlt) return scale * traced(Rays.TABLE) { air().refraction(ho, max(a, lowSea + 1e-7), R, lowFloor) }
+            if (!open && a < seaAlt) return scale * traced(Rays.TABLE) { air().refraction(ho, max(a, lowSea + 1e-7), R, lowFloor) }
+            if (isPath) {
+                timing.get()?.let { it.rays++ }
+                // (the grazing ray itself is nudged up as the table's first node is)
+                val own = if (open || !(ho > floorM || near != null)) a else max(a, seaAlt + 1e-7)
+                return scale * traced(Rays.TABLE) { air().refraction(ho, own, R, floorM, near) }
+            }
             return scale * traced(Rays.TABLE) { val m = air(); ladder.at(a, m).let { if (it.isFinite()) it else m.refraction(ho, a, R, floorM, near) } }
+        }
+        /** (-Infinity: the lowest threshold, the sea horizon's over lowFloor) */
+        fun thrFloor(app: Double): Double {
+            // no point is seen below seaBound; a ray leads to the same altitude whatever surface it clears, so one that would meet
+            // this one is let down to deepFloor, and the sea horizon need not be known
+            if (!seaBound.isNaN()) {
+                val a = max(app, seaBound)
+                val r = scale * traced(Rays.TABLE) { refractionLadder(airKey, ho, R, seaBound, deepFloor, null).ray(a, air()) }
+                if (r.isFinite()) return a - r - THRESHOLD_SLACK_DEG
+            }
+            val a = if (app == Double.NEGATIVE_INFINITY) lowSea else app
+            val r = scale * traced(Rays.TABLE) {
+                if (a < seaAlt) air().refraction(ho, if (a == lowSea) a + 1e-7 else a, R, lowFloor)
+                else ladder.ray(if (a == seaAlt && (ho > floorM || near != null)) a + 1e-7 else a, air())
+            }
+            return if (r.isFinite()) a - r - THRESHOLD_SLACK_DEG else Double.NEGATIVE_INFINITY
         }
         val azimuthDeg = DoubleArray(n) { azOf(order[it]) }
         val thrAt: (Int) -> Double
@@ -1160,7 +1213,7 @@ class ROYSPACalculator @JvmOverloads constructor(
                 if (thr[k].isNaN()) { val app = appAt(k); thr[k] = app - refrAt(app) }
                 thr[k]
             }
-            lowestThr = { lowSea - refrAt(lowSea) }
+            lowestThr = { (if (openLadder != null) thrFloor(Double.NEGATIVE_INFINITY) else Double.NEGATIVE_INFINITY).let { if (it.isFinite()) it else lowSea - refrAt(lowSea) } }
             // every point is at or above the sea horizon over lowFloor (lowSea), so its threshold is at or above that horizon's: the
             // true altitude climbs with the apparent one, but for the part of a degree it can fall by in an inversion (clearFrom),
             // well within the margin the search for the time starts with
@@ -1199,27 +1252,13 @@ class ROYSPACalculator @JvmOverloads constructor(
          */
         fun clearFrom(t: Double, from: Double): (Double) -> Boolean = traced(Rays.TABLE) {
             val m = air()
+            // every ridge asked about is then clear of the sea horizon
+            if (aboveSea(from)) return@traced openLadder!!.clearFrom(t + LEAST_SLACK_DEG, from, climbDeg, scale, m).let { over -> { a -> a >= from && a >= over } }
             val over = ladder.clearFrom(t + LEAST_SLACK_DEG, from, climbDeg, scale, m)
             // a ridge below seaAlt is seen past floorM's surface, over lowFloor's; its threshold is from a ray of its own (refrAt)
             val overLow = if (from >= seaAlt || over > seaAlt) Double.POSITIVE_INFINITY
             else refractionLadder(airKey, ho, R, lowSea, lowFloor, null).clearFrom(t + THRESHOLD_SLACK_DEG, from, climbDeg, scale, m)
             return@traced { a -> a >= if (a < seaAlt) overLow else over }
-        }
-        /** (-Infinity: the lowest threshold, the sea horizon's over lowFloor) */
-        fun thrFloor(app: Double): Double {
-            // no point is seen below seaBound; a ray leads to the same altitude whatever surface it clears, so one that would meet
-            // this one is let down to deepFloor, and the sea horizon need not be known
-            if (!seaBound.isNaN()) {
-                val a = max(app, seaBound)
-                val r = scale * traced(Rays.TABLE) { refractionLadder(airKey, ho, R, seaBound, deepFloor, null).ray(a, air()) }
-                if (r.isFinite()) return a - r - THRESHOLD_SLACK_DEG
-            }
-            val a = if (app == Double.NEGATIVE_INFINITY) lowSea else app
-            val r = scale * traced(Rays.TABLE) {
-                if (a < seaAlt) air().refraction(ho, if (a == lowSea) a + 1e-7 else a, R, lowFloor)
-                else ladder.ray(if (a == seaAlt && (ho > floorM || near != null)) a + 1e-7 else a, air())
-            }
-            return if (r.isFinite()) a - r - THRESHOLD_SLACK_DEG else Double.NEGATIVE_INFINITY
         }
         fun dipDeg(): Double {
             val sea = if (seaBound.isNaN()) lowSea else seaBound
@@ -1270,7 +1309,7 @@ class ROYSPACalculator @JvmOverloads constructor(
      * tracing: two threads may trace the same gap, to the same values.
      */
     private inner class RefractionLadder(val ho: Double, val R: Double, val seaAlt: Double, val floorM: Double, val near: NearFloor?) {
-        private val step = 0.1
+        private val step = LADDER_STEP_DEG
         private val nodes = ConcurrentHashMap<Int, DoubleArray>()
         /** gap g: from node g to node g + 1, its first node and those between them, and which of its parts are rough */
         private val gaps = ConcurrentHashMap<Int, RefractionTable>()
@@ -1278,6 +1317,14 @@ class ROYSPACalculator @JvmOverloads constructor(
         private val rays = ConcurrentHashMap<Double, Double>()
 
         private fun altitude(i: Int) = if (i == 0 && (ho > floorM || near != null)) seaAlt + 1e-7 else seaAlt + i * step
+
+        /** the highest node at or below [a] (below the lowest: -Infinity) */
+        fun nodeUnder(a: Double): Double {
+            var g = floor((a - seaAlt) / step).toInt()
+            while (altitude(g + 1) <= a) g++
+            while (g >= 0 && altitude(g) > a) g--
+            return if (g < 0) Double.NEGATIVE_INFINITY else altitude(g)
+        }
 
         fun ray(a: Double, atm: Medium): Double = rays[a] ?: atm.refraction(ho, a, R, floorM, near).also { v ->
             rays[a] = v
@@ -1675,6 +1722,8 @@ class ROYSPACalculator @JvmOverloads constructor(
         private const val THRESHOLD_LEVEL_DEG = 0.02
         /** How much farther below level than the small-angle formula the sea horizon's bound is taken (computeThresholds): within 2 degrees of level its error is under 0.1%. */
         private const val SEA_BOUND_MARGIN = 1.01
+        /** The steps (degrees of apparent elevation) of the refraction table's nodes. */
+        private const val LADDER_STEP_DEG = 0.1
         /** How far below the sea horizon's threshold the coarse search stops: the Sun moves less than 1.25 degrees in its 5-minute steps. */
         private const val COARSE_MARGIN_DEG = 1.5
         /** How far (degrees) above the Sun's edge every ray is to lead for a ridge to surely hide it (clearFrom): the table is to 0.0001. */
