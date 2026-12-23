@@ -89,12 +89,11 @@ enum class Limb {
 }
 
 /**
- * limbPoints: points tested around the solar limb; stepSeconds: scan step; maxGapDeg: azimuth gaps wider than this count as
+ * stepSeconds: scan step; maxGapDeg: azimuth gaps wider than this count as
  * unknown (default 10, 0.5 for a HorizonSet); inversionCorrection: Keller & Hall's (2022) dawn inversion correction;
  * observerHeightM: the eye's height above sea level when the GeoLocation can't hold it (below sea level).
  */
 data class VisibleOptions @JvmOverloads constructor(
-    val limbPoints: Int = 24,
     val stepSeconds: Double = 10.0,
     val maxGapDeg: Double? = null,
     val inversionCorrection: Boolean = false,

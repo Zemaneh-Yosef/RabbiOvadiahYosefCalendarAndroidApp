@@ -21,6 +21,7 @@ import kotlin.math.atan
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -1246,6 +1247,10 @@ class ROYSPACalculator @JvmOverloads constructor(
         // The higher a ray starts from level up, the steeper it crosses each layer, so the true altitude it leads to climbs with it;
         // but one so near level that a duct above the eye turns it back down is like one aimed below level
         val climbDeg by lazy { max(0.0, air().trapLimit(ho, 0.0, R) ?: 0.0) }
+        val dipDeg by lazy {
+            val sea = if (seaBound.isNaN()) lowSea else seaBound
+            if (sea < 0) -sea * air().thresholdDip(if (seaBound.isNaN()) lowFloor else deepFloor, ho, R) else 0.0
+        }
         /**
          * Whether a ridge seen no lower than an altitude surely hides a Sun whose edge is at true altitude [t]: no ray aimed there or
          * higher leads below t. Looked into for altitudes from [from] up; false where it can't be told.
@@ -1253,18 +1258,14 @@ class ROYSPACalculator @JvmOverloads constructor(
         fun clearFrom(t: Double, from: Double): (Double) -> Boolean = traced(Rays.TABLE) {
             val m = air()
             // every ridge asked about is then clear of the sea horizon
-            if (aboveSea(from)) return@traced openLadder!!.clearFrom(t + LEAST_SLACK_DEG, from, climbDeg, scale, m).let { over -> { a -> a >= from && a >= over } }
-            val over = ladder.clearFrom(t + LEAST_SLACK_DEG, from, climbDeg, scale, m)
+            if (aboveSea(from)) return@traced openLadder!!.clearFrom(t + LEAST_SLACK_DEG, from, climbDeg, dipDeg, scale, m).let { over -> { a -> a >= from && a >= over } }
+            val over = ladder.clearFrom(t + LEAST_SLACK_DEG, from, climbDeg, dipDeg, scale, m)
             // a ridge below seaAlt is seen past floorM's surface, over lowFloor's; its threshold is from a ray of its own (refrAt)
             val overLow = if (from >= seaAlt || over > seaAlt) Double.POSITIVE_INFINITY
-            else refractionLadder(airKey, ho, R, lowSea, lowFloor, null).clearFrom(t + THRESHOLD_SLACK_DEG, from, climbDeg, scale, m)
+            else refractionLadder(airKey, ho, R, lowSea, lowFloor, null).clearFrom(t + THRESHOLD_SLACK_DEG, from, climbDeg, dipDeg, scale, m)
             return@traced { a -> a >= if (a < seaAlt) overLow else over }
         }
-        fun dipDeg(): Double {
-            val sea = if (seaBound.isNaN()) lowSea else seaBound
-            return if (sea < 0) -sea * air().thresholdDip(if (seaBound.isNaN()) lowFloor else deepFloor, ho, R) else 0.0
-        }
-        return Thresholds(azimuthDeg, ::appAt, thrAt, lowestThr, ::lowestAt, ::clearFrom, ::thrFloor, ::dipDeg) { climbDeg }
+        return Thresholds(azimuthDeg, ::appAt, thrAt, lowestThr, ::lowestAt, ::clearFrom, ::thrFloor, { dipDeg }) { climbDeg }
     }
 
     /**
@@ -1385,10 +1386,10 @@ class ROYSPACalculator @JvmOverloads constructor(
          * The true altitude a ray leads to climbs with the apparent one from [climb] (level, unless a duct lies above the eye) up:
          * the higher a ray starts, the steeper it crosses each layer. A ray aimed below level turns back up at its lowest point, and just under a layer that bends light
          * more than the air beneath it (an inversion) its refraction can grow faster than it is raised: there the true altitude
-         * falls. So below [climb] every stretch is looked into: it holds where both ends and the middle lie above t by more than
-         * CLEAR_BOWS times the middle's distance from the straight line between the ends; else each half is looked into.
+         * falls, by up to [dip] (Medium.thresholdDip) and within a few thousandths of a degree, which rays here and there can miss.
+         * So a ray below [climb] is to lead that much above t: then no higher one leads below it.
          */
-        fun clearFrom(t: Double, from: Double, climb: Double, scale: Double, atm: Medium): Double {
+        fun clearFrom(t: Double, from: Double, climb: Double, dip: Double, scale: Double, atm: Medium): Double {
             fun over(a: Double): Double = ray(a, atm).let { if (it.isFinite()) a - scale * it - t else Double.NEGATIVE_INFINITY }// no such ray: not known
             val level = max(0, kotlin.math.ceil((climb - seaAlt) / step).toInt())
             var low = altitude(level)
@@ -1399,17 +1400,11 @@ class ROYSPACalculator @JvmOverloads constructor(
                 while (low - below > THRESHOLD_SLACK_DEG) { val m = (low + below) / 2; if (over(m) < 0) below = m else low = m }
                 return low
             }
-            /** from q down to p; [low] follows as far as it holds */
-            fun holds(p: Double, q: Double, depth: Int): Boolean {
-                val m = (p + q) / 2
-                val fp = over(p)
-                val fm = over(m)
-                val fq = over(q)
-                if (min(fp, min(fm, fq)) >= CLEAR_BOWS * abs(fm - (fp + fq) / 2)) { low = p; return true }
-                return depth > 0 && holds(m, q, depth - 1) && holds(p, m, depth - 1)
-            }
-            for (g in level - 1 downTo 0) if (low <= from || !holds(altitude(g), altitude(g + 1), CLEAR_HALVINGS)) return low
-            return seaAlt
+            fun clear(a: Double) = over(a) >= if (a < climb) dip else 0.0
+            var below = max(from, seaAlt)
+            if (below >= low || clear(below)) return min(below, low)
+            while (low - below > LEAST_SLACK_DEG) { val m = (low + below) / 2; if (clear(m)) low = m else below = m }
+            return low
         }
 
         /** The whole table up to half a degree above [maxApp]. */
@@ -1556,8 +1551,8 @@ class ROYSPACalculator @JvmOverloads constructor(
     private fun visibleEvent(date: LocalDate, geo: GeoLocation, profile: HorizonProfile, event: SolarEvent, options: VisibleOptions, observerHeightM: Double?, groundM: Double?, nearM: Double? = null, best: Double = Double.POSITIVE_INFINITY): Double {
         val th = horizonThresholds(date, geo, profile, event, observerHeightM, groundM, nearM)
         val sd = getApparentSolarRadius(date)
-        val single = when (options.limb) { Limb.TOP -> PI / 2; Limb.BOTTOM -> -PI / 2; else -> null }
-        val nLimb = if (single != null) 1 else options.limbPoints
+        /** the one point that counts, in semidiameters above the centre; null: the whole edge */
+        val single = when (options.limb) { Limb.TOP -> 1.0; Limb.BOTTOM -> -1.0; else -> null }
         val all = options.limb == Limb.FULL
         val fine = options.stepSeconds / 86400
         val az = th.azimuthDeg
@@ -1565,38 +1560,110 @@ class ROYSPACalculator @JvmOverloads constructor(
         val maxGap = options.maxGapDeg ?: 10.0
         /** while set: whether a ridge seen no lower than this surely hides the Sun, up to the time to beat */
         var hides: ((Double) -> Boolean)? = null
+        fun around(a: Double) = ((a % 360) + 360) % 360
+        /** the last point at or before an azimuth in [0, 360), around the circle */
+        fun before(a: Double): Int {
+            if (a < az[0] || a >= az[n - 1]) return n - 1
+            var lo = 0
+            var hi = n - 1
+            while (hi - lo > 1) { val m = (lo + hi) shr 1; if (az[m] <= a) lo = m else hi = m }
+            return lo
+        }
         fun thresholdAt(a0: Double): Double {
-            val a = ((a0 % 360) + 360) % 360
-            var lo: Int
-            var hi: Int
-            if (a < az[0] || a >= az[n - 1]) { lo = n - 1; hi = 0 } else {
-                lo = 0; hi = n - 1
-                while (hi - lo > 1) { val m = (lo + hi) shr 1; if (az[m] <= a) lo = m else hi = m }
-            }
-            val gap = ((az[hi] - az[lo]) % 360 + 360) % 360
+            val a = around(a0)
+            val lo = before(a)
+            val hi = (lo + 1) % n
+            val gap = around(az[hi] - az[lo])
             if (gap == 0.0) return max(th.thrAt(lo), th.thrAt(hi))
             if (gap > maxGap) return Double.NaN
             hides?.let { if (it(th.lowestAt(lo)) && it(th.lowestAt(hi))) return Double.POSITIVE_INFINITY }// neither need be traced
-            val off = ((a - az[lo]) % 360 + 360) % 360
+            val off = around(a - az[lo])
             val tLo = th.thrAt(lo)
             val tHi = th.thrAt(hi)
             return tLo + (tHi - tLo) * off / gap
         }
         var outside = false
+        /**
+         * Whether the Sun counts as seen. Between two neighbouring points the threshold is a straight line, so the point of the
+         * Sun's edge that stands highest over it (the upper edge), or lowest (FULL: the lower edge), is known exactly: where the
+         * edge, sd sqrt(1 - (d / half)^2) from the centre at d degrees of azimuth from it, runs parallel to the line; or the nearer
+         * end of the stretch.
+         */
         fun visible(jd: Double): Boolean {
             val st = sunTrue(jd, geo)
             val alt = st[0]
             val azi = st[1]
-            val c = max(cos(alt * DEG), 1e-6)
-            for (i in 0 until nLimb) {
-                val t = single ?: (2 * PI * i / nLimb)
-                val lim = thresholdAt(azi + sd * cos(t) / c)
-                if (lim.isNaN()) { outside = true; if (all) return false; continue }
-                val clear = alt + sd * sin(t) >= lim
-                if (clear && !all) return true
-                if (!clear && all) return false
+            if (single != null) {
+                val lim = thresholdAt(azi)
+                if (lim.isNaN()) outside = true
+                return alt + single * sd >= lim
+            }
+            /** half the disk's width in azimuth */
+            val half = min(180.0, sd / max(cos(alt * DEG), 1e-6))
+            val west = around(azi - half)
+            var k = before(west)
+            /** point k's azimuth from the Sun's centre */
+            var at = -half - around(west - az[k])
+            var i = 0
+            while (i++ <= n && at < half) {// (once around, and the first stretch's rest)
+                val next = (k + 1) % n
+                val gap = around(az[next] - az[k])
+                val from = max(at, -half)
+                val to = min(at + gap, half)
+                val hide = hides
+                if (to > from) {
+                    if (gap > maxGap) { outside = true; if (all) return false }
+                    else if (hide != null && hide(th.lowestAt(k)) && hide(th.lowestAt(next))) { if (all) return false }// neither need be traced
+                    else {
+                        val t = th.thrAt(k)
+                        val rise = (th.thrAt(next) - t) / gap
+                        val s = rise * half
+                        val d = min(to, max(from, (if (all) s else -s) / hypot(sd, s) * half))
+                        val edge = sd * sqrt(max(0.0, 1 - (d / half) * (d / half)))
+                        val clear = alt + (if (all) -edge else edge) >= t + rise * (d - at)
+                        if (clear && !all) return true
+                        if (!clear && all) return false
+                    }
+                }
+                at += gap
+                k = next
             }
             return all
+        }
+        /**
+         * The first moment from p (not seen) to q, a step apart, at which the Sun is seen, and one before it at which it is not, with
+         * nothing missed between them; null: none. Through a gap between ridges the Sun can be seen for less than a step. Its
+         * altitude and azimuth run straight in so short a time, so over each stretch between two points the edge stands highest when
+         * one of the points passes that place of the edge where it runs parallel to the Sun's path (for a single point of the disk,
+         * when it passes a point), or at p or q: those moments are looked at. (FULL: only q.)
+         */
+        fun firstSeen(p: Double, q: Double): Pair<Double, Double>? {
+            var unseen = p
+            if (!all) {
+                val (alt0, az0) = sunTrue(p, geo)
+                val (alt1, az1) = sunTrue(q, geo)
+                val go = around(az1 - az0 + 180) - 180
+                val fwd = go > 0
+                /** that place, from the Sun's centre (deg of azimuth) */
+                var d = 0.0
+                if (single == null) {
+                    val half = min(180.0, sd / max(cos(alt0 * DEG), 1e-6))
+                    val w = -(alt1 - alt0) * half / (sd * go)
+                    d = half * w / hypot(1.0, w)
+                }
+                val start = around(az0 + d)
+                var k = if (fwd) (before(start) + 1) % n else before(start)
+                var i = 0
+                while (go != 0.0 && i++ < n) {
+                    val f = around(if (fwd) az[k] - start else start - az[k]) / abs(go)
+                    if (!(f < 1)) break
+                    val t = p + (q - p) * f
+                    if (visible(t)) return Pair(unseen, t)
+                    unseen = t
+                    k = (k + (if (fwd) 1 else n - 1)) % n
+                }
+            }
+            return if (visible(q)) Pair(unseen, q) else null
         }
         val dir = if (event == SolarEvent.SUNRISE) 1 else -1
         // the latest moment (earliest, for a sunset) at which this one can still be the best
@@ -1637,18 +1704,22 @@ class ROYSPACalculator @JvmOverloads constructor(
         }
         var prev = jd
         jd = prev + dir * fine
+        var seen: Pair<Double, Double>? = null
         while (dir * (jdNoon - jd) > 0) {
-            if (hides != null && dir * (jd - last) >= 0) {
-                if (!visible(last)) return Double.NaN
+            seen = firstSeen(prev, jd)
+            if (hides != null && dir * (jd - last) >= 0) {// the step that reaches the time to beat
+                if (seen == null || dir * (seen.first - last) > 0) return Double.NaN
                 hides = null
+                seen = firstSeen(prev, jd)// (past it a ridge ruled out may no longer hide the Sun)
             }
-            if (visible(jd)) break
+            if (seen != null) break
             prev = jd
             jd += dir * fine
         }
-        if (dir * (jdNoon - jd) <= 0) return Double.NaN
+        if (seen == null) return Double.NaN
+        jd = seen.second
         if (outside && thresholdAt(sunTrue(jd, geo)[1]).isNaN()) return Double.NaN
-        var a = prev
+        var a = seen.first
         var b = jd
         var i = 0
         while (i < 30 && abs(b - a) * 86400 > SEARCH_TOLERANCE_S) { val m = (a + b) / 2; if (visible(m)) b = m else a = m; i++ }
@@ -1730,14 +1801,6 @@ class ROYSPACalculator @JvmOverloads constructor(
         private const val LEAST_SLACK_DEG = 0.001
         /** How often a gap of the refraction table is halved at most. */
         private const val GAP_HALVINGS = 5
-        /** How often clearFrom halves a gap at most: to some 0.00002 degrees, far finer than a horizon's own accuracy. */
-        private const val CLEAR_HALVINGS = 12
-        /**
-         * How many times its bow (the middle's distance from the straight line between its ends) a stretch of the table is to lie above
-         * the Sun for no ray in it to lead lower (clearFrom). A smooth curve strays from what its ends and middle show by less than one
-         * bow; the rest is a margin (a choice).
-         */
-        private const val CLEAR_BOWS = 4
         /** where the ray tracer's search for a ridge stops: within this of the target (secantElevation) */
         private const val RAY_TOLERANCE_M = 0.01
         /** how closely a visible sunrise / sunset is searched for, in seconds */

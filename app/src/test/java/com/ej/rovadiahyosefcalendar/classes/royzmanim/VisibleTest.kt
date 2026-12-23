@@ -30,7 +30,7 @@ class VisibleTest {
     }
 
     private fun options(o: J) = VisibleOptions(
-        limbPoints = o["limbPoints"].dOpt?.toInt() ?: 24, stepSeconds = o["stepSeconds"].dOpt ?: 10.0, maxGapDeg = o["maxGapDeg"].dOpt,
+        stepSeconds = o["stepSeconds"].dOpt ?: 10.0, maxGapDeg = o["maxGapDeg"].dOpt,
         inversionCorrection = o["inversionCorrection"].bOpt ?: false, limb = o["limb"].sOpt?.let { Limb.valueOf(it.uppercase()) } ?: Limb.ANY,
         observerHeightM = o["observerHeightM"].dOpt)
 

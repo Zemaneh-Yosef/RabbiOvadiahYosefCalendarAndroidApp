@@ -509,8 +509,8 @@ class HorizonViewActivity : AppCompatActivity() {
                     try {
                         val calc = copy.royCalculator ?: return@withContext null
                         if (set == null) return@withContext null
-                        val options = if (kind == SunriseKind.FULL_REVEAL) VisibleOptions(24, 10.0, null, false, Limb.FULL, null)
-                            else VisibleOptions(24, 10.0, null, true, Limb.ANY, null)
+                        val options = if (kind == SunriseKind.FULL_REVEAL) VisibleOptions(10.0, null, false, Limb.FULL, null)
+                            else VisibleOptions(10.0, null, true, Limb.ANY, null)
                         val ms = calc.getVisibleSunrise(date, copy.geoLocation, set, options)
                         if (ms.isFinite()) Instant.ofEpochMilli(Math.round(ms)) else null
                     } catch (e: Exception) { Log.e(TAG, "Recomputing the visible sunrise failed", e); null }

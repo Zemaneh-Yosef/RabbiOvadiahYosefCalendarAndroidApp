@@ -34,8 +34,8 @@ class WebsiteParityTest {
         val set = HorizonClient.parseSet(json)
         val g2 = GeoLocation("J", 31.778, 35.235, 744.5, ZoneId.of("Asia/Jerusalem"))
         val calc = ROYSPACalculator().apply { configureForLocation(g2) }
-        assertMs("2026-03-20T03:55:08.657Z", calc.getVisibleSunrise(date, g2, set), 50.0)
-        assertMs("2026-03-20T03:57:25.995Z", calc.getVisibleSunrise(date, g2, set, VisibleOptions(limb = Limb.FULL)), 50.0)
+        assertMs("2026-03-20T03:55:08.433Z", calc.getVisibleSunrise(date, g2, set), 50.0)
+        assertMs("2026-03-20T03:57:26.012Z", calc.getVisibleSunrise(date, g2, set, VisibleOptions(limb = Limb.FULL)), 50.0)
     }
 
     @Test
