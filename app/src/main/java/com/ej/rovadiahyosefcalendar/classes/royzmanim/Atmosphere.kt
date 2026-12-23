@@ -658,8 +658,27 @@ object Refraction {
      * sunset, mostly never written. Height i is at pages[i >> COL_PAGE_BITS][2k] (N) and [2k + 1] (dN/dz), k = i % COL_PAGE.
      * Used under its path medium's lock (its methods are @Synchronized), so tmp and scratch are not shared between threads.
      */
-    internal class ColumnTable(val exact: ColumnFn) {
+    internal class ColumnTable(val exact: ColumnFn, levels: DoubleArray) {
         val size = COL_N1 + COL_N2 + 2
+        /**
+         * A bit per step (from height i to i + 1) that holds a level of the profile, where the exact model is used: there the
+         * temperature's slope jumps, and with it dN/dz, which the table would smear over 2 m (up to 24 s of sunrise in a strong
+         * inversion, 0.7 s in recorded forecasts).
+         */
+        private val bends = LongArray((size + 63) / 64)
+        /** The middle of each layer between two levels no thicker than a step, which sampling by steps can miss. */
+        val thin: List<Double>
+        init {
+            val middles = ArrayList<Double>()
+            for ((j, z) in levels.withIndex()) {
+                val x = if (z < COL_Z1) z / COL_D1 else COL_N1 + (z - COL_Z1) / COL_D2
+                // (a level at one of the table's own heights: the steps on both sides, since that height can have only one of its slopes)
+                for (i in intArrayOf(ceil(x).toInt() - 1, floor(x).toInt())) if (i in 0 until size) bends[i shr 6] = bends[i shr 6] or (1L shl (i and 63))
+                if (j > 0 && z - levels[j - 1] <= (if (z < COL_Z1) COL_D1 else COL_D2)) middles.add((levels[j - 1] + z) / 2)
+            }
+            thin = middles
+        }
+        fun bendsIn(i: Int) = (bends[i shr 6] ushr (i and 63)) and 1L != 0L
         private val pages = arrayOfNulls<DoubleArray>((size + COL_PAGE - 1) / COL_PAGE)
         private val tmp = DoubleArray(2)
         /** for the exact model's answers outside the table (no allocation in the ray tracer's inner loop) */
@@ -690,7 +709,7 @@ object Refraction {
         if (z < COL_ZEXACT) { val v = t.scratch; t.exact(z, v); out[o] = v[0]; out[o + 1] = v[1]; return }
         val x = if (z < COL_Z1) z / COL_D1 else COL_N1 + (z - COL_Z1) / COL_D2
         val i = floor(x).toInt()
-        if (i >= COL_N1 + COL_N2 + 1) { val v = t.scratch; t.exact(z, v); out[o] = v[0]; out[o + 1] = v[1]; return }
+        if (i >= COL_N1 + COL_N2 + 1 || t.bendsIn(i)) { val v = t.scratch; t.exact(z, v); out[o] = v[0]; out[o + 1] = v[1]; return }
         if (!t.has(i)) t.fill(i)
         if (!t.has(i + 1)) t.fill(i + 1)
         val f = x - i
@@ -776,7 +795,7 @@ object Refraction {
                 }
             }
         }
-        return ColumnTable(exact)
+        return ColumnTable(exact, zs)
     }
 
     private fun hashString(s: String): String {
@@ -800,6 +819,8 @@ object Refraction {
         private val sorted = profiles.sortedBy { it.distanceKm }
         private val ds = DoubleArray(sorted.size) { sorted[it].distanceKm * 1000 }
         private val tabs = sorted.map { buildColumn(it, surfaceLayer, humidity, latitudeDeg) }
+        /** heights in the layers that sampling by steps can miss (ColumnTable.thin), ascending */
+        private val thin = tabs.flatMap { it.thin }.distinct().sorted()
         private val moist = humidity && sorted.any { p -> p.levels.any { (it.td?.isFinite() ?: false) || (it.rh?.isFinite() ?: false) } }
         private val F = DoubleArray(3)
         private val ab = DoubleArray(4)
@@ -850,8 +871,14 @@ object Refraction {
             val lowest = i + 1
             val z = if (lowest > COL_N1 + COL_N2 + 1) Double.POSITIVE_INFINITY
             else max(COL_ZEXACT, if (lowest <= COL_N1) lowest * COL_D1 else COL_Z1 + (lowest - COL_N1) * COL_D2)
-            climbSafeFrom[R] = z
-            return z
+            var safe = z
+            val v = DoubleArray(2)
+            for (h in t.thin) {
+                t.exact(h, v)
+                if (h > safe && !(1 + v[0] + rMax * v[1] >= 0)) safe = h + COL_D2       // (past that layer, thinner than a step)
+            }
+            climbSafeFrom[R] = safe
+            return safe
         }
 
         private fun clearance(d: Double): Double {
@@ -921,6 +948,7 @@ object Refraction {
             for (t in tabs) {
                 var z = max(0.0, zLo)
                 while (z <= zHi) { columnInto(t, z, v, 0); best = max(best, -v[1] / (1 + v[0])); z += 2 }
+                for (h in thin) if (h >= max(0.0, zLo) && h <= zHi) { columnInto(t, h, v, 0); best = max(best, -v[1] / (1 + v[0])) }
             }
             return best
         }
@@ -931,22 +959,31 @@ object Refraction {
             var vertical = Double.POSITIVE_INFINITY
             var along = 0.0
             val v = DoubleArray(4)
-            var z = zLo
-            while (true) {
-                val at = min(z, zHi)
+            fun look(at: Double) {
                 for (j in tabs.indices) {
                     columnInto(tabs[j], at, v, 0)
                     vertical = min(vertical, -v[1] / (1 + v[0]))
                     if (j + 1 < tabs.size) { columnInto(tabs[j + 1], at, v, 2); along = max(along, kotlin.math.abs(v[2] - v[0]) / (ds[j + 1] - ds[j])) }
                 }
+            }
+            for (h in thin) if (h > zLo && h < zHi) look(h)
+            var z = zLo
+            while (true) {
+                val at = min(z, zHi)
+                look(at)
                 if (at >= zHi) break
                 z += COL_D1
             }
             return vertical - along * steepest
         }
 
-        /** thresholdDip's K by radius: each column's, every COL_D1 from LOWEST_LAND_M to COL_Z1 */
+        /** thresholdDip's K by radius: each column's, at bendingHeights */
         private val bendings = HashMap<Double, List<DoubleArray>>()
+        /** every COL_D1 from LOWEST_LAND_M to COL_Z1, and the thin layers' */
+        private val bendingHeights by lazy {
+            (thin.filter { it > LOWEST_LAND_M && it < COL_Z1 } + List(((COL_Z1 - LOWEST_LAND_M) / COL_D1).toInt() + 1) { LOWEST_LAND_M + it * COL_D1 })
+                .sorted().toDoubleArray()
+        }
 
         /**
          * A ray aimed down turns back up at its lowest point, and just under a layer that bends light more than the air beneath it
@@ -961,13 +998,19 @@ object Refraction {
         override fun thresholdDip(zLo: Double, ho: Double, R: Double): Double {
             val rows = bendings.getOrPut(R) {
                 val v = DoubleArray(2)
-                tabs.map { t -> DoubleArray(((COL_Z1 - LOWEST_LAND_M) / COL_D1).toInt() + 1) { i ->
-                    columnInto(t, LOWEST_LAND_M + i * COL_D1, v, 0)
+                tabs.map { t -> DoubleArray(bendingHeights.size) { i ->
+                    columnInto(t, bendingHeights[i], v, 0)
                     val k = -v[1] / (1 + v[0]) * R
                     if (k < 1) k / (1 - k) else Double.POSITIVE_INFINITY
                 } }
             }
-            fun at(z: Double) = floor((z - LOWEST_LAND_M) / COL_D1).toInt().coerceIn(0, rows[0].size - 1)
+            /** the last of them at or below z */
+            fun at(z: Double): Int {
+                var lo = 0
+                var hi = bendingHeights.size
+                while (hi - lo > 1) { val m = (lo + hi) shr 1; if (bendingHeights[m] <= z) lo = m else hi = m }
+                return lo
+            }
             val from = at(zLo)
             val eye = at(ho)
             var most = 0.0
