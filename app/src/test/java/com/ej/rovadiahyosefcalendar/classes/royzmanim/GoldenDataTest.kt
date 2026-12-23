@@ -93,7 +93,9 @@ class GoldenDataTest {
         when (j) {
             is JSONObject -> {
                 (j.opt("key") as? String)?.let { k ->
-                    j.put("key", Regex("(\\d{4})-(\\d{1,2})-(\\d{1,2})").replace(k) { m -> "%s-%02d-%02d".format(m.groupValues[1], m.groupValues[2].toInt(), m.groupValues[3].toInt()) }.lowercase().replace(Regex("#[0-9a-z]+"), "#"))
+                    j.put("key", Regex("(\\d{4})-(\\d{1,2})-(\\d{1,2})").replace(k) { m -> "%s-%02d-%02d".format(m.groupValues[1], m.groupValues[2].toInt(), m.groupValues[3].toInt()) }.lowercase().replace(Regex("#[0-9a-z]+"), "#")
+                        // the hours the forecast begins with: the app's request begins a day later than the website's
+                        .replace(Regex("^om\\|([^|]+)\\|[0-9.]+\\|"), "om|$1|"))
                 }
                 for (k in j.keys()) normalizeKeys(j.opt(k))
             }
@@ -141,7 +143,7 @@ class GoldenDataTest {
 
         // the requests: the same URLs, and none outside the recordings
         assertEquals("$tag: URLs not in the recordings", emptyList<String>(), run.replay.unknown)
-        val asked = run.replay.asked.toSet()
+        val asked = run.replay.asked.map { Replay.websiteUrl(it) }.toSet()
         val want = g["urls"].array.mapNotNull { it.sOpt }.toSet()
         // The website also reads every model's run record (…/static/meta.json) while loading, to know when to look again; the app
         // reads them only when it checks whether a stored forecast is still the newest (forecastStaleIn / the next load), so a
@@ -164,6 +166,8 @@ class GoldenDataTest {
             val a = gs.opt(k); val b = table[k]?.let { specJson(it) }
             dropWaterFalse(a); dropWaterFalse(b)
             normalizeKeys(a); normalizeKeys(b)
+            // the website asks for yesterday's forecast, the app doesn't: the server's profiles or the normals, when it has none stored
+            if (k.startsWith("$from|") && !(table[k] as? PathAir)?.key.orEmpty().startsWith("om|") && sourceOf(table[k]) != "standard") continue
             diff(a, b, "specs[$k]", setOf("lat", "lon"), diffs)
             val src = sourceOf(table[k])
             g["sources"][k].sOpt?.let { if (it != src) diffs.add("source $k: js $it app $src") }
@@ -270,6 +274,50 @@ class GoldenDataTest {
     @Test fun bneiBrakHumid() = humid(place("bnei-brak"))
     @Ignore(SEA_SURFACE_GAP + " Moscow: marine request not asked (1 URL); the specs match (no water on its paths)")
     @Test fun moscowHumid() = humid(place("moscow"))
+
+    /** The next day's forecast begins with that day: the day before keeps the air of the forecast stored before. */
+    @Test fun yesterdayKeepsItsForecast() {
+        val p = place("lakewood")
+        val geo = GeoLocation(p.name, p.lat, p.lon, 0.0, ZoneOffset.UTC)
+        data.clock.set(p.clock)
+        makeRun(p)
+        val day = yesterdayAt(p.lon).plusDays(1)
+        val before = SolarEvent.entries.map { data.load(p).provider!!.airFor(day, it, geo) as PathAir }
+        data.relaunch()
+        data.clock.set(p.clock + 86400000)
+        val run = makeRun(p)
+        run.replay.anyPoints = true
+        val after = data.load(p, force = true)
+        assertTrue("asked again, from today", run.replay.asked.any { it.contains("&past_days=0&forecast_days=16&") })
+        for ((ev, was) in SolarEvent.entries.zip(before)) {
+            assertTrue(was.key!!.startsWith("om|"))
+            assertEquals("$ev", was.key, (after.provider!!.airFor(day, ev, geo) as PathAir).key)
+            assertTrue("$ev today", (after.provider!!.airFor(day.plusDays(1), ev, geo) as PathAir).key!!.startsWith("om|"))
+        }
+        // and once more from storage
+        data.relaunch()
+        makeRun(p)
+        val stored = data.load(p)
+        for ((ev, was) in SolarEvent.entries.zip(before)) assertEquals("$ev stored", was.key, (stored.provider!!.airFor(day, ev, geo) as PathAir).key)
+    }
+
+    /** A request goes a UTC day back only where the place's own day began in it. */
+    @Test fun requestsBeginWithThePlacesToday() {
+        fun past(lat: Double, lon: Double, at: String) = OpenMeteoPath.pastDays(lat, lon, Instant.parse(at).toEpochMilli())
+        val zone = java.util.TimeZone.getDefault()
+        fun inZone(id: String, body: () -> Unit) { java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(id)); try { body() } finally { java.util.TimeZone.setDefault(zone) } }
+        fun check(want: Int, id: String, lat: Double, lon: Double, at: String) = inZone(id) {
+            data.clock.set(Instant.parse(at).toEpochMilli())
+            assertEquals("$id at $at", want, past(lat, lon, at))
+        }
+        check(0, "America/New_York", 40.80, -73.73, "2026-12-23T17:00:00Z")
+        check(1, "America/New_York", 40.80, -73.73, "2026-12-24T01:00:00Z")// the evening: UTC's next day
+        check(1, "America/New_York", 40.80, -73.73, "2026-12-24T04:58:00Z")// 11:58 PM, past midnight by the Sun: today is still the 23rd
+        check(0, "America/New_York", 40.80, -73.73, "2026-12-24T05:30:00Z")
+        check(0, "Asia/Jerusalem", 31.78, 35.22, "2026-12-23T10:00:00Z")
+        check(0, "Australia/Sydney", -33.87, 151.21, "2026-12-23T22:00:00Z")// the morning: its sunrise is on this UTC day
+        check(1, "Australia/Sydney", -33.87, 151.21, "2026-12-24T03:00:00Z")// the afternoon: on the UTC day before
+    }
 
     // the second launch, 30 minutes later
     @Test fun jerusalemSecondLaunch() = second(place("jerusalem"))

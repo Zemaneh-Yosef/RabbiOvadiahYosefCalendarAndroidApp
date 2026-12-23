@@ -476,6 +476,22 @@ object OpenMeteoPath {
         return t
     }
 
+    /**
+     * How many whole UTC days before now's (0 or 1) a request needs, for its days to begin with the place's own today: today's sunrise
+     * is on the UTC day before in the east (Australia's mornings), and in the west once UTC's midnight has passed (America's
+     * evenings). Yesterday is not asked for: every point of the paths counts against Open-Meteo's limit, more so past two weeks of days.
+     * Today is the earlier of the day by the Sun at the place and by the phone's clock, which part around midnight.
+     */
+    @JvmStatic
+    fun pastDays(lat: Double, lon: Double, nowMs: Long): Int {
+        val solar = java.time.Instant.ofEpochMilli(nowMs + (lon / 15 * 3600000).toLong()).atZone(ZoneOffset.UTC).toLocalDate()
+        val today = minOf(solar, DataEnvironment.today())
+        val sunrise = eventTime(today, lat, lon, SolarEvent.SUNRISE)
+        // no sunrise that day: from the day's start by the Sun
+        val from = if (sunrise.isFinite()) sunrise.toLong() else today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() - (lon / 15 * 3600000).toLong()
+        return if (Math.floorDiv(from, 86400000L) < Math.floorDiv(nowMs, 86400000L)) 1 else 0
+    }
+
     private class Series(val times: LongArray, val cols: JSONObject, val elevation: Double, val levels: List<Int>, val cell: DoubleArray? = null) {
         fun at(name: String, t: Double): Double {
             val col = cols.optJSONArray(name) ?: return Double.NaN
@@ -545,12 +561,13 @@ object OpenMeteoPath {
             }
             val lats = pts.joinToString(",") { f4(it[0]) }
             val lons = pts.joinToString(",") { f4(it[1]) }
+            val past = pastDays(latitude, longitude, now)
             /** range: dates (epoch ms) to ask for; null = the whole window */
             fun fetchModel(m: String, range: LongArray? = null): List<Series> {
                 val lv = levelsFor(m)
                 val hourly = listOf("temperature_2m", "surface_pressure") + lv.map { "temperature_${it}hPa" } + lv.map { "geopotential_height_${it}hPa" } +
                     (if (humidity) listOf("dew_point_2m") + lv.map { "relative_humidity_${it}hPa" } else emptyList())
-                val `when` = if (range != null) "&start_date=${utcDate(range[0])}&end_date=${utcDate(range[1])}" else "&past_days=1&forecast_days=$days"
+                val `when` = if (range != null) "&start_date=${utcDate(range[0])}&end_date=${utcDate(range[1])}" else "&past_days=$past&forecast_days=$days"
                 val url = "${OpenMeteo.FORECAST_URL}?latitude=$lats&longitude=$lons&hourly=${hourly.joinToString(",")}${`when`}" +
                     "&timeformat=unixtime&timezone=GMT&cell_selection=nearest" + (if (m == "best_match") "" else "&models=$m")
                 val s = toSeries(WeatherHttp.getOpenMeteo(url, timeoutMs = timeoutMs), lv)

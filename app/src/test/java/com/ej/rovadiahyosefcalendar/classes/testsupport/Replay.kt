@@ -1,8 +1,10 @@
 package com.ej.rovadiahyosefcalendar.classes.testsupport
 
+import com.ej.rovadiahyosefcalendar.classes.royzmanim.DataEnvironment
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.HttpResponse
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.HttpTransport
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.HostUnreachableException
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -24,6 +26,11 @@ class Replay(directory: File) : HttpTransport {
 
     /** Requests that fail like a dead connection (a scenario's `fail` patterns). */
     @Volatile var failing: List<Regex> = emptyList()
+
+    /** Answer a request for other points with the recording of the same request: the paths turn a little every day with the Sun. */
+    @Volatile var anyPoints = false
+
+    private fun withoutPoints(url: String) = url.replace(Regex("latitude=[^&]*&longitude=[^&]*"), "")
 
     init {
         val files = directory.listFiles { f -> f.extension == "json" } ?: error("no recordings in $directory")
@@ -56,13 +63,35 @@ class Replay(directory: File) : HttpTransport {
             askedList.add(url)
             headerMap[url] = HashMap(headers)
             if (failing.any { it.containsMatchIn(url) }) throw HostUnreachableException("replay: connection failed: $url")
-            r = byUrl[url] ?: run { unknownList.add(url); throw IOException("replay: no recording for $url") }
+            r = byUrl[url] ?: fromToday(url) ?: run { unknownList.add(url); throw IOException("replay: no recording for $url") }
         }
         if (r.error != null) throw HostUnreachableException("replay: ${r.error}")
         return HttpResponse(r.status, r.body, r.headers)
     }
 
+    /**
+     * The website asks Open-Meteo's paths for yesterday too, the app only from today on ([websiteUrl]): the website's recording without
+     * the hours before the UTC day it is now, as Open-Meteo would answer.
+     */
+    private fun fromToday(url: String): Recording? {
+        val site = websiteUrl(url)
+        val r = byUrl[site] ?: (if (anyPoints) byUrl.entries.firstOrNull { withoutPoints(it.key) == withoutPoints(site) }?.value else null) ?: return null
+        val text = String(r.body, Charsets.UTF_8)
+        val places = if (text.trimStart().startsWith("[")) JSONArray(text) else JSONArray().put(JSONObject(text))
+        val from = Math.floorDiv(DataEnvironment.now(), 86400000L) * 86400
+        for (i in 0 until places.length()) {
+            val hourly = places.getJSONObject(i).getJSONObject("hourly")
+            val times = hourly.getJSONArray("time")
+            val drop = (0 until times.length()).count { times.getLong(it) < from }
+            for (k in hourly.keys().asSequence().toList()) hourly.getJSONArray(k).let { c -> hourly.put(k, JSONArray((drop until c.length()).map { c.get(it) })) }
+        }
+        return Recording(r.status, r.headers, (if (places.length() == 1) places.getJSONObject(0) else places).toString().toByteArray(Charsets.UTF_8), r.error)
+    }
+
     companion object {
+        /** The website's URL for one of the app's: its path requests begin a day earlier. */
+        fun websiteUrl(url: String) = url.replace("&past_days=0&", "&past_days=1&")
+
         /** A place's recordings, from the test resources. */
         fun place(slug: String): Replay = Replay(resource("recorded/$slug"))
 

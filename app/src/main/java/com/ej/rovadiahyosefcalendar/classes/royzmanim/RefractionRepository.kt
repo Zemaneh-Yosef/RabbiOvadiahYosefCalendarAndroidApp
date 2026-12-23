@@ -513,6 +513,21 @@ object RefractionRepository {
         }
     }
 
+    /**
+     * Yesterday's air from the forecast stored before (null: none): a new forecast begins with today ([OpenMeteoPath.pastDays]), and
+     * yesterday's times (last night's, a day swiped back, the watch's) keep the forecast they had.
+     */
+    private fun yesterdayFrom(stored: JSONObject?, lon: Double, humidity: Boolean): AtmosphereProvider? {
+        if (stored == null || stored.optBoolean("humidity") != humidity) return null
+        val old = stored.optJSONObject("table") ?: return null
+        val kept = JSONObject()
+        for (ev in SolarEvent.entries) {
+            val k = "${yesterdayAt(lon)}|${ev.name.lowercase()}"
+            old.optJSONObject(k)?.takeIf { it.optString("source") == "forecast" }?.let { kept.put(k, it) }
+        }
+        return if (kept.length() == 0) null else providerFromSnapshot(kept)
+    }
+
     private fun yesterdayAt(lon: Double): LocalDate =
         Instant.ofEpochMilli(DataEnvironment.now() + (lon / 15 * 3600000).toLong()).atZone(ZoneOffset.UTC).toLocalDate().minusDays(1)
 
@@ -910,7 +925,7 @@ object RefractionRepository {
             val serverPaths = fetched.serverPaths
             val gotForecast = forecast != null || (serverPaths?.eventCount ?: 0) > 0
             if (gotForecast) {
-                provider = Refraction.chainProviders(forecast, serverPaths, normals?.provider())
+                provider = Refraction.chainProviders(forecast, yesterdayFrom(storedForecast, fcLon, useHumidity), serverPaths, normals?.provider())
                 times.time("snapshot") {
                     writeJson(p.forecast.id, fileFor(p.forecast.id, Kind.FORECAST.file), JSONObject().apply {
                         put("fetchedAt", now)
