@@ -24,6 +24,7 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.tan
 
 /**
@@ -90,7 +91,7 @@ class ROYSPACalculator @JvmOverloads constructor(
     private var inversionRamp = true
 
     private val horizonCache = lru<String, DoubleArray>(256)
-    private val refrTableCache = lru<String, RefractionLadder>(64)
+    private val refrTableCache = lru<String, RefractionLadder>(128)
     private val thresholdCache: MutableMap<HorizonProfile, MutableMap<String, Thresholds>> = Collections.synchronizedMap(WeakHashMap())
     private val sunNodes = lru<String, DoubleArray>(32)
     private val sunDays = lru<String, DoubleArray>(16)
@@ -858,9 +859,13 @@ class ROYSPACalculator @JvmOverloads constructor(
         private val lowest: (Int) -> Double,
         private val clear: (Double, Double) -> (Double) -> Boolean,
         private val floor: (Double) -> Double,
-        /** how far (deg) a threshold can be below one of a lower apparent elevation (Medium.thresholdDip) */
-        val dipDeg: Double,
+        dip: () -> Double,
+        climb: () -> Double,
     ) {
+        /** the apparent altitude (deg, 0 or higher) from which up the true altitude a ray leads to only climbs with it (computeThresholds) */
+        val climbDeg: Double by lazy { synchronized(this) { climb() } }
+        /** how far (deg) a threshold can be below one of a lower apparent elevation (Medium.thresholdDip) */
+        val dipDeg: Double by lazy { synchronized(this) { dip() } }
         /** a true altitude no threshold of a point seen at an apparent altitude or higher is below by more than [dipDeg], from one ray */
         fun thrFloor(app: Double): Double = synchronized(this) { floor(app) }
         val lowerBound: Double by lazy { synchronized(this) { lowestThr() } }
@@ -1048,17 +1053,32 @@ class ROYSPACalculator @JvmOverloads constructor(
         fun nearFor(fl: Double): NearFloor? = if (nearM > 0 && fl > base) NearFloor(nearM, base) else null
         val near = nearFor(floorM)
         val airKey = atm.key
-        val seaAlt = traced(Rays.SEA) { air().seaHorizon(ho, R, floorM, near) }
-        timing.get()?.let { it.rays++ }
         fun floorOf(p: DemHorizonPoint) = p.floorM?.takeIf { it.isFinite() } ?: floorM
         /** the water (or level ground) horizon over a floor, per floor height; each is traced when a point over it is */
         val seaAlts = HashMap<Double, Double>()
-        seaAlts[floorM] = seaAlt
         fun seaAltOver(fl: Double): Double = seaAlts.getOrPut(fl) { timing.get()?.let { it.rays++ }; traced(Rays.SEA) { air().seaHorizon(ho, R, fl, nearFor(fl)) } }
         // Behind a ridge its floor says nothing, but the sea (or the basin floor) is still there: no ray aimed below its horizon gets
         // past, so a point seen lower than that (a hilltop with the open sea beyond) is hidden by it
         val lowFloor = min(base, floorM)
-        val lowSea = seaAltOver(lowFloor)
+        // Each is a search of several rays, so they wait until a point or a time is traced: a spot ruled out before that (cannotBeat)
+        // needs none, only an altitude they are not below (seaBound)
+        val seaAlt by lazy { seaAltOver(floorM) }
+        val exactLowSea = lazy { seaAltOver(lowFloor) }
+        val lowSea by exactLowSea
+        /** a surface as far below lowFloor as the eye is above it (or the lowest land): what a ray at seaBound may come down to */
+        val deepFloor = max(Refraction.LOWEST_LAND_M, lowFloor - (ho - lowFloor))
+        // A ray that bends towards the Earth by at least c is at every distance no higher than one that bends by c all along, which
+        // aimed at an angle a below level comes down a^2 / (2 (1/R - c)) (small angles; SEA_BOUND_MARGIN covers their error). Aimed
+        // lower than this it meets the surface, whatever the air: the sea horizon over lowFloor is not below it. NaN: not known.
+        val seaBound by lazy {
+            val fall = 2 * (ho - lowFloor)
+            if (!(fall > 0) || deepFloor >= lowFloor) return@lazy Double.NaN
+            val steepest = 2 * sqrt(fall / R)// twice the straight line's: checked below
+            val a = SEA_BOUND_MARGIN * sqrt(fall * max(0.0, 1 / R - air().minCurvature(deepFloor, ho, steepest)))
+            if (a <= steepest) -a / DEG else Double.NaN
+        }
+        /** an altitude the sea horizon over lowFloor is not below; itself once it is known */
+        fun leastSea() = if (exactLowSea.isInitialized() || seaBound.isNaN()) lowSea else seaBound
         val points = profile.points
         val n = points.size
         require(n >= 2) { "Horizon profile needs at least two points" }
@@ -1104,7 +1124,7 @@ class ROYSPACalculator @JvmOverloads constructor(
             return apps[i]
         }
 
-        val ladder = refractionLadder(atm.key, ho, R, seaAlt, floorM, near)
+        val ladder by lazy { refractionLadder(airKey, ho, R, seaAlt, floorM, near) }
         /** from the table; a direct trace where one of its nodes is a blocked ray */
         fun refrAt(a: Double): Double {
             // a ridge below the level horizon over floorM: outside the table, and beyond the ridge only lowFloor holds
@@ -1164,26 +1184,36 @@ class ROYSPACalculator @JvmOverloads constructor(
         val lows = DoubleArray(n) { Double.NaN }
         fun lowestAt(k: Int): Double {
             if (!apps[order[k]].isNaN()) return apps[order[k]]
-            if (lows[k].isNaN()) lows[k] = max(lowSea, when (val p = points[order[k]]) {
+            if (lows[k].isNaN()) lows[k] = when (val p = points[order[k]]) {
                 is ObservedHorizonPoint -> p.elevationDeg
                 is DemHorizonPoint -> p.alternates.fold(lowestSeen(p.distanceKm, p.heightM)) { g, alt -> max(g, lowestSeen(alt[0], alt[1])) }
-            })
-            return lows[k]
+            }
+            return max(leastSea(), lows[k])
         }
+        // The higher a ray starts from level up, the steeper it crosses each layer, so the true altitude it leads to climbs with it;
+        // but one so near level that a duct above the eye turns it back down is like one aimed below level
+        val climbDeg by lazy { max(0.0, air().trapLimit(ho, 0.0, R) ?: 0.0) }
         /**
          * Whether a ridge seen no lower than an altitude surely hides a Sun whose edge is at true altitude [t]: no ray aimed there or
          * higher leads below t. Looked into for altitudes from [from] up; false where it can't be told.
          */
         fun clearFrom(t: Double, from: Double): (Double) -> Boolean = traced(Rays.TABLE) {
             val m = air()
-            val over = ladder.clearFrom(t + LEAST_SLACK_DEG, from, scale, m)
+            val over = ladder.clearFrom(t + LEAST_SLACK_DEG, from, climbDeg, scale, m)
             // a ridge below seaAlt is seen past floorM's surface, over lowFloor's; its threshold is from a ray of its own (refrAt)
             val overLow = if (from >= seaAlt || over > seaAlt) Double.POSITIVE_INFINITY
-            else refractionLadder(airKey, ho, R, lowSea, lowFloor, null).clearFrom(t + THRESHOLD_SLACK_DEG, from, scale, m)
+            else refractionLadder(airKey, ho, R, lowSea, lowFloor, null).clearFrom(t + THRESHOLD_SLACK_DEG, from, climbDeg, scale, m)
             return@traced { a -> a >= if (a < seaAlt) overLow else over }
         }
         /** (-Infinity: the lowest threshold, the sea horizon's over lowFloor) */
         fun thrFloor(app: Double): Double {
+            // no point is seen below seaBound; a ray leads to the same altitude whatever surface it clears, so one that would meet
+            // this one is let down to deepFloor, and the sea horizon need not be known
+            if (!seaBound.isNaN()) {
+                val a = max(app, seaBound)
+                val r = scale * traced(Rays.TABLE) { refractionLadder(airKey, ho, R, seaBound, deepFloor, null).ray(a, air()) }
+                if (r.isFinite()) return a - r - THRESHOLD_SLACK_DEG
+            }
             val a = if (app == Double.NEGATIVE_INFINITY) lowSea else app
             val r = scale * traced(Rays.TABLE) {
                 if (a < seaAlt) air().refraction(ho, if (a == lowSea) a + 1e-7 else a, R, lowFloor)
@@ -1191,8 +1221,11 @@ class ROYSPACalculator @JvmOverloads constructor(
             }
             return if (r.isFinite()) a - r - THRESHOLD_SLACK_DEG else Double.NEGATIVE_INFINITY
         }
-        val dipDeg = if (lowSea < 0) -lowSea * air().thresholdDip(min(base, floorM), ho, R) else 0.0
-        return Thresholds(azimuthDeg, ::appAt, thrAt, lowestThr, ::lowestAt, ::clearFrom, ::thrFloor, dipDeg)
+        fun dipDeg(): Double {
+            val sea = if (seaBound.isNaN()) lowSea else seaBound
+            return if (sea < 0) -sea * air().thresholdDip(if (seaBound.isNaN()) lowFloor else deepFloor, ho, R) else 0.0
+        }
+        return Thresholds(azimuthDeg, ::appAt, thrAt, lowestThr, ::lowestAt, ::clearFrom, ::thrFloor, ::dipDeg) { climbDeg }
     }
 
     /**
@@ -1226,7 +1259,7 @@ class ROYSPACalculator @JvmOverloads constructor(
     }
 
     private fun refractionLadder(airKey: String, ho: Double, R: Double, seaAlt: Double, floorM: Double, near: NearFloor?): RefractionLadder {
-        val key = listOf(airKey, ho, R, floorM, near?.m, near?.floorM).joinToString("|")
+        val key = listOf(airKey, ho, R, seaAlt, floorM, near?.m, near?.floorM).joinToString("|")
         return synchronized(refrTableCache) { refrTableCache.getOrPut(key) { RefractionLadder(ho, R, seaAlt, floorM, near) } }
     }
 
@@ -1302,15 +1335,15 @@ class ROYSPACalculator @JvmOverloads constructor(
          * An apparent altitude from which up no ray leads below true altitude [t], as low as can be shown, but not looked for below
          * [from]; seaAlt where that holds for every ray.
          *
-         * The true altitude a ray leads to climbs with the apparent one from level up: the higher a ray starts, the steeper it
-         * crosses each layer. A ray aimed below level turns back up at its lowest point, and just under a layer that bends light
+         * The true altitude a ray leads to climbs with the apparent one from [climb] (level, unless a duct lies above the eye) up:
+         * the higher a ray starts, the steeper it crosses each layer. A ray aimed below level turns back up at its lowest point, and just under a layer that bends light
          * more than the air beneath it (an inversion) its refraction can grow faster than it is raised: there the true altitude
-         * falls. So below level every stretch is looked into: it holds where both ends and the middle lie above t by more than
+         * falls. So below [climb] every stretch is looked into: it holds where both ends and the middle lie above t by more than
          * CLEAR_BOWS times the middle's distance from the straight line between the ends; else each half is looked into.
          */
-        fun clearFrom(t: Double, from: Double, scale: Double, atm: Medium): Double {
+        fun clearFrom(t: Double, from: Double, climb: Double, scale: Double, atm: Medium): Double {
             fun over(a: Double): Double = ray(a, atm).let { if (it.isFinite()) a - scale * it - t else Double.NEGATIVE_INFINITY }// no such ray: not known
-            val level = max(0, kotlin.math.ceil(-seaAlt / step).toInt())
+            val level = max(0, kotlin.math.ceil((climb - seaAlt) / step).toInt())
             var low = altitude(level)
             if (over(low) < 0) {
                 var below = low
@@ -1417,7 +1450,7 @@ class ROYSPACalculator @JvmOverloads constructor(
      * farther in azimuth than sd / cos(altitude) from its path. If in every minute the top of the disk is below every threshold along
      * that stretch, the spot is not seen sooner. Each stretch's thresholds come from its lowest apparent elevation through single rays
      * (thrFloor), at THRESHOLD_LEVEL_DEG steps below it: thresholds climb with the apparent elevation, but for the dipDeg they can fall
-     * by in an inversion. Where that doesn't settle it, the points' own thresholds do. False whenever this cannot be shown.
+     * by below level in an inversion. Where that doesn't settle it, the points' own thresholds do. False whenever this cannot be shown.
      */
     private fun cannotBeat(th: Thresholds, geo: GeoLocation, sd: Double, dir: Int, last: Double): Boolean {
         val floor0 = th.thrFloor(Double.NEGATIVE_INFINITY)
@@ -1443,10 +1476,12 @@ class ROYSPACalculator @JvmOverloads constructor(
         }
         val levels = HashMap<Int, Double>()
         fun floorAt(app: Double): Double {
-            if (th.dipDeg == Double.POSITIVE_INFINITY) return Double.NEGATIVE_INFINITY
             val q = floor(app / THRESHOLD_LEVEL_DEG).toInt()
+            // from climbDeg up the true altitude only climbs with the apparent one, whatever the inversion
+            val dip = if (q * THRESHOLD_LEVEL_DEG >= th.climbDeg) 0.0 else th.dipDeg
+            if (dip == Double.POSITIVE_INFINITY) return Double.NEGATIVE_INFINITY
             // below the sea horizon a ray meets the surface: there the sea horizon's threshold, the lowest
-            return levels.getOrPut(q) { th.thrFloor(q * THRESHOLD_LEVEL_DEG).let { if (it.isFinite()) it else floor0 } } - th.dipDeg
+            return levels.getOrPut(q) { th.thrFloor(q * THRESHOLD_LEVEL_DEG).let { if (it.isFinite()) it else floor0 - th.dipDeg + dip } } - dip
         }
         val lowest = floor0 - min(th.dipDeg, COARSE_MARGIN_DEG)// no threshold is below this
         var (altHi, azHi) = sunTrue(last, geo)
@@ -1638,6 +1673,8 @@ class ROYSPACalculator @JvmOverloads constructor(
          * next (the website's THRESHOLD_LEVEL_DEG): finer costs more rays, coarser rules out fewer spots.
          */
         private const val THRESHOLD_LEVEL_DEG = 0.02
+        /** How much farther below level than the small-angle formula the sea horizon's bound is taken (computeThresholds): within 2 degrees of level its error is under 0.1%. */
+        private const val SEA_BOUND_MARGIN = 1.01
         /** How far below the sea horizon's threshold the coarse search stops: the Sun moves less than 1.25 degrees in its 5-minute steps. */
         private const val COARSE_MARGIN_DEG = 1.5
         /** How far (degrees) above the Sun's edge every ray is to lead for a ridge to surely hide it (clearFrom): the table is to 0.0001. */

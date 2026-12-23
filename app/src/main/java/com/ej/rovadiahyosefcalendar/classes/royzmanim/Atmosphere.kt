@@ -640,7 +640,7 @@ object Refraction {
     private const val WAVE_CLEARANCE_M = 0.5
     private const val COL_Z1 = 3000.0
     /** The lowest land (m): the Dead Sea shore, about -430 */
-    private const val LOWEST_LAND_M = -440.0
+    internal const val LOWEST_LAND_M = -440.0
     private const val COL_D1 = 2.0
     private const val COL_D2 = 20.0
     private const val COL_ZEXACT = 3.0
