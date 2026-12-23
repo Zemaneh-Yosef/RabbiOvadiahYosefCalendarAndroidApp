@@ -125,9 +125,6 @@ class RidgeHint { var corr: Double? = null }
  */
 internal fun interface ColumnFn { operator fun invoke(z: Double, out: DoubleArray) }
 
-/** The path field at height z and ground distance d (N - 1, dN/dz, dN/dd in out[0..2]); a fun interface, as [ColumnFn]. */
-internal fun interface FieldFn { operator fun invoke(z: Double, d: Double, out: DoubleArray) }
-
 /** The common interface over the 1D (spherically symmetric) atmosphere and the path atmosphere. */
 interface Medium {
     val key: String
@@ -140,6 +137,8 @@ interface Medium {
     /** Path media only: the ray's height at ground distance distM (see terrainElevation); null for 1D air. */
     fun heightAt(ho: Double, aDeg: Double, R: Double, distM: Double, floorM: Double = 0.0, near: NearFloor? = null): Double? = null
     fun maxCurvature(zLo: Double, zHi: Double): Double? = null
+    /** Path media only: [maxCurvature] over all the land's heights up to COL_Z1; null for 1D air. */
+    fun sharpest(): Double? = null
     /**
      * The least a ray between those heights bends towards the Earth (1/m), negative where it can bend away (air cooling faster
      * than about 34 K/km). steepest: the sine of the steepest ray asked about, for air that also changes along the ground.
@@ -150,6 +149,11 @@ interface Medium {
      * level (0: it only climbs), over a surface at zLo.
      */
     fun thresholdDip(zLo: Double, ho: Double, R: Double): Double = 0.0
+    /**
+     * Path media only: how far the true altitude can fall as a ray from ho is raised from one apparent altitude to another, both
+     * below level (deg), over a surface at zLo; scale: what the refraction is multiplied by. Null: not bounded.
+     */
+    fun fallBelow(zLo: Double, ho: Double, R: Double, scale: Double): ((Double, Double) -> Double)? = null
     fun trapLimit(ho: Double, aDeg: Double, R: Double): Double? = null
     val hasHeightAt: Boolean get() = false
     /**
@@ -479,36 +483,6 @@ object Refraction {
         return atan2(rt * cos(phi) - (R + observerM), rt * sin(phi)) / DEG
     }
 
-    /** Height at distM of the ray traced through a refractivity field (RK4); -Infinity if it comes down before it. */
-    internal fun rayHeightAt(field: FieldFn, ho: Double, aDeg: Double, R: Double, distM: Double, floorM: Double, near: NearFloor? = null): Double {
-        val F = DoubleArray(3)
-        val D = DoubleArray(3)
-        fun deriv(r: Double, th: Double, b: Double) {
-            field(r - R, R * th, F)
-            val cb = cos(b); val sb = sin(b)
-            D[0] = sb; D[1] = cb / r; D[2] = cb / r + (F[1] * cb - (R / r) * F[2] * sb) / (1 + F[0])
-        }
-        val thEnd = distM / R
-        val n = max(16, ceil(distM / 250).toInt())
-        val s = distM / cos(aDeg * DEG) / n
-        var r = R + ho
-        var th = 0.0
-        var b = aDeg * DEG
-        for (i in 0 until 4 * n) {
-            val r0 = r; val th0 = th
-            deriv(r, th, b); val r1 = D[0]; val t1 = D[1]; val b1 = D[2]
-            deriv(r + s / 2 * r1, th + s / 2 * t1, b + s / 2 * b1); val r2 = D[0]; val t2 = D[1]; val b2 = D[2]
-            deriv(r + s / 2 * r2, th + s / 2 * t2, b + s / 2 * b2); val r3 = D[0]; val t3 = D[1]; val b3 = D[2]
-            deriv(r + s * r3, th + s * t3, b + s * b3)
-            r += s / 6 * (r1 + 2 * r2 + 2 * r3 + D[0])
-            th += s / 6 * (t1 + 2 * t2 + 2 * t3 + D[1])
-            b += s / 6 * (b1 + 2 * b2 + 2 * b3 + D[2])
-            if (th >= thEnd) return r0 + (r - r0) * (thEnd - th0) / (th - th0) - R
-            if (r - R < (if (near != null && R * th < near.m) near.floorM else floorM)) return Double.NEGATIVE_INFINITY
-        }
-        return Double.NEGATIVE_INFINITY
-    }
-
     enum class ImageSearch { AUTO, SCAN, OFF }
 
     /**
@@ -644,6 +618,8 @@ object Refraction {
     private const val COL_D1 = 2.0
     private const val COL_D2 = 20.0
     private const val COL_ZEXACT = 3.0
+    /** The height bands (m) a path medium keeps its least curvature by (minCurvature); a choice, a multiple of COL_D1 */
+    private const val CURVATURE_BAND_M = 100.0
     private val COL_N1 = (COL_Z1 / COL_D1).toInt()
     private val COL_N2 = ceil((PATH_TOP_M + 2000 - COL_Z1) / COL_D2).toInt()
 
@@ -698,6 +674,8 @@ object Refraction {
             val page = pages[i shr COL_PAGE_BITS] ?: return false
             return !page[(i and (COL_PAGE - 1)) shl 1].isNaN()
         }
+        /** The page's heights (see above), null until one is written */
+        fun page(p: Int): DoubleArray? = pages[p]
         /** N at a filled height */
         fun n(i: Int) = pages[i shr COL_PAGE_BITS]!![(i and (COL_PAGE - 1)) shl 1]
         /** dN/dz at a filled height */
@@ -716,6 +694,36 @@ object Refraction {
         val n0 = t.n(i); val d0 = t.d(i)
         out[o] = n0 + (t.n(i + 1) - n0) * f
         out[o + 1] = d0 + (t.d(i + 1) - d0) * f
+    }
+
+    /** [columnInto] of two columns at the same height, to out[0..1] and out[2..3]: the place in the table is worked out once. */
+    internal fun columnsInto(t: ColumnTable, u: ColumnTable, z: Double, out: DoubleArray) {
+        if (z >= COL_ZEXACT) {
+            val x = if (z < COL_Z1) z / COL_D1 else COL_N1 + (z - COL_Z1) / COL_D2
+            val i = floor(x).toInt()
+            if (i < COL_N1 + COL_N2 + 1 && !t.bendsIn(i) && !u.bendsIn(i)) {
+                val p = i shr COL_PAGE_BITS
+                val k = (i and (COL_PAGE - 1)) shl 1
+                val over = k + 2 == 2 * COL_PAGE
+                val kb = if (over) 0 else k + 2
+                val a = t.page(p)
+                val c = u.page(p)
+                val b = if (over) t.page(p + 1) else a
+                val d = if (over) u.page(p + 1) else c
+                if (a != null && b != null && c != null && d != null) {
+                    val f = x - i
+                    val n0 = a[k]; val m0 = c[k]; val n1 = b[kb]; val m1 = d[kb]
+                    if (!n0.isNaN() && !m0.isNaN() && !n1.isNaN() && !m1.isNaN()) {
+                        out[0] = n0 + (n1 - n0) * f
+                        out[1] = a[k + 1] + (b[kb + 1] - a[k + 1]) * f
+                        out[2] = m0 + (m1 - m0) * f
+                        out[3] = c[k + 1] + (d[kb + 1] - c[k + 1]) * f
+                        return
+                    }
+                }
+            }
+        }
+        columnInto(t, z, out, 0); columnInto(u, z, out, 2)
     }
 
     private class Pt(val z: Double, val T: Double, val lp: Double, var le: Double = Double.NaN)
@@ -768,14 +776,21 @@ object Refraction {
         val below = createAtmosphere(bottom.T - 273.15, exp(bottom.lp), bottom.z, eOf(bottom), latitudeDeg)
         val zs = DoubleArray(pts.size) { pts[it].z }
         val ptsArr = pts
+        /** the layer the last height was in (the next is mostly in the same); used under the medium's lock, as the table's scratch */
+        var layer = 0
         val exact = ColumnFn { z, out ->
             when {
                 z >= top.z -> above.both(z, out)
                 z <= bottom.z -> below.both(z, out)
                 else -> {
-                    var lo = 0
-                    var hi = zs.size - 1
-                    while (hi - lo > 1) { val m = (lo + hi) shr 1; if (zs[m] <= z) lo = m else hi = m }
+                    var lo = layer
+                    var hi = lo + 1
+                    if (!(zs[lo] <= z && z < zs[hi])) {
+                        lo = 0
+                        hi = zs.size - 1
+                        while (hi - lo > 1) { val m = (lo + hi) shr 1; if (zs[m] <= z) lo = m else hi = m }
+                        layer = lo
+                    }
                     val a = ptsArr[lo]; val b = ptsArr[hi]
                     val dz = b.z - a.z
                     val f = (z - a.z) / dz
@@ -824,6 +839,8 @@ object Refraction {
         private val moist = humidity && sorted.any { p -> p.levels.any { (it.td?.isFinite() ?: false) || (it.rh?.isFinite() ?: false) } }
         private val F = DoubleArray(3)
         private val ab = DoubleArray(4)
+        /** the two columns the last point was between (the next is mostly between the same) */
+        private var between = 0
         private val D = DoubleArray(3)
         private val water = BooleanArray(sorted.size) { surfaceLayer && sorted[it].water }
         private val anyWater = water.any { it }
@@ -843,10 +860,10 @@ object Refraction {
             if (tabs.size == 1 || d <= ds[0]) { columnInto(tabs[0], z, F, 0); F[2] = 0.0; return }
             val last = ds.size - 1
             if (d >= ds[last]) { columnInto(tabs[last], z, F, 0); F[2] = 0.0; return }
-            var j = 0
-            while (ds[j + 1] < d) j++
+            var j = between
+            if (!(ds[j] < d && d <= ds[j + 1])) { j = 0; while (ds[j + 1] < d) j++; between = j }
             val w = (d - ds[j]) / (ds[j + 1] - ds[j])
-            columnInto(tabs[j], z, ab, 0); columnInto(tabs[j + 1], z, ab, 2)
+            columnsInto(tabs[j], tabs[j + 1], z, ab)
             F[0] = ab[0] + (ab[2] - ab[0]) * w
             F[1] = ab[1] + (ab[3] - ab[1]) * w
             F[2] = (ab[2] - ab[0]) / (ds[j + 1] - ds[j])
@@ -921,6 +938,29 @@ object Refraction {
             return if (clear) least else aDeg - (b - th) / DEG
         }
 
+        /** Height at distM of the ray leaving ho at aDeg (RK4, as [run]); -Infinity if it comes down to the floor before it. */
+        private fun rayHeightAt(ho: Double, aDeg: Double, R: Double, distM: Double, floorM: Double, near: NearFloor?): Double {
+            val thEnd = distM / R
+            val n = max(16, ceil(distM / 250).toInt())
+            val s = distM / cos(aDeg * DEG) / n
+            var r = R + ho
+            var th = 0.0
+            var b = aDeg * DEG
+            for (i in 0 until 4 * n) {
+                val r0 = r; val th0 = th
+                deriv(R, r, th, b); val r1 = D[0]; val t1 = D[1]; val b1 = D[2]
+                deriv(R, r + s / 2 * r1, th + s / 2 * t1, b + s / 2 * b1); val r2 = D[0]; val t2 = D[1]; val b2 = D[2]
+                deriv(R, r + s / 2 * r2, th + s / 2 * t2, b + s / 2 * b2); val r3 = D[0]; val t3 = D[1]; val b3 = D[2]
+                deriv(R, r + s * r3, th + s * t3, b + s * b3)
+                r += s / 6 * (r1 + 2 * r2 + 2 * r3 + D[0])
+                th += s / 6 * (t1 + 2 * t2 + 2 * t3 + D[1])
+                b += s / 6 * (b1 + 2 * b2 + 2 * b3 + D[2])
+                if (th >= thEnd) return r0 + (r - r0) * (thEnd - th0) / (th - th0) - R
+                if (r - R < (if (near != null && R * th < near.m) near.floorM else floorM)) return Double.NEGATIVE_INFINITY
+            }
+            return Double.NEGATIVE_INFINITY
+        }
+
         private fun nearCol(z: Double): DoubleArray { val o = DoubleArray(2); columnInto(tabs[0], z, o, 0); return o }
 
         /** Siblings 1, 2, ...: the same air built again, so each has its own scratch arrays and lazily filled tables. */
@@ -939,7 +979,7 @@ object Refraction {
 
         @Synchronized
         override fun heightAt(ho: Double, aDeg: Double, R: Double, distM: Double, floorM: Double, near: NearFloor?): Double =
-            rayHeightAt(FieldFn { z, d, out -> fieldAt(z, d); out[0] = F[0]; out[1] = F[1]; out[2] = F[2] }, ho, aDeg, R, distM, floorM, near)
+            rayHeightAt(ho, aDeg, R, distM, floorM, near)
 
         @Synchronized
         override fun maxCurvature(zLo: Double, zHi: Double): Double {
@@ -953,26 +993,48 @@ object Refraction {
             return best
         }
 
+        private var sharpestBend = Double.NaN
+
+        /** (looked for once) */
+        @Synchronized
+        override fun sharpest(): Double {
+            if (sharpestBend.isNaN()) {
+                val v = DoubleArray(2)
+                var best = Double.NEGATIVE_INFINITY
+                for (t in tabs) for (z in bendingHeights) { columnInto(t, z, v, 0); best = max(best, -v[1] / (1 + v[0])) }
+                sharpestBend = best
+            }
+            return sharpestBend
+        }
+
+        /** by band of CURVATURE_BAND_M: the least curvature in it, and the most the refractivity changes along the ground (1/m) */
+        private val curvatures = HashMap<Int, DoubleArray>()
+
+        /** Taken over whole bands (a wider range gives a lower, still valid, bound), so that a set's spots mostly ask for the same ones. */
         @Synchronized
         override fun minCurvature(zLo: Double, zHi: Double, steepest: Double): Double {
             // between two columns the field is their linear mix, so the extremes are at the columns
+            val lo = floor(zLo / CURVATURE_BAND_M).toInt()
             var vertical = Double.POSITIVE_INFINITY
             var along = 0.0
-            val v = DoubleArray(4)
-            fun look(at: Double) {
-                for (j in tabs.indices) {
-                    columnInto(tabs[j], at, v, 0)
-                    vertical = min(vertical, -v[1] / (1 + v[0]))
-                    if (j + 1 < tabs.size) { columnInto(tabs[j + 1], at, v, 2); along = max(along, kotlin.math.abs(v[2] - v[0]) / (ds[j + 1] - ds[j])) }
+            for (k in lo until max(ceil(zHi / CURVATURE_BAND_M).toInt(), lo + 1)) {
+                val band = curvatures.getOrPut(k) {
+                    val v = DoubleArray(4)
+                    val least = doubleArrayOf(Double.POSITIVE_INFINITY, 0.0)
+                    fun look(at: Double) {
+                        for (j in tabs.indices) {
+                            columnInto(tabs[j], at, v, 0)
+                            least[0] = min(least[0], -v[1] / (1 + v[0]))
+                            if (j + 1 < tabs.size) { columnInto(tabs[j + 1], at, v, 2); least[1] = max(least[1], kotlin.math.abs(v[2] - v[0]) / (ds[j + 1] - ds[j])) }
+                        }
+                    }
+                    val from = k * CURVATURE_BAND_M
+                    for (h in thin) if (h > from && h < from + CURVATURE_BAND_M) look(h)
+                    for (i in 0..(CURVATURE_BAND_M / COL_D1).toInt()) look(from + i * COL_D1)
+                    least
                 }
-            }
-            for (h in thin) if (h > zLo && h < zHi) look(h)
-            var z = zLo
-            while (true) {
-                val at = min(z, zHi)
-                look(at)
-                if (at >= zHi) break
-                z += COL_D1
+                vertical = min(vertical, band[0])
+                along = max(along, band[1])
             }
             return vertical - along * steepest
         }
@@ -983,6 +1045,23 @@ object Refraction {
         private val bendingHeights by lazy {
             (thin.filter { it > LOWEST_LAND_M && it < COL_Z1 } + List(((COL_Z1 - LOWEST_LAND_M) / COL_D1).toInt() + 1) { LOWEST_LAND_M + it * COL_D1 })
                 .sorted().toDoubleArray()
+        }
+
+        private fun bendingsOf(R: Double): List<DoubleArray> = bendings.getOrPut(R) {
+            val v = DoubleArray(2)
+            tabs.map { t -> DoubleArray(bendingHeights.size) { i ->
+                columnInto(t, bendingHeights[i], v, 0)
+                val k = -v[1] / (1 + v[0]) * R
+                if (k < 1) k / (1 - k) else Double.POSITIVE_INFINITY
+            } }
+        }
+
+        /** the last of bendingHeights at or below z */
+        private fun bendingIndex(z: Double): Int {
+            var lo = 0
+            var hi = bendingHeights.size
+            while (hi - lo > 1) { val m = (lo + hi) shr 1; if (bendingHeights[m] <= z) lo = m else hi = m }
+            return lo
         }
 
         /**
@@ -996,23 +1075,9 @@ object Refraction {
          */
         @Synchronized
         override fun thresholdDip(zLo: Double, ho: Double, R: Double): Double {
-            val rows = bendings.getOrPut(R) {
-                val v = DoubleArray(2)
-                tabs.map { t -> DoubleArray(bendingHeights.size) { i ->
-                    columnInto(t, bendingHeights[i], v, 0)
-                    val k = -v[1] / (1 + v[0]) * R
-                    if (k < 1) k / (1 - k) else Double.POSITIVE_INFINITY
-                } }
-            }
-            /** the last of them at or below z */
-            fun at(z: Double): Int {
-                var lo = 0
-                var hi = bendingHeights.size
-                while (hi - lo > 1) { val m = (lo + hi) shr 1; if (bendingHeights[m] <= z) lo = m else hi = m }
-                return lo
-            }
-            val from = at(zLo)
-            val eye = at(ho)
+            val rows = bendingsOf(R)
+            val from = bendingIndex(zLo)
+            val eye = bendingIndex(ho)
             var most = 0.0
             for (K in rows) {
                 var rises = 0.0
@@ -1025,6 +1090,62 @@ object Refraction {
                 most = max(most, if (2 * rises < q) 2 * rises * rises / q else 2 * rises - q / 2)
             }
             return most
+        }
+
+        /**
+         * [thresholdDip] height by height. A rise dK of K at a height that a ray grazes at angle g below the level adds
+         * 2 dK (sqrt(a^2 - g^2) - sqrt(a'^2 - g^2)) (0 for a square below 0) to the refraction of one raised from a to a'. Where several
+         * columns apply the largest rise of any, at whichever of their g adds most. rate: what else it can lose per degree raised (the
+         * air above the eye), beyond the degree itself.
+         */
+        @Synchronized
+        override fun fallBelow(zLo: Double, ho: Double, R: Double, scale: Double): ((Double, Double) -> Double)? {
+            val rows = bendingsOf(R)
+            val zs = bendingHeights
+            val from = bendingIndex(zLo)
+            val eye = bendingIndex(ho)
+            var above = 0.0
+            var least = Double.POSITIVE_INFINITY
+            for (K in rows) {
+                for (i in from..eye) if (K[i] < least) least = K[i]
+                for (i in eye until K.size) if (K[i] > above) above = K[i]
+            }
+            val rate = scale * (above - 2 * least) - 1
+            if (!rate.isFinite()) return null
+            val v = DoubleArray(2)
+            val m0 = tabs.map { columnInto(it, ho, v, 0); (1 + v[0]) * (R + ho) }
+            // each rise: 2 dK, and the squares (deg^2) of the least and greatest g; up to the step the eye is in
+            val last = min(eye + 1, zs.size - 1)
+            val dK = DoubleArray(max(0, last - from))
+            val g0 = DoubleArray(dK.size)
+            val g1 = DoubleArray(dK.size)
+            var n = 0
+            for (i in from + 1..last) {
+                var d = 0.0
+                for (K in rows) { val rise = K[i] - K[i - 1]; if (rise > d) d = rise else if (rise.isNaN()) d = Double.POSITIVE_INFINITY }
+                if (!(d > 0)) continue
+                if (d == Double.POSITIVE_INFINITY) return null
+                // (the rise is somewhere between the two heights)
+                var lo = Double.POSITIVE_INFINITY
+                var hi = 0.0
+                for (c in tabs.indices) for (h in i - 1..i) {
+                    columnInto(tabs[c], zs[h], v, 0)
+                    val g = 2 * max(0.0, 1 - (1 + v[0]) * (R + zs[h]) / m0[c]) / (DEG * DEG)
+                    lo = min(lo, g); hi = max(hi, g)
+                }
+                dK[n] = 2 * scale * d; g0[n] = lo; g1[n] = hi
+                n++
+            }
+            return { a, b ->
+                val aa = a * a
+                val bb = b * b
+                var sum = max(0.0, rate) * (b - a)
+                for (i in 0 until n) {
+                    val g = min(max(bb, g0[i]), g1[i])
+                    if (g < aa) sum += dK[i] * (sqrt(aa - g) - (if (g < bb) sqrt(bb - g) else 0.0))
+                }
+                sum
+            }
         }
 
         private fun invariantGrid(R: Double): Pair<DoubleArray, List<DoubleArray>> {

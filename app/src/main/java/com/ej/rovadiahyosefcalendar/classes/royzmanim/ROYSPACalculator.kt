@@ -849,7 +849,7 @@ class ROYSPACalculator @JvmOverloads constructor(
      * [azimuthDeg]: the points' azimuths, ascending. [appAt] / [thrAt]: the k-th point's apparent elevation and the true altitude
      * the Sun must reach there (deg). [lowerBound]: a true altitude no threshold is below, known without tracing a ridge.
      * [lowestAt]: an apparent elevation the k-th point is not below, from its geometry alone unless it is already traced.
-     * [clearFrom]: see computeThresholds.
+     * [clearFrom], [sureFrom]: see computeThresholds. [traced]: whether the k-th point's ridge is already traced.
      * [apparentDeg] / [thresholdDeg]: every point's (traces the rest), computed on first access and cached.
      */
     class Thresholds internal constructor(
@@ -860,6 +860,8 @@ class ROYSPACalculator @JvmOverloads constructor(
         private val lowest: (Int) -> Double,
         private val clear: (Double, Double) -> (Double) -> Boolean,
         private val floor: (Double) -> Double,
+        private val known: (Int) -> Boolean,
+        private val sure: (Double, Double, Double, Double) -> Double,
         dip: () -> Double,
         climb: () -> Double,
     ) {
@@ -869,6 +871,8 @@ class ROYSPACalculator @JvmOverloads constructor(
         val dipDeg: Double by lazy { synchronized(this) { dip() } }
         /** a true altitude no threshold of a point seen at an apparent altitude or higher is below by more than [dipDeg], from one ray */
         fun thrFloor(app: Double): Double = synchronized(this) { floor(app) }
+        fun traced(k: Int): Boolean = synchronized(this) { known(k) }
+        fun sureFrom(fromDeg: Double, top: Double, until: Double, most: Double): Double = synchronized(this) { sure(fromDeg, top, until, most) }
         val lowerBound: Double by lazy { synchronized(this) { lowestThr() } }
         private var allApp: DoubleArray? = null
         private var allThr: DoubleArray? = null
@@ -1233,7 +1237,16 @@ class ROYSPACalculator @JvmOverloads constructor(
         }
         fun lowestSeen(distKm: Double, heightM: Double): Double {
             val d = distKm * 1000
-            return Refraction.geometricElevation(ho, heightM, d, R) - (bend * d / 2 + RAY_TOLERANCE_M / d) / DEG
+            val straight = Refraction.geometricElevation(ho, heightM, d, R)
+            val low = straight - (bend * d / 2 + RAY_TOLERANCE_M / d) / DEG
+            val sharpest = (if (bend > 0) null else air().sharpest()) ?: return low
+            // Air that bends every ray on the way towards the Earth by at least c lifts the ridge by c L / 2. On the way: no farther under
+            // the straight line than the Earth's curve takes it, nor over it than the sharpest bending does, and no steeper
+            val over = max(0.0, sharpest - 1 / R)
+            val steep = abs(heightM - ho) / d + max(1 / R, over) * d
+            if (!(steep < 1)) return low
+            val c = air().minCurvature(min(ho, heightM) - d * d / (8 * R), max(ho, heightM) + over * d * d / 8, steep)
+            return max(low, straight + (max(0.0, c) * (1 - steep * steep) * d / 2 - RAY_MISS_M / d) / DEG)
         }
         val lows = DoubleArray(n) { Double.NaN }
         fun lowestAt(k: Int): Double {
@@ -1265,7 +1278,62 @@ class ROYSPACalculator @JvmOverloads constructor(
             else refractionLadder(airKey, ho, R, lowSea, lowFloor, null).clearFrom(t + THRESHOLD_SLACK_DEG, from, climbDeg, dipDeg, scale, m)
             return@traced { a -> a >= if (a < seaAlt) overLow else over }
         }
-        return Thresholds(azimuthDeg, ::appAt, thrAt, lowestThr, ::lowestAt, ::clearFrom, ::thrFloor, { dipDeg }) { climbDeg }
+        /** how far the true altitude can fall between two apparent ones, below level (Medium.fallBelow) */
+        val fall by lazy { if (earlySunImages) null else air().fallBelow(if (seaBound.isNaN()) lowFloor else deepFloor, ho, R, scale) }
+        /** the rays traced for sureFrom, by apparent altitude, and what thrFloor gives for each */
+        val sureApp = DoubleArray(SURE_RAYS)
+        val sureThr = DoubleArray(SURE_RAYS)
+        var sures = 0
+        /**
+         * The least apparent altitude found, at or above [from], such that every ridge seen at it or higher surely has a threshold above
+         * [top] (Infinity: none found), from a few rays ([most] new ones) and no ridge's. From level up the true altitude only climbs with
+         * the apparent one; below it, it can fall by fallBelow, so a ray that leads well above top answers for those up to some way above
+         * it, where the next is traced. [until]: no ridge is seen higher.
+         */
+        fun sureFrom(from: Double, top: Double, until: Double, most: Double): Double {
+            // (where a duct above the eye turns rays aimed above level back down, the ridges are traced)
+            val f = (if (climbDeg > 0) null else fall) ?: return Double.POSITIVE_INFINITY
+            if (!from.isFinite()) return Double.POSITIVE_INFINITY
+            /** how far up the i-th ray answers for */
+            fun reach(i: Int): Double {
+                val spare = sureThr[i] - top
+                if (!(spare > 0)) return Double.NEGATIVE_INFINITY
+                if (sureApp[i] >= 0 || f(sureApp[i], 0.0) < spare) return Double.POSITIVE_INFINITY
+                var lo = sureApp[i]
+                var hi = 0.0
+                repeat(12) { val m = (lo + hi) / 2; if (f(sureApp[i], m) < spare) lo = m else hi = m }
+                return lo
+            }
+            var left = most
+            var step = SURE_STEP_DEG
+            var start = from
+            var a = from
+            while (true) {
+                // the highest ray at or below a that is known
+                var i = sures - 1
+                while (i >= 0 && sureApp[i] > a) i--
+                val to = if (i >= 0) reach(i) else Double.NEGATIVE_INFINITY
+                if (!(to > a + SURE_STEP_DEG / 10)) {
+                    if (i >= 0 && sureApp[i] == a) {
+                        a += step
+                        step *= 2
+                        start = a
+                        if (a > until) return Double.POSITIVE_INFINITY
+                        continue
+                    }
+                    if (left-- < 1 || sures == SURE_RAYS) return Double.POSITIVE_INFINITY
+                    val t = thrFloor(a)
+                    for (j in sures downTo i + 2) { sureApp[j] = sureApp[j - 1]; sureThr[j] = sureThr[j - 1] }
+                    sureApp[i + 1] = a
+                    sureThr[i + 1] = t
+                    sures++
+                    continue
+                }
+                if (to == Double.POSITIVE_INFINITY) return start
+                a = to
+            }
+        }
+        return Thresholds(azimuthDeg, ::appAt, thrAt, lowestThr, ::lowestAt, ::clearFrom, ::thrFloor, { !apps[order[it]].isNaN() }, ::sureFrom, { dipDeg }) { climbDeg }
     }
 
     /**
@@ -1492,7 +1560,9 @@ class ROYSPACalculator @JvmOverloads constructor(
      * farther in azimuth than sd / cos(altitude) from its path. If in every minute the top of the disk is below every threshold along
      * that stretch, the spot is not seen sooner. Each stretch's thresholds come from its lowest apparent elevation through single rays
      * (thrFloor), at THRESHOLD_LEVEL_DEG steps below it: thresholds climb with the apparent elevation, but for the dipDeg they can fall
-     * by below level in an inversion. Where that doesn't settle it, the points' own thresholds do. False whenever this cannot be shown.
+     * by below level in an inversion. Where that doesn't settle it, the points' own thresholds do: of those not seen high enough for a few
+     * rays to answer for them (sureFrom), which in an inversion, where dipDeg is large, is most of what there is to trace. False whenever
+     * this cannot be shown.
      */
     private fun cannotBeat(th: Thresholds, geo: GeoLocation, sd: Double, dir: Int, last: Double): Boolean {
         val floor0 = th.thrFloor(Double.NEGATIVE_INFINITY)
@@ -1519,9 +1589,9 @@ class ROYSPACalculator @JvmOverloads constructor(
         val levels = HashMap<Int, Double>()
         fun floorAt(app: Double): Double {
             val q = floor(app / THRESHOLD_LEVEL_DEG).toInt()
-            // from climbDeg up the true altitude only climbs with the apparent one, whatever the inversion
+            // from climbDeg up the true altitude only climbs with the apparent one, whatever the inversion; below it that is for sureFrom
             val dip = if (q * THRESHOLD_LEVEL_DEG >= th.climbDeg) 0.0 else th.dipDeg
-            if (dip == Double.POSITIVE_INFINITY) return Double.NEGATIVE_INFINITY
+            if (dip == Double.POSITIVE_INFINITY || dip > 0 && th.climbDeg == 0.0) return Double.NEGATIVE_INFINITY
             // below the sea horizon a ray meets the surface: there the sea horizon's threshold, the lowest
             return levels.getOrPut(q) { th.thrFloor(q * THRESHOLD_LEVEL_DEG).let { if (it.isFinite()) it else floor0 - th.dipDeg + dip } } - dip
         }
@@ -1535,8 +1605,15 @@ class ROYSPACalculator @JvmOverloads constructor(
             val a = min(azLo, azHi) - pad
             val b = max(azLo, azHi) + pad
             // the points' geometry first, which is enough for most and traces nothing; then their rays; then their thresholds
-            if (!(altHi + sd < floorAt(least(a, b, th::lowestAt))) && !(altHi + sd < floorAt(least(a, b, th::appAt))) &&
-                !(altHi + sd < least(a, b, th::thrAt))) return false
+            val top = altHi + sd
+            val low = least(a, b, th::lowestAt)
+            if (!(top < floorAt(low))) {
+                var left = 0
+                val highest = -least(a, b) { if (!th.traced(it)) left++; -th.lowestAt(it) }
+                val from = th.sureFrom(low, top, highest, left / RIDGES_PER_SURE_RAY)
+                if (!(from <= low) && !(top < floorAt(least(a, b) { if (th.lowestAt(it) >= from) Double.POSITIVE_INFINITY else th.appAt(it) })) &&
+                    !(top < least(a, b) { if (th.lowestAt(it) >= from || th.appAt(it) >= from) Double.POSITIVE_INFINITY else th.thrAt(it) })) return false
+            }
             altHi = alt
             azHi = azLo
             k++
@@ -1799,10 +1876,17 @@ class ROYSPACalculator @JvmOverloads constructor(
         private const val COARSE_MARGIN_DEG = 1.5
         /** How far (degrees) above the Sun's edge every ray is to lead for a ridge to surely hide it (clearFrom): the table is to 0.0001. */
         private const val LEAST_SLACK_DEG = 0.001
+        /** How many rays sureFrom may take for a spot (a choice: its ridges cost some 40 such rays), and how far (degrees) above one that shows nothing it tries next. */
+        private const val SURE_RAYS = 16
+        private const val SURE_STEP_DEG = 0.02
+        /** For how many ridges not yet traced sureFrom may take one ray (measured on the website: fewer slows small sets, more gains less in an inversion). */
+        private const val RIDGES_PER_SURE_RAY = 2.0
         /** How often a gap of the refraction table is halved at most. */
         private const val GAP_HALVINGS = 5
         /** where the ray tracer's search for a ridge stops: within this of the target (secantElevation) */
         private const val RAY_TOLERANCE_M = 0.01
+        /** How far (m) from a ridge a ray that is taken to meet it can pass at most (secantElevation). */
+        private const val RAY_MISS_M = 1.0
         /** how closely a visible sunrise / sunset is searched for, in seconds */
         private const val SEARCH_TOLERANCE_S = 1e-3
         /** how many consecutive azimuths one ridge hint (RidgeHint) runs over: the JS calculator resets its hint every 16 */
