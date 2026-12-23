@@ -177,4 +177,37 @@ class VisibleTest {
         }
         assertFalse(TestAir.calc(geo, "standard").getRefractionFor(d, geo, SolarEvent.SUNRISE).provided)
     }
+
+    /**
+     * Hills of 700-900 m over low land in the east under a strong inversion: just above the sea horizon the true altitude a ray leads
+     * to falls as it is aimed higher, so a spot with a higher ridge can see the Sun sooner. These sets (found by trying random ones)
+     * gave a sunrise 26 to 33 s late while spots were left out as if a higher ridge always hid the Sun longer.
+     */
+    @Test
+    fun skippingSpotsOverAnInversionKeepsTheTime() {
+        val hs = doubleArrayOf(2.0, 25.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 3000.0, 9000.0)
+        fun column(km: Double, vararg t: Double) = PathProfile(km, levels = hs.indices.map { ProfileLevel(hs[it], t[it], 1016 * Math.exp(-hs[it] / 8200)) })
+        val air = PathAir(listOf(column(0.0, 4.0, 6.0, 8.0, 9.5, 10.0, 8.0, 5.0, -8.0, -47.0), column(40.0, 5.5, 7.5, 9.5, 11.0, 11.5, 9.5, 6.5, -6.5, -45.5)), key = "hills")
+        val geo = GeoLocation("hills", 31.78, 35.2, 0.0, java.time.ZoneId.of("Asia/Jerusalem"))
+        // the random numbers' start, the highest ridge (m) and the spot that is first in standard air
+        for ((start, highest, winner) in listOf(Triple(5001301L, 60, 2), Triple(5096329L, 60, 3), Triple(3886928L, 120, 1))) {
+            var seed = start
+            fun random(): Double { seed = seed * 48271 % 2147483647; return seed / 2147483647.0 }
+            val spots = List(4) { k ->
+                val ground = 700 + 200 * random()
+                val lat = 31.75 + 0.08 * random()
+                val lon = 35.15 + 0.05 * random()
+                val ridges = List(40) { DemHorizonPoint(89.1 + it / 10.0, 60 + 50 * random(), highest * random(), floorM = 0.0) }
+                HorizonSetPoint(lat, lon, ground, ground + 1.8, HorizonProfile(ridges), null, if (k == winner) mapOf(SolarEvent.SUNRISE to listOf(doubleArrayOf(89.1, 93.0))) else emptyMap())
+            }
+            val set = HorizonSet("vantage", spots, fullHorizons = true)
+            fun first(skip: Boolean) = ROYSPACalculator().run {
+                configureForLocation(geo)
+                setAtmosphereProvider { _, _, _ -> air }
+                skipSpots = skip
+                getVisibleEvents(TestAir.date("2027-03-19"), geo, set, SolarEvent.SUNRISE, VisibleOptions(inversionCorrection = true)).first().epochMs
+            }
+            assertEquals("set $start", first(false), first(true), 0.0)
+        }
+    }
 }

@@ -860,6 +860,8 @@ class ROYSPACalculator @JvmOverloads constructor(
     }
     /** Refraction at apparent altitudes a; rough[i]: between a[i] and a[i + 1] it isn't smooth enough to interpolate. */
     private class RefractionTable(val a: DoubleArray, val refr: DoubleArray, val rough: BooleanArray)
+    /** The lowest true altitude any ray aimed at a[i] or higher leads to; rough[i]: as in [RefractionTable]. */
+    private class LeastTrue(val a: DoubleArray, val least: DoubleArray, val rough: BooleanArray)
 
     /**
      * The profile reduced to the true (unrefracted) altitude the Sun must reach at each azimuth (cached, read-only). [nearM]: the
@@ -1032,6 +1034,7 @@ class ROYSPACalculator @JvmOverloads constructor(
         /** a floor's NearFloor: the base surface within nearM, where the floor is higher */
         fun nearFor(fl: Double): NearFloor? = if (nearM > 0 && fl > base) NearFloor(nearM, base) else null
         val near = nearFor(floorM)
+        val airKey = atm.key
         val seaAlt = traced(Rays.SEA) { air().seaHorizon(ho, R, floorM, near) }
         timing.get()?.let { it.rays++ }
         fun floorOf(p: DemHorizonPoint) = p.floorM?.takeIf { it.isFinite() } ?: floorM
@@ -1142,15 +1145,15 @@ class ROYSPACalculator @JvmOverloads constructor(
                 if (thr[k].isNaN()) { val app = appAt(k); thr[k] = app - refrAt(app) }
                 thr[k]
             }
-            // every point is at or above the sea horizon over lowFloor (lowSea), so its threshold is at or above that horizon's
-            // (the true altitude climbs with the apparent one)
+            // every point is at or above the sea horizon over lowFloor (lowSea), so its threshold is at or above that horizon's: the
+            // true altitude climbs with the apparent one, but for the part of a degree it can fall by in an inversion (leastFrom),
+            // well within the margin the search for the time starts with
             lowerBound = lowSea - refrAt(lowSea)
         }
         // A ridge is never seen below its geometric elevation less a margin that follows from the air: a ray bending away from
         // the Earth with curvature c over a length L arrives at most c L / 2 under the straight line (terrestrialRefraction's
         // formula at the air's least curvature), and the tracer stops within RAY_TOLERANCE_M of the target. Apparent is then at
-        // least max(that, sea horizon), and refraction only falls as the apparent altitude rises, so the threshold is at least
-        // the one of that lowest apparent altitude.
+        // least max(that, sea horizon), and the threshold at least the lowest one from there up (leastFrom).
         val bend by lazy {
             var top = ho
             var far = 1.0
@@ -1163,6 +1166,38 @@ class ROYSPACalculator @JvmOverloads constructor(
             val d = distKm * 1000
             return Refraction.geometricElevation(ho, heightM, d, R) - (bend * d / 2 + RAY_TOLERANCE_M / d) / DEG
         }
+        // The true altitude a ray leads to climbs with the apparent one from level up: the higher a ray starts, the steeper it crosses
+        // each layer. A ray aimed below level turns back up at its lowest point, and just under a layer that bends light more than
+        // the air beneath it (an inversion) its refraction can grow faster than it is raised: there the true altitude falls.
+        /** the lowest true altitude of a table's altitudes from each up to level; between two where the table is rough, by more rays */
+        fun leastToLevel(seaAlt: Double, floorM: Double, near: NearFloor?): LeastTrue {
+            val tb = traced(Rays.TABLE) { refractionLadder(airKey, ho, R, seaAlt, floorM, near).toLevel(air()) }
+            fun trueOf(a: Double, refr: Double) = if (refr.isFinite()) a - scale * refr else Double.NEGATIVE_INFINITY// no such ray: not known
+            fun between(a: Double, ta: Double, b: Double, tb: Double, depth: Int): Double {
+                val m = (a + b) / 2
+                val tm = trueOf(m, traced(Rays.TABLE) { air().refraction(ho, m, R, floorM, near) })
+                if (!tm.isFinite() || depth == 0 || abs(tm - (ta + tb) / 2) <= LEAST_SLACK_DEG) return tm
+                return min(between(a, ta, m, tm, depth - 1), between(m, tm, b, tb, depth - 1))
+            }
+            val t = DoubleArray(tb.a.size) { trueOf(tb.a[it], tb.refr[it]) }
+            val least = t.copyOf()
+            for (k in t.size - 2 downTo 0) {
+                least[k] = min(t[k], least[k + 1])
+                if (tb.rough[k] && least[k].isFinite()) least[k] = min(least[k], between(tb.a[k], t[k], tb.a[k + 1], t[k + 1], ROUGH_HALVINGS))
+            }
+            return LeastTrue(tb.a, least, tb.rough)
+        }
+        val levelOverFloor by lazy { leastToLevel(seaAlt, floorM, near) }
+        val levelOverLow by lazy { if (lowFloor == floorM) levelOverFloor else leastToLevel(lowSea, lowFloor, null) }
+        /** a true altitude no ray aimed at [a] or higher leads below ([a]: at or above lowSea) */
+        fun leastFrom(a: Double): Double {
+            val own = a - refrAt(a)
+            if (a >= 0 || kept != null) return own
+            val up = if (a < seaAlt) levelOverLow else levelOverFloor
+            var i = 0// the first of the table's altitudes above a, or the last at or below it where the table is rough between them
+            while (i < up.a.size - 1 && up.a[i] <= a && !(up.rough[i] && up.a[i + 1] > a)) i++
+            return min(own, up.least[i] - LEAST_SLACK_DEG)
+        }
         // kept: asked at every step of a time search, and refrAt can be a whole ray (a rough node)
         val bounds = DoubleArray(n) { Double.NaN }
         fun boundAt(k: Int): Double {
@@ -1172,10 +1207,10 @@ class ROYSPACalculator @JvmOverloads constructor(
                 is DemHorizonPoint -> p.alternates.fold(lowestSeen(p.distanceKm, p.heightM)) { g, alt -> max(g, lowestSeen(alt[0], alt[1])) }
             }
             val bound = when {
-                lowest <= lowSea -> lowerBound
+                lowest <= lowSea -> leastFrom(lowSea)
                 // from a ray of its own (refrAt), while the point's threshold may be interpolated in the table
-                lowest < seaAlt -> (lowest - refrAt(lowest) - THRESHOLD_SLACK_DEG).let { if (it.isFinite()) max(it, lowerBound) else lowerBound }
-                else -> lowest - refrAt(lowest)
+                lowest < seaAlt -> (leastFrom(lowest) - THRESHOLD_SLACK_DEG).let { if (it.isFinite()) it else leastFrom(lowSea) }
+                else -> leastFrom(lowest)
             }
             return bound.also { bounds[k] = it }
         }
@@ -1244,6 +1279,9 @@ class ROYSPACalculator @JvmOverloads constructor(
         /** The whole table up to half a degree above [maxApp]. */
         fun upTo(maxApp: Double, atm: Medium): RefractionTable =
             table(0, kotlin.math.ceil((max(maxApp, seaAlt) + 0.5 - seaAlt) / step).toInt() - 1, atm)
+
+        /** The table from the sea horizon to level (0 degrees), or its first gap where the horizon is no lower. */
+        fun toLevel(atm: Medium): RefractionTable = table(0, max(0, kotlin.math.ceil(-seaAlt / step).toInt() - 1), atm)
 
         private fun table(from: Int, to: Int, atm: Medium): RefractionTable {
             traceGaps((from..to).filter { !gaps.containsKey(it) }, atm)
@@ -1442,6 +1480,16 @@ class ROYSPACalculator @JvmOverloads constructor(
          * most (the website's THRESHOLD_SLACK_DEG): it decides only which points are traced.
          */
         private const val THRESHOLD_SLACK_DEG = 0.01
+        /**
+         * How far (degrees) below the lowest true altitude found between two of a table's altitudes the lowest may be (leastToLevel): its
+         * rough parts are halved until they are straight to within this, and the table is to 0.0001 elsewhere.
+         */
+        private const val LEAST_SLACK_DEG = 0.001
+        /**
+         * How often a rough part of the refraction table is halved at most, looking for the lowest true altitude in it (leastToLevel):
+         * from the table's finest, 0.1 / 2^6 degrees, to some 0.00001, far finer than a horizon's own accuracy.
+         */
+        private const val ROUGH_HALVINGS = 7
         /** where the ray tracer's search for a ridge stops: within this of the target (secantElevation) */
         private const val RAY_TOLERANCE_M = 0.01
         /** how closely a visible sunrise / sunset is searched for, in seconds */
