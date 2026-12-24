@@ -263,8 +263,8 @@ object Refraction {
     @JvmStatic
     fun standardPressure(heightM: Double) = 1013.25 * (1 - ISA_LAPSE * heightM / ISA_T0).pow(P_EXP)
 
-    /** A spherically symmetric atmosphere: [both] writes N = n - 1 and dN/dh at height h. */
-    class Atmosphere internal constructor(val T0: Double, val P0: Double, val key: String, private val bothFn: ColumnFn) {
+    /** A spherically symmetric atmosphere: [both] writes N = n - 1 and dN/dh at height h. [kinks]: the heights (m) where its temperature's slope changes. */
+    class Atmosphere internal constructor(val T0: Double, val P0: Double, val key: String, internal val kinks: DoubleArray, private val bothFn: ColumnFn) {
         fun both(h: Double, out: DoubleArray) = bothFn(h, out)
         fun nm1(h: Double): Double { val o = DoubleArray(2); bothFn(h, o); return o[0] }
         fun dndh(h: Double): Double { val o = DoubleArray(2); bothFn(h, o); return o[1] }
@@ -340,9 +340,10 @@ object Refraction {
         val s0 = DoubleArray(4)
         stateZ(0.0, s0)
         val P0 = exp(s0[1])
+        val kinks = DoubleArray(lz.size) { GEOPOTENTIAL_R * lz[it] / (GEOPOTENTIAL_R - lz[it]) }
         val baseKey = String.format(java.util.Locale.ROOT, "%.4f|%.4f|g%.5f", T0, P0, g)
         if (!(vapourMb > 0)) {
-            return Atmosphere(T0, P0, baseKey) { h, out ->
+            return Atmosphere(T0, P0, baseKey, kinks) { h, out ->
                 val st = DoubleArray(4)
                 val k = GEOPOTENTIAL_R / (GEOPOTENTIAL_R + h)
                 stateZ(GEOPOTENTIAL_R * h / (GEOPOTENTIAL_R + h), st)
@@ -384,7 +385,7 @@ object Refraction {
             return vlTab[i] + (vlTab[i + 1] - vlTab[i]) * (x - i)
         }
         val vlA = vlAt(heightM)
-        return Atmosphere(T0, P0, baseKey + String.format(java.util.Locale.ROOT, "|e%.4f@%.1f", vapourMb, heightM)) { h, out ->
+        return Atmosphere(T0, P0, baseKey + String.format(java.util.Locale.ROOT, "|e%.4f@%.1f", vapourMb, heightM), kinks) { h, out ->
             val k = GEOPOTENTIAL_R / (GEOPOTENTIAL_R + h)
             val st = DoubleArray(4); stateZ(geo(h), st)
             val T = st[0]
@@ -628,13 +629,12 @@ object Refraction {
     private const val COL_PAGE = 1 shl COL_PAGE_BITS
 
     /**
-     * A column's lazily filled table of N and dN/dz, plus the exact model for what the table doesn't cover. The rays touch
-     * about a tenth of its ~4,500 heights, so its memory is taken a page of [COL_PAGE] heights at a time as they reach them
-     * (the website's ColumnTable since 1 December 2026): a whole table was ~70 KB per column, 9 columns per sunrise or
-     * sunset, mostly never written. Height i is at pages[i >> COL_PAGE_BITS][2k] (N) and [2k + 1] (dN/dz), k = i % COL_PAGE.
+     * A column's lazily filled table of N and dN/dz, plus the exact model for what the table doesn't cover: for what looks through
+     * all heights at once (the bounds on how rays bend: minCurvature, fallBelow and the like). The rays themselves use the exact air
+     * ([RayTracer]). Its memory is taken a page of [COL_PAGE] heights at a time as they are asked for. Height i is at pages[i >> COL_PAGE_BITS][2k] (N) and [2k + 1] (dN/dz), k = i % COL_PAGE.
      * Used under its path medium's lock (its methods are @Synchronized), so tmp and scratch are not shared between threads.
      */
-    internal class ColumnTable(val exact: ColumnFn, levels: DoubleArray) {
+    internal class ColumnTable(val exact: ColumnFn, val pieces: ColumnPieces) {
         val size = COL_N1 + COL_N2 + 2
         /**
          * A bit per step (from height i to i + 1) that holds a level of the profile, where the exact model is used: there the
@@ -646,6 +646,7 @@ object Refraction {
         val thin: List<Double>
         init {
             val middles = ArrayList<Double>()
+            val levels = pieces.z
             for ((j, z) in levels.withIndex()) {
                 val x = if (z < COL_Z1) z / COL_D1 else COL_N1 + (z - COL_Z1) / COL_D2
                 // (a level at one of the table's own heights: the steps on both sides, since that height can have only one of its slopes)
@@ -657,7 +658,7 @@ object Refraction {
         fun bendsIn(i: Int) = (bends[i shr 6] ushr (i and 63)) and 1L != 0L
         private val pages = arrayOfNulls<DoubleArray>((size + COL_PAGE - 1) / COL_PAGE)
         private val tmp = DoubleArray(2)
-        /** for the exact model's answers outside the table (no allocation in the ray tracer's inner loop) */
+        /** for the exact model's answers outside the table (no allocation) */
         val scratch = DoubleArray(2)
         fun fill(i: Int) {
             val z = if (i <= COL_N1) i * COL_D1 else COL_Z1 + (i - COL_N1) * COL_D2
@@ -682,7 +683,7 @@ object Refraction {
         fun d(i: Int) = pages[i shr COL_PAGE_BITS]!![((i and (COL_PAGE - 1)) shl 1) + 1]
     }
 
-    /** N and dN/dz at z written to out[o], out[o + 1] (the ray tracer's inner loop). */
+    /** N and dN/dz at z written to out[o], out[o + 1]. */
     internal fun columnInto(t: ColumnTable, z: Double, out: DoubleArray, o: Int) {
         if (z < COL_ZEXACT) { val v = t.scratch; t.exact(z, v); out[o] = v[0]; out[o + 1] = v[1]; return }
         val x = if (z < COL_Z1) z / COL_D1 else COL_N1 + (z - COL_Z1) / COL_D2
@@ -696,36 +697,256 @@ object Refraction {
         out[o + 1] = d0 + (t.d(i + 1) - d0) * f
     }
 
-    /** [columnInto] of two columns at the same height, to out[0..1] and out[2..3]: the place in the table is worked out once. */
-    internal fun columnsInto(t: ColumnTable, u: ColumnTable, z: Double, out: DoubleArray) {
-        if (z >= COL_ZEXACT) {
-            val x = if (z < COL_Z1) z / COL_D1 else COL_N1 + (z - COL_Z1) / COL_D2
-            val i = floor(x).toInt()
-            if (i < COL_N1 + COL_N2 + 1 && !t.bendsIn(i) && !u.bendsIn(i)) {
-                val p = i shr COL_PAGE_BITS
-                val k = (i and (COL_PAGE - 1)) shl 1
-                val over = k + 2 == 2 * COL_PAGE
-                val kb = if (over) 0 else k + 2
-                val a = t.page(p)
-                val c = u.page(p)
-                val b = if (over) t.page(p + 1) else a
-                val d = if (over) u.page(p + 1) else c
-                if (a != null && b != null && c != null && d != null) {
-                    val f = x - i
-                    val n0 = a[k]; val m0 = c[k]; val n1 = b[kb]; val m1 = d[kb]
-                    if (!n0.isNaN() && !m0.isNaN() && !n1.isNaN() && !m1.isNaN()) {
-                        out[0] = n0 + (n1 - n0) * f
-                        out[1] = a[k + 1] + (b[kb + 1] - a[k + 1]) * f
-                        out[2] = m0 + (m1 - m0) * f
-                        out[3] = c[k + 1] + (d[kb + 1] - c[k + 1]) * f
-                        return
-                    }
-                }
-            }
+    /**
+     * A column between its levels: heights z, temperature T and ln P (lp) there, and their slopes in the piece above each (dT, dlp),
+     * with ln e (le, dle) where the air is moist; the air below the lowest level and above the highest.
+     */
+    internal class ColumnPieces(
+        val z: DoubleArray, val T: DoubleArray, val lp: DoubleArray, val dT: DoubleArray, val dlp: DoubleArray,
+        val le: DoubleArray?, val dle: DoubleArray?, val below: Atmosphere, val above: Atmosphere,
+    )
+
+    /**
+     * N and dN/dz at height z by the k-th piece's formula (-1: below the lowest level; the last: above the highest), to out[0..1].
+     * A height outside the piece gets what the formula gives there: the ray tracer's trial steps reach past a border.
+     */
+    internal fun pieceInto(c: ColumnPieces, k: Int, z: Double, out: DoubleArray) {
+        if (k < 0) { c.below.both(z, out); return }
+        if (k >= c.dT.size) { c.above.both(z, out); return }
+        val h = z - c.z[k]
+        val dT = c.dT[k]
+        val dlp = c.dlp[k]
+        val T = c.T[k] + dT * h
+        val P = exp(c.lp[k] + dlp * h)
+        if (c.le == null || c.dle == null) {
+            val N = REFR_K * P / T
+            out[0] = N; out[1] = N * (dlp - dT / T)
+            return
         }
-        columnInto(t, z, out, 0); columnInto(u, z, out, 2)
+        val dle = c.dle[k]
+        val e = exp(c.le[k] + dle * h)
+        val N = REFR_K * (P - VAPOUR_BETA * e) / T
+        out[0] = N; out[1] = REFR_K * (P * dlp - VAPOUR_BETA * e * dle) / T - N * dT / T
     }
 
+    /**
+     * The most a step of a ray may be off by itself (radians): of the ray's direction, and of its height as an angle seen from the eye.
+     * The Sun climbs at most 15" a second, so 0.01 s of sunrise is 0.15" or 7e-7 rad; a step's error grows along the ray that follows,
+     * most in a strong inversion where it skims along a layer (there 1e-10 left 0.3 s, 1e-11 0.03 s). Of 645 times in strong inversions
+     * and other hard air, 1e-12 gave each the same as 1e-13 (measured on the website).
+     */
+    private const val RAY_TOLERANCE = 1e-12
+    /** How far (m) a ray held in a duct is followed: about 40 % of the way round the Earth (a choice) */
+    private const val RAY_REACH_M = 1.6e7
+
+    /**
+     * Traces rays through columns of air at distances ds (m, ascending) in the vertical plane: height z and elevation b against the
+     * ground angle th,
+     *     dz/dth = r tan b,   db/dth = 1 + (r dN/dz - R dN/dd tan b) / (1 + N),   r = R + z,
+     * by Dormand and Prince's 5(4) Runge-Kutta pair (J. Comput. Appl. Math. 6, 1980), whose error estimate sets each step's length
+     * (Hairer, Norsett and Wanner, Solving Ordinary Differential Equations I, II.4-II.6: the 0.9, 0.2 and 5 below are theirs).
+     * The temperature's slope, and with it the ray's curvature, jumps at every level of the forecast. Steps end on those borders, as
+     * van der Werf does (Applied Optics 42, 354, 2003, section 5), and each is worked out with one piece's formulas throughout.
+     * marks: distances (m, ascending) steps end at as well. One ray at a time: used under its medium's lock.
+     */
+    private class RayTracer(private val cols: List<ColumnPieces>, private val ds: DoubleArray, private val marks: DoubleArray) {
+        /**
+         * The air between two columns, a and b (one: a alone): the borders of their pieces in height, merged, and which piece of each
+         * lies below border i (the last: above them all). from, width: where b's share starts and is whole (m); end: where the cell ends.
+         */
+        private class Cell(val a: ColumnPieces, val b: ColumnPieces, val one: Boolean, val zs: DoubleArray, val ia: IntArray, val ib: IntArray,
+                           val from: Double, val width: Double, val end: Double)
+
+        /** by the column before it, plus one (0: before the first column) */
+        private val cells = arrayOfNulls<Cell>(cols.size + 1)
+        private fun borders(c: ColumnPieces) = c.z.toList() + c.above.kinks.filter { it > c.z[c.z.size - 1] && it < PATH_TOP_M }
+        private fun cellAfter(j: Int): Cell {
+            cells[j + 1]?.let { return it }
+            val one = j < 0 || j == cols.size - 1
+            val a = cols[max(0, j)]
+            val b = if (one) a else cols[j + 1]
+            val zs = (borders(a) + borders(b) + PATH_TOP_M).distinct().sorted().toDoubleArray()
+            fun pieces(c: ColumnPieces) = IntArray(zs.size + 1) { i ->
+                var k = -1
+                if (i > 0) while (k + 1 < c.z.size && c.z[k + 1] <= zs[i - 1]) k++
+                k
+            }
+            return Cell(a, b, one, zs, pieces(a), pieces(b), if (one) 0.0 else ds[j], if (one) 1.0 else ds[j + 1] - ds[j],
+                if (j < 0) ds[0] else if (one) Double.POSITIVE_INFINITY else ds[j + 1]).also { cells[j + 1] = it }
+        }
+
+        /** the ray after its last step: height (m), elevation (rad) and ground distance (m) */
+        var height = 0.0; private set
+        var angle = 0.0; private set
+        var distanceM = 0.0; private set
+        /** the least height in that step, and the middle of the step (m): the surface under it is the same all along */
+        var low = 0.0; private set
+        var lowM = 0.0; private set
+
+        /** the cell the ray is in, the column before it, and the piece of the cell */
+        private var cell = cellAfter(if (cols.size == 1 || ds[0] <= 0) 0 else -1)
+        private var j = 0
+        private var piece = 0
+        private var R = 0.0
+        private var eye = 0.0
+        private var th = 0.0
+        private var z = 0.0
+        private var b = 0.0
+        /** the next step's length, and whether the slopes at its start are yet to be worked out */
+        private var h = 0.0
+        private var fresh = true
+        /** the ray's end (rad), and the distances (rad) on the way where a step ends, with the next one's place */
+        private var end = 0.0
+        private var stops = DoubleArray(0)
+        private var at = 0
+        /** the slopes of z and b at the start of the next step */
+        private var z1st = 0.0
+        private var b1st = 0.0
+
+        private val A = DoubleArray(2)
+        private val B = DoubleArray(2)
+        /** what [slopes] found: of z, of b */
+        private var dz = 0.0
+        private var db = 0.0
+        /** a step as polynomials in its fraction */
+        private val pz = DoubleArray(5)
+        private val pb = DoubleArray(5)
+
+        private fun slopes(t: Double, y: Double, e: Double) {
+            val c = cell
+            pieceInto(c.a, c.ia[piece], y, A)
+            var N = A[0]
+            var g = A[1]
+            var dd = 0.0
+            if (!c.one) {
+                pieceInto(c.b, c.ib[piece], y, B)
+                val w = (R * t - c.from) / c.width
+                dd = (B[0] - A[0]) / c.width
+                N += (B[0] - A[0]) * w; g += (B[1] - A[1]) * w
+            }
+            val r = R + y
+            val tan = tan(e)
+            dz = r * tan; db = 1 + (r * g - R * dd * tan) / (1 + N)
+        }
+
+        /** the pair's 4th-order interpolant from y0 to y1 as a polynomial in the step's fraction (Hairer et al., II.6) */
+        private fun between(k1: Double, k3: Double, k4: Double, k5: Double, k6: Double, k7: Double, y0: Double, y1: Double, H: Double, p: DoubleArray) {
+            val c2 = y1 - y0
+            val c3 = H * k1 - c2
+            val c4 = c2 - H * k7 - c3
+            val c5 = H * (-12715105075.0 / 11282082432.0 * k1 + 87487479700.0 / 32700410799.0 * k3 - 10690763975.0 / 1880347072.0 * k4 +
+                701980252875.0 / 199316789632.0 * k5 - 1453857185.0 / 822651844.0 * k6 + 69997945.0 / 29380423.0 * k7)
+            p[0] = y0; p[1] = c2 + c3; p[2] = c4 + c5 - c3; p[3] = -c4 - 2 * c5; p[4] = c5
+        }
+
+        private fun value(p: DoubleArray, x: Double) = (((p[4] * x + p[3]) * x + p[2]) * x + p[1]) * x + p[0]
+
+        /** where p crosses v between from and to: Newton's steps, halving where they leave the bracket */
+        private fun crossing(p: DoubleArray, v: Double, from: Double, to: Double): Double {
+            var lo = from
+            var hi = to
+            val rising = value(p, hi) > value(p, lo)
+            var x = (lo + hi) / 2
+            for (i in 0 until 60) {
+                val y = value(p, x) - v
+                if (y == 0.0) break
+                if ((y < 0) == rising) lo = x else hi = x
+                var next = x - y / (((4 * p[4] * x + 3 * p[3]) * x + 2 * p[2]) * x + p[1])
+                if (!(next > lo && next < hi)) next = (lo + hi) / 2
+                if (kotlin.math.abs(next - x) < 1e-15) break                       // (as fine as the fraction can tell)
+                x = next
+            }
+            return x
+        }
+
+        private fun enter(column: Int) {
+            j = column; cell = cellAfter(j); fresh = true; piece = 0
+            val zs = cell.zs
+            while (piece < zs.size && (zs[piece] < z || (zs[piece] == z && b >= 0))) piece++
+        }
+
+        /** A ray from height ho at aDeg above level, over an Earth of radius earthM, as far as distM */
+        fun aim(ho: Double, aDeg: Double, earthM: Double, distM: Double, near: NearFloor?) {
+            R = earthM; th = 0.0; z = ho; eye = ho; b = aDeg * DEG; at = 0
+            end = min(distM, RAY_REACH_M) / R
+            stops = if (near == null) DoubleArray(marks.size) { marks[it] / R }
+                else (marks + near.m).also { it.sort() }.also { for (i in it.indices) it[i] /= R }
+            enter(if (cols.size == 1 || ds[0] <= 0) 0 else -1)
+            h = 1.0                                                    // (a radian: the error estimate brings it down)
+        }
+
+        /** One step, as far as the first border it meets. False once the ray is at its end. */
+        fun step(): Boolean {
+            while (at < stops.size && stops[at] <= th) at++
+            while (cell.end / R <= th) enter(j + 1)
+            val zs = cell.zs
+            val limit = min(min(end, cell.end / R), if (at < stops.size) stops[at] else Double.POSITIVE_INFINITY)
+            val floor = if (piece > 0) zs[piece - 1] else Double.NEGATIVE_INFINITY
+            val roof = if (piece < zs.size) zs[piece] else Double.POSITIVE_INFINITY
+            if (fresh) { slopes(th, z, b); z1st = dz; b1st = db; fresh = false }
+            val p1 = z1st; val q1 = b1st
+            var H: Double; var z1: Double; var b1: Double; var next: Double; var whole: Boolean
+            var p3: Double; var p4: Double; var p5: Double; var p6: Double; var p7: Double
+            var q3: Double; var q4: Double; var q5: Double; var q6: Double; var q7: Double
+            while (true) {
+                whole = th + h >= limit
+                H = if (whole) limit - th else h
+                slopes(th + H / 5, z + H / 5 * p1, b + H / 5 * q1)
+                val p2 = dz; val q2 = db
+                slopes(th + H * 3 / 10, z + H * (3.0 / 40 * p1 + 9.0 / 40 * p2), b + H * (3.0 / 40 * q1 + 9.0 / 40 * q2))
+                p3 = dz; q3 = db
+                slopes(th + H * 4 / 5, z + H * (44.0 / 45 * p1 - 56.0 / 15 * p2 + 32.0 / 9 * p3), b + H * (44.0 / 45 * q1 - 56.0 / 15 * q2 + 32.0 / 9 * q3))
+                p4 = dz; q4 = db
+                slopes(th + H * 8 / 9, z + H * (19372.0 / 6561 * p1 - 25360.0 / 2187 * p2 + 64448.0 / 6561 * p3 - 212.0 / 729 * p4),
+                    b + H * (19372.0 / 6561 * q1 - 25360.0 / 2187 * q2 + 64448.0 / 6561 * q3 - 212.0 / 729 * q4))
+                p5 = dz; q5 = db
+                slopes(th + H, z + H * (9017.0 / 3168 * p1 - 355.0 / 33 * p2 + 46732.0 / 5247 * p3 + 49.0 / 176 * p4 - 5103.0 / 18656 * p5),
+                    b + H * (9017.0 / 3168 * q1 - 355.0 / 33 * q2 + 46732.0 / 5247 * q3 + 49.0 / 176 * q4 - 5103.0 / 18656 * q5))
+                p6 = dz; q6 = db
+                z1 = z + H * (35.0 / 384 * p1 + 500.0 / 1113 * p3 + 125.0 / 192 * p4 - 2187.0 / 6784 * p5 + 11.0 / 84 * p6)
+                b1 = b + H * (35.0 / 384 * q1 + 500.0 / 1113 * q3 + 125.0 / 192 * q4 - 2187.0 / 6784 * q5 + 11.0 / 84 * q6)
+                slopes(th + H, z1, b1)
+                p7 = dz; q7 = db
+                // the 5th-order step less the 4th-order one
+                val offZ = H * (71.0 / 57600 * p1 - 71.0 / 16695 * p3 + 71.0 / 1920 * p4 - 17253.0 / 339200 * p5 + 22.0 / 525 * p6 - 1.0 / 40 * p7)
+                val offB = H * (71.0 / 57600 * q1 - 71.0 / 16695 * q3 + 71.0 / 1920 * q4 - 17253.0 / 339200 * q5 + 22.0 / 525 * q6 - 1.0 / 40 * q7)
+                // (an error in height moves the ray sideways by its cosine's share, seen from as far as the ray has come)
+                val err = max(kotlin.math.abs(offB), kotlin.math.abs(offZ * cos(b)) / hypot(R * (th + H), z1 - eye)) / RAY_TOLERANCE
+                // (no number: far too long a step)
+                next = if (err >= 0) H * min(5.0, max(0.2, 0.9 * err.pow(-0.2))) else H * 0.2
+                if (err <= 1) break
+                if (th + next == th) { low = Double.NaN; height = Double.NaN; return false }
+                h = next
+            }
+            low = z
+            // where it turns (b passes 0) within the step: one way up to there, the other after it
+            val turns = b != 0.0 && (b < 0) != (b1 < 0)
+            val up = b > 0 || (b == 0.0 && b1 > 0)
+            if (turns || z1 > roof || z1 < floor) {
+                between(p1, p3, p4, p5, p6, p7, z, z1, H, pz); between(q1, q3, q4, q5, q6, q7, b, b1, H, pb)
+                val turn = if (turns) crossing(pb, 0.0, 0.0, 1.0) else 1.0
+                val zTurn = if (turns) value(pz, turn) else z1
+                var to = Double.NaN
+                var x = 1.0
+                if (if (up) zTurn > roof else zTurn < floor) { to = if (up) roof else floor; x = crossing(pz, to, 0.0, turn) }
+                else if (turns && (if (up) z1 < floor else z1 > roof)) { to = if (up) floor else roof; x = crossing(pz, to, turn, 1.0) }
+                if (turns && turn < x) low = min(low, zTurn)
+                if (!to.isNaN()) {
+                    lowM = R * (th + H * x / 2)
+                    b = value(pb, x); th += H * x; z = to; piece += if (to == roof) 1 else -1; h = next; fresh = true
+                    low = min(low, z); height = z; angle = b; distanceM = R * th
+                    return true
+                }
+            }
+            lowM = R * (th + H / 2)
+            th = if (whole) limit else th + H
+            z = z1; b = b1; z1st = p7; b1st = q7
+            if (!whole || next > h) h = next
+            low = min(low, z); height = z; angle = b
+            distanceM = if (th == cell.end / R) cell.end else R * th
+            return th < end
+        }
+    }
     private class Pt(val z: Double, val T: Double, val lp: Double, var le: Double = Double.NaN)
 
     /** ln(vapour pressure) at every level, or null when no level carries humidity. */
@@ -775,42 +996,25 @@ object Refraction {
         val bottom = pts[0]
         val below = createAtmosphere(bottom.T - 273.15, exp(bottom.lp), bottom.z, eOf(bottom), latitudeDeg)
         val zs = DoubleArray(pts.size) { pts[it].z }
-        val ptsArr = pts
-        /** the layer the last height was in (the next is mostly in the same); used under the medium's lock, as the table's scratch */
+        fun slope(of: (Pt) -> Double) = DoubleArray(pts.size - 1) { (of(pts[it + 1]) - of(pts[it])) / (pts[it + 1].z - pts[it].z) }
+        fun at(of: (Pt) -> Double) = DoubleArray(pts.size) { of(pts[it]) }
+        // moist: ln e linear in height between levels
+        val pieces = ColumnPieces(zs, at { it.T }, at { it.lp }, slope { it.T }, slope { it.lp },
+            if (vap != null) at { it.le } else null, if (vap != null) slope { it.le } else null, below, above)
+        /** the piece the last height was in (the next is mostly in the same); used under the medium's lock, as the table's scratch */
         var layer = 0
         val exact = ColumnFn { z, out ->
-            when {
-                z >= top.z -> above.both(z, out)
-                z <= bottom.z -> below.both(z, out)
-                else -> {
-                    var lo = layer
-                    var hi = lo + 1
-                    if (!(zs[lo] <= z && z < zs[hi])) {
-                        lo = 0
-                        hi = zs.size - 1
-                        while (hi - lo > 1) { val m = (lo + hi) shr 1; if (zs[m] <= z) lo = m else hi = m }
-                        layer = lo
-                    }
-                    val a = ptsArr[lo]; val b = ptsArr[hi]
-                    val dz = b.z - a.z
-                    val f = (z - a.z) / dz
-                    val dT = (b.T - a.T) / dz
-                    val dlp = (b.lp - a.lp) / dz
-                    val T = a.T + dT * f * dz
-                    val P = exp(a.lp + dlp * f * dz)
-                    if (vap == null) {
-                        val N = REFR_K * P / T
-                        out[0] = N; out[1] = N * (dlp - dT / T)
-                    } else {
-                        val dle = (b.le - a.le) / dz
-                        val e = exp(a.le + dle * f * dz)
-                        val N = REFR_K * (P - VAPOUR_BETA * e) / T
-                        out[0] = N; out[1] = REFR_K * (P * dlp - VAPOUR_BETA * e * dle) / T - N * dT / T
-                    }
-                }
+            if (z >= top.z) layer = zs.size - 1
+            else if (z <= bottom.z) layer = -1
+            else if (!(layer >= 0 && layer < zs.size - 1 && zs[layer] <= z && z < zs[layer + 1])) {
+                var lo = 0
+                var hi = zs.size - 1
+                while (hi - lo > 1) { val m = (lo + hi) shr 1; if (zs[m] <= z) lo = m else hi = m }
+                layer = lo
             }
+            pieceInto(pieces, layer, z, out)
         }
-        return ColumnTable(exact, zs)
+        return ColumnTable(exact, pieces)
     }
 
     private fun hashString(s: String): String {
@@ -837,13 +1041,10 @@ object Refraction {
         /** heights in the layers that sampling by steps can miss (ColumnTable.thin), ascending */
         private val thin = tabs.flatMap { it.thin }.distinct().sorted()
         private val moist = humidity && sorted.any { p -> p.levels.any { (it.td?.isFinite() ?: false) || (it.rh?.isFinite() ?: false) } }
-        private val F = DoubleArray(3)
-        private val ab = DoubleArray(4)
-        /** the two columns the last point was between (the next is mostly between the same) */
-        private var between = 0
-        private val D = DoubleArray(3)
         private val water = BooleanArray(sorted.size) { surfaceLayer && sorted[it].water }
         private val anyWater = water.any { it }
+        /** (over water the surface follows the nearest column's, so it changes halfway between two) */
+        private val rays = RayTracer(tabs.map { it.pieces }, ds, if (anyWater) DoubleArray(ds.size - 1) { (ds[it + 1] + ds[it]) / 2 } else DoubleArray(0))
         private val warmWater = surfaceLayer && sorted.any { p -> p.water && (p.skinC?.isFinite() ?: false) && p.levels.isNotEmpty() && p.skinC!! > p.levels[0].t }
         private val dLast = if (tabs.size == 1) Double.NEGATIVE_INFINITY else ds[ds.size - 1]
         private val climbSafeFrom = HashMap<Double, Double>()
@@ -855,25 +1056,6 @@ object Refraction {
 
         override val key: String = (givenKey ?: ("path|" + hashString(sorted.toString()))) + (if (surfaceLayer) "|sl" else "") + (if (moist) "|h" else "") +
             (if (latitudeDeg.isFinite()) String.format(java.util.Locale.ROOT, "|lat%.2f", latitudeDeg) else "")
-
-        private fun fieldAt(z: Double, d: Double) {
-            if (tabs.size == 1 || d <= ds[0]) { columnInto(tabs[0], z, F, 0); F[2] = 0.0; return }
-            val last = ds.size - 1
-            if (d >= ds[last]) { columnInto(tabs[last], z, F, 0); F[2] = 0.0; return }
-            var j = between
-            if (!(ds[j] < d && d <= ds[j + 1])) { j = 0; while (ds[j + 1] < d) j++; between = j }
-            val w = (d - ds[j]) / (ds[j + 1] - ds[j])
-            columnsInto(tabs[j], tabs[j + 1], z, ab)
-            F[0] = ab[0] + (ab[2] - ab[0]) * w
-            F[1] = ab[1] + (ab[3] - ab[1]) * w
-            F[2] = (ab[2] - ab[0]) / (ds[j + 1] - ds[j])
-        }
-
-        private fun deriv(R: Double, r: Double, th: Double, b: Double) {
-            fieldAt(r - R, R * th)
-            val cb = cos(b); val sb = sin(b)
-            D[0] = sb; D[1] = cb / r; D[2] = cb / r + (F[1] * cb - (R / r) * F[2] * sb) / (1 + F[0])
-        }
 
         private fun safeHeight(R: Double): Double {
             climbSafeFrom[R]?.let { return it }
@@ -905,60 +1087,49 @@ object Refraction {
         }
 
         /**
+         * The surface that blocks a ray at ground distance d: the basin floor, else the wave crests over water (0 when no column is
+         * over water, so the nearest-column search is skipped then)
+         */
+        private fun surfaceAt(d: Double, floorM: Double, near: NearFloor?): Double {
+            val fl = if (near != null && d < near.m) near.floorM else floorM
+            return if (fl < 0) fl else fl + (if (anyWater) clearance(d) else 0.0)
+        }
+
+        /**
          * The ray integration; see the website file. With [clear], a probe that measures as well: it returns the ray's least clearance
-         * above the surface (m) at the ends of its steps, as far as the probe would trace it, negative for a ray that comes down to
-         * it (traced on past it until it turns up again or is CLEAR_DEPTH_M below it). Negative exactly where the probe gives NaN,
-         * and it changes smoothly with aDeg, so the sea horizon is found in a few rays (seaHorizon).
+         * above the surface (m), as far as the probe would trace it, negative for a ray that comes down to it (traced on past it until
+         * it turns up again or is CLEAR_DEPTH_M below it). Negative exactly where the probe gives NaN, and it changes smoothly with
+         * aDeg, so the sea horizon is found in a few rays (seaHorizon).
          */
         private fun run(ho: Double, aDeg: Double, R: Double, floorM: Double, probe: Boolean, near: NearFloor? = null, clear: Boolean = false): Double {
+            // straight up: across every layer squarely, so not bent (and tan b has no value there)
+            if (aDeg >= 90) return if (clear) Double.POSITIVE_INFINITY else 0.0
             val zSafe = if (probe || clear) safeHeight(R) else Double.POSITIVE_INFINITY
             var least = Double.POSITIVE_INFINITY
-            var r = R + ho
-            var th = 0.0
-            var b = aDeg * DEG
-            var i = 0
-            while (i < 200000 && r - R <= PATH_TOP_M) {
-                val s = min(2000.0, 80 + 0.3 * (r - R))
-                deriv(R, r, th, b); val r1 = D[0]; val t1 = D[1]; val b1 = D[2]
-                deriv(R, r + s / 2 * r1, th + s / 2 * t1, b + s / 2 * b1); val r2 = D[0]; val t2 = D[1]; val b2 = D[2]
-                deriv(R, r + s / 2 * r2, th + s / 2 * t2, b + s / 2 * b2); val r3 = D[0]; val t3 = D[1]; val b3 = D[2]
-                deriv(R, r + s * r3, th + s * t3, b + s * b3)
-                r += s / 6 * (r1 + 2 * r2 + 2 * r3 + D[0])
-                th += s / 6 * (t1 + 2 * t2 + 2 * t3 + D[1])
-                b += s / 6 * (b1 + 2 * b2 + 2 * b3 + D[2])
-                val fl = if (near != null && R * th < near.m) near.floorM else floorM
-                val c = r - R - (if (fl < 0) fl else fl + (if (anyWater) clearance(R * th) else 0.0))
+            rays.aim(ho, aDeg, R, Double.POSITIVE_INFINITY, near)
+            while (true) {
+                val going = rays.step()
+                val c = rays.low - surfaceAt(rays.lowM, floorM, near)
+                val z = rays.height
+                val b = rays.angle
                 if (clear) {
                     if (c < least) least = c
                     if (least < 0 && (b > 0 || c < -CLEAR_DEPTH_M)) return least
                 } else if (c < 0) return Double.NaN
-                if (b > 0 && b < 1 && r - R >= zSafe && R * th >= dLast) return if (clear) least else 0.0
-                i++
+                if (b > 0 && b < 1 && z >= zSafe && rays.distanceM >= dLast) return if (clear) least else 0.0
+                if (z >= PATH_TOP_M) return if (clear) least else aDeg - (b - rays.distanceM / R) / DEG
+                // held by a duct all the way round (or lost): it never leaves the air
+                if (!going) return if (clear && !z.isNaN()) least else Double.NaN
             }
-            return if (clear) least else aDeg - (b - th) / DEG
         }
 
-        /** Height at distM of the ray leaving ho at aDeg (RK4, as [run]); -Infinity if it comes down to the floor before it. */
+        /** Height at distM of the ray leaving ho at aDeg; -Infinity if it comes down to the floor before it. */
         private fun rayHeightAt(ho: Double, aDeg: Double, R: Double, distM: Double, floorM: Double, near: NearFloor?): Double {
-            val thEnd = distM / R
-            val n = max(16, ceil(distM / 250).toInt())
-            val s = distM / cos(aDeg * DEG) / n
-            var r = R + ho
-            var th = 0.0
-            var b = aDeg * DEG
-            for (i in 0 until 4 * n) {
-                val r0 = r; val th0 = th
-                deriv(R, r, th, b); val r1 = D[0]; val t1 = D[1]; val b1 = D[2]
-                deriv(R, r + s / 2 * r1, th + s / 2 * t1, b + s / 2 * b1); val r2 = D[0]; val t2 = D[1]; val b2 = D[2]
-                deriv(R, r + s / 2 * r2, th + s / 2 * t2, b + s / 2 * b2); val r3 = D[0]; val t3 = D[1]; val b3 = D[2]
-                deriv(R, r + s * r3, th + s * t3, b + s * b3)
-                r += s / 6 * (r1 + 2 * r2 + 2 * r3 + D[0])
-                th += s / 6 * (t1 + 2 * t2 + 2 * t3 + D[1])
-                b += s / 6 * (b1 + 2 * b2 + 2 * b3 + D[2])
-                if (th >= thEnd) return r0 + (r - r0) * (thEnd - th0) / (th - th0) - R
-                if (r - R < (if (near != null && R * th < near.m) near.floorM else floorM)) return Double.NEGATIVE_INFINITY
+            rays.aim(ho, aDeg, R, distM, near)
+            while (true) {
+                if (!rays.step()) return if (distM <= RAY_REACH_M && !rays.height.isNaN()) rays.height else Double.NEGATIVE_INFINITY
+                if (rays.low < (if (near != null && rays.lowM < near.m) near.floorM else floorM)) return Double.NEGATIVE_INFINITY
             }
-            return Double.NEGATIVE_INFINITY
         }
 
         private fun nearCol(z: Double): DoubleArray { val o = DoubleArray(2); columnInto(tabs[0], z, o, 0); return o }
