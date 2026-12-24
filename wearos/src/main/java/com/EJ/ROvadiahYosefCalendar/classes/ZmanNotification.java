@@ -16,6 +16,7 @@ import android.graphics.drawable.Icon;
 import android.os.Bundle;
 import android.media.RingtoneManager;
 import android.os.Build;
+import android.service.notification.StatusBarNotification;
 
 import androidx.core.app.NotificationCompat;
 
@@ -98,12 +99,31 @@ public class ZmanNotification extends BroadcastReceiver {
                 displayedText = zmanName + " is at " + time;
             }
 
-            long notificationID = Long.parseLong(zmanTime);//the notification ID is the time of the zman
-            if (mSharedPreferences.getString("lastNotifiedZman", "").equals(zman + notificationID)) {
+            long zmanMillis = Long.parseLong(zmanTime);
+            String notified = mSharedPreferences.getString(ZmanReminders.NOTIFIED, "");
+            long[] earlier = ZmanReminders.find(notified, zmanKey, zmanName, zmanMillis);
+            if (earlier != null && earlier[0] == zmanMillis) {
                 return;// just in case, so we don't get two of the same zman
             }
+            long notificationID = earlier != null ? earlier[1] : zmanMillis;//the notification ID is the time the zman was first notified with
+            //the notification ID cannot be a long so we convert it to an int
+            //however, the notification ID will lose precision if it is too large
+            //so we make sure that the notification ID is not too large by modding it by the max int value
+            int id = (int) (notificationID % Integer.MAX_VALUE);
+            mSharedPreferences.edit().putString(ZmanReminders.NOTIFIED,
+                    ZmanReminders.save(notified, zmanKey, zmanName, zmanMillis, notificationID)).apply();
+
+            // already notified, and its time changed since (e.g. the user moved): only correct the notification, if it is still there
+            Notification showing = earlier != null ? getShowing(notificationManager, id) : null;
+            if (earlier != null && showing == null) {
+                return;
+            }
+            long when = showing != null ? showing.when : System.currentTimeMillis();
 
             if (mSharedPreferences.getBoolean("zmanim_alarm_mode", false)) {
+                if (showing != null) {
+                    return;// alarm mode was turned on after the notification: don't ring for a correction
+                }
                 // rings and vibrates like an alarm clock until dismissed (a notification can't, on Wear OS)
                 Bundle extras = new Bundle();
                 extras.putString("zmanName", zmanName);
@@ -111,7 +131,6 @@ public class ZmanNotification extends BroadcastReceiver {
                 extras.putInt("secondsTreatment", secondsTreatment);
                 extras.putString("text", displayedText);
                 ZmanAlarmService.start(context, extras);
-                mSharedPreferences.edit().putString("lastNotifiedZman", zman + notificationID).apply();
                 return;
             }
 
@@ -134,20 +153,28 @@ public class ZmanNotification extends BroadcastReceiver {
                     .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
                     .setColor(0xFFC6AA14)
                     .setAutoCancel(true)
-                    .setWhen(System.currentTimeMillis())
+                    .setWhen(when)
+                    .setOnlyAlertOnce(showing != null)
                     .extend(new NotificationCompat.WearableExtender()
-                            .setDismissalId(zman + notificationID))
+                            .setDismissalId(zmanName + ":" + notificationID + notificationID))
                     .setContentIntent(contentIntent);
             if (mSharedPreferences.getInt("autoDismissNotifications", -1) != -1) {
-                builder.setTimeoutAfter((mSharedPreferences.getInt("autoDismissNotifications", -1) * MINUTE_MILLI) + 3000); // add 3 seconds because 0 milliseconds doesn't do anything
+                long timeout = (mSharedPreferences.getInt("autoDismissNotifications", -1) * MINUTE_MILLI) + 3000; // add 3 seconds because 0 milliseconds doesn't do anything
+                builder.setTimeoutAfter(Math.max(1, when + timeout - System.currentTimeMillis()));// a correction doesn't start the time over
             }
-            //the notification ID cannot be a long so we convert it to an int
-            //however, the notification ID will lose precision if it is too large
-            //so we make sure that the notification ID is not too large by modding it by the max int value
-            notificationManager.notify((int) (notificationID % Integer.MAX_VALUE), builder.build());
-            mSharedPreferences.edit().putString("lastNotifiedZman", zman + notificationID).apply();
+            notificationManager.notify(id, builder.build());
         } catch (Exception e) {
             e.printStackTrace();
         }
+    }
+
+    /** @return the notification with this ID if the user hasn't dismissed it, otherwise null */
+    private static Notification getShowing(NotificationManager notificationManager, int id) {
+        for (StatusBarNotification showing : notificationManager.getActiveNotifications()) {
+            if (showing.getId() == id) {
+                return showing.getNotification();
+            }
+        }
+        return null;
     }
 }

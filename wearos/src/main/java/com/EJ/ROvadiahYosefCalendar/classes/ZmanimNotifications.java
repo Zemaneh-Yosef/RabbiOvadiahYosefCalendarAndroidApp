@@ -138,30 +138,45 @@ public class ZmanimNotifications extends BroadcastReceiver {
             am.cancel(zmanPendingIntent);
         }
 
+        long now = System.currentTimeMillis();
+        String lastScheduled = mSharedPreferences.getString(ZmanReminders.SCHEDULED, "");
+        String notified = mSharedPreferences.getString(ZmanReminders.NOTIFIED, "");
+        String scheduled = "";
         int set = 0;// only set 5 zmanim an hour
-        for (int i = 0; i < zmanimOver3Days.size(); i++) {
-            if (set < max) {
-                if (zmanimOver3Days.get(i).getZman() != null &&
-                        (zmanimOver3Days.get(i).getZman().toEpochMilli() - (60_000L * zmanimOver3Days.get(i).getNotificationDelay(mSharedPreferences)) > new Date().getTime()) &&
-                        !zmanimOver3Days.get(i).getNotificationKey().isEmpty()) {
-                    PendingIntent zmanPendingIntent = PendingIntent.getBroadcast(
-                            context.getApplicationContext(),
-                            set,
-                            new Intent(context, ZmanNotification.class)
-                                    .setAction(String.valueOf(set))
-                                    .putExtra("zman",
-                                            zmanimOver3Days.get(i).getTitle() + ":" + zmanimOver3Days.get(i).getZman().toEpochMilli()) //save the zman name and time for the notification e.g. "Chatzot Layla:1331313311"
-                                    .putExtra("zmanKey", zmanimOver3Days.get(i).getNotificationKey())
-                                    .putExtra("secondsTreatment", zmanimOver3Days.get(i).getSecondTreatment().getValue()),
-                            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_ONE_SHOT);
-
-                    if (zmanimOver3Days.get(i).getNotificationDelay(mSharedPreferences) != -1) {// only notify if the user wants to be notified i.e. anything greater than -1
-                        setExactAndAllowWhileIdle(am, zmanimOver3Days.get(i).getZman().toEpochMilli() - (60_000L * zmanimOver3Days.get(i).getNotificationDelay(mSharedPreferences)), zmanPendingIntent);
-                        set++;
-                    }
-                }
+        for (ZmanListEntry entry : zmanimOver3Days) {
+            if (set == max) {
+                break;
             }
+            if (entry.getZman() == null || entry.getNotificationKey().isEmpty()) {
+                continue;
+            }
+            int delay = entry.getNotificationDelay(mSharedPreferences);
+            if (delay == -1) {// only notify if the user wants to be notified i.e. anything greater than -1
+                continue;
+            }
+            long zman = entry.getZman().toEpochMilli();
+            long notifyAt = zman - (60_000L * delay);
+            if (notifyAt <= now) {
+                if (!ZmanReminders.wasMissed(lastScheduled, notified, entry.getNotificationKey(), entry.getTitle(), zman, now)) {
+                    continue;
+                }
+                notifyAt = now;
+            }
+            PendingIntent zmanPendingIntent = PendingIntent.getBroadcast(
+                    context.getApplicationContext(),
+                    set,
+                    new Intent(context, ZmanNotification.class)
+                            .setAction(String.valueOf(set))
+                            .putExtra("zman", entry.getTitle() + ":" + zman) //save the zman name and time for the notification e.g. "Chatzot Layla:1331313311"
+                            .putExtra("zmanKey", entry.getNotificationKey())
+                            .putExtra("secondsTreatment", entry.getSecondTreatment().getValue()),
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_ONE_SHOT);
+            setExactAndAllowWhileIdle(am, notifyAt, zmanPendingIntent);
+            scheduled = ZmanReminders.save(scheduled, entry.getNotificationKey(), entry.getTitle(), zman, zman);
+            set++;
         }
+        mSharedPreferences.edit().putString(ZmanReminders.SCHEDULED, scheduled).apply();
+
         PendingIntent schedulePendingIntent = PendingIntent.getBroadcast(
                 context.getApplicationContext(),
                 0,
