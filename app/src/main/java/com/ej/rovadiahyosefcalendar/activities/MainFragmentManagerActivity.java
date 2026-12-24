@@ -65,10 +65,13 @@ import com.google.android.material.navigation.NavigationBarView;
 import com.google.android.material.navigationrail.NavigationRailView;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.shape.MaterialShapeDrawable;
+import com.google.android.material.snackbar.Snackbar;
 import com.google.android.play.core.appupdate.AppUpdateManager;
 import com.google.android.play.core.appupdate.AppUpdateManagerFactory;
 import com.google.android.play.core.appupdate.AppUpdateOptions;
+import com.google.android.play.core.install.InstallStateUpdatedListener;
 import com.google.android.play.core.install.model.AppUpdateType;
+import com.google.android.play.core.install.model.InstallStatus;
 import com.google.android.play.core.install.model.UpdateAvailability;
 import com.kosherjava.zmanim.hebrewcalendar.HebrewDateFormatter;
 import com.kosherjava.zmanim.hebrewcalendar.JewishCalendar;
@@ -134,8 +137,16 @@ public class MainFragmentManagerActivity extends AppCompatActivity {
 
     private final ActivityResultLauncher<IntentSenderRequest> updateLauncher =
             registerForActivityResult(new ActivityResultContracts.StartIntentSenderForResult(), result -> {
-                // RESULT_OK = accepted, RESULT_CANCELED = declined; nothing to do for a flexible update
+                // RESULT_OK = accepted (it downloads in the background, then mInstallListener offers the restart), RESULT_CANCELED = declined
             });
+    private AppUpdateManager mAppUpdateManager;
+    private Snackbar mUpdateSnackbar;
+    /** Play only downloads a flexible update: the app has to ask to install it once it is ready. */
+    private final InstallStateUpdatedListener mInstallListener = state -> {
+        if (state.installStatus() == InstallStatus.DOWNLOADED) {
+            showUpdateDownloaded();
+        }
+    };
 
     @Override
     protected void attachBaseContext(Context base) {
@@ -339,7 +350,8 @@ public class MainFragmentManagerActivity extends AppCompatActivity {
         }
         applyWideMode();
 
-        askToUpdateApp();
+        mAppUpdateManager = AppUpdateManagerFactory.create(this);
+        mAppUpdateManager.registerListener(mInstallListener);
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
@@ -474,6 +486,7 @@ public class MainFragmentManagerActivity extends AppCompatActivity {
             sSidebar.reloadMakamNames();// in case the language changed
         }
         refreshSidebar();// in case the location or settings changed in another screen
+        checkForAppUpdate();
     }
 
     @Override
@@ -486,6 +499,9 @@ public class MainFragmentManagerActivity extends AppCompatActivity {
         }
         if (mWeeklyModeListener != null) {
             sSharedPreferences.unregisterOnSharedPreferenceChangeListener(mWeeklyModeListener);
+        }
+        if (mAppUpdateManager != null) {
+            mAppUpdateManager.unregisterListener(mInstallListener);
         }
         super.onDestroy();
     }
@@ -641,17 +657,35 @@ public class MainFragmentManagerActivity extends AppCompatActivity {
         }
     }
 
-    private void askToUpdateApp() {
-        if (sUpdateChecked) return;// don't re-prompt on every recreate
-        sUpdateChecked = true;
-        AppUpdateManager appUpdateManager = AppUpdateManagerFactory.create(this);
-        appUpdateManager.getAppUpdateInfo().addOnSuccessListener(appUpdateInfo -> {
-            if (appUpdateInfo.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE
-                    && appUpdateInfo.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE)) {
-                appUpdateManager.startUpdateFlowForResult(appUpdateInfo, updateLauncher,
-                        AppUpdateOptions.newBuilder(AppUpdateType.FLEXIBLE).build());
+    /**
+     * Offers the update if there is one (once per process), or the restart if it was already downloaded, even if the app was
+     * closed since. Called from onResume, so a check that failed (e.g. offline) is tried again.
+     */
+    private void checkForAppUpdate() {
+        mAppUpdateManager.getAppUpdateInfo().addOnSuccessListener(this, appUpdateInfo -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (appUpdateInfo.installStatus() == InstallStatus.DOWNLOADED) {
+                showUpdateDownloaded();
+            } else if (!sUpdateChecked) {
+                sUpdateChecked = true;// don't re-prompt on every resume
+                if (appUpdateInfo.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE
+                        && appUpdateInfo.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE)) {
+                    mAppUpdateManager.startUpdateFlowForResult(appUpdateInfo, updateLauncher,
+                            AppUpdateOptions.newBuilder(AppUpdateType.FLEXIBLE).build());
+                }
             }
         });
+    }
+
+    /** Asks to restart the app in order to install the downloaded update. */
+    private void showUpdateDownloaded() {
+        if (isFinishing() || isDestroyed() || (mUpdateSnackbar != null && mUpdateSnackbar.isShownOrQueued())) return;
+        mUpdateSnackbar = Snackbar.make(this, mViewPager, getString(R.string.update_downloaded), Snackbar.LENGTH_INDEFINITE)
+                .setAction(R.string.restart, v -> mAppUpdateManager.completeUpdate());
+        if (mNavRail == null) {// phones: above the bottom bar (the wide layout has its tabs at the top or side)
+            mUpdateSnackbar.setAnchorView(mBottomNav);
+        }
+        mUpdateSnackbar.show();
     }
 
     // ViewPagerAdapter for managing fragments

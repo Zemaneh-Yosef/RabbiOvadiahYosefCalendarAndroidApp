@@ -616,4 +616,5 @@
     <string name="showcase_jer_bar">Turn until this says you are facing the Kodesh HaKodashim. The triangle turns green and the phone vibrates.</string>
     <string name="showcase_jer_view">Tap here to switch to the compass view: the map turns with you, and you stay at the bottom of the screen. Turn until the line goes straight up. Tap again to keep north at the top.</string>
     <string name="showcase_jer_calibrate">If the triangle seems off, or a message says the sensor accuracy is low, move your phone in a figure 8 a few times to calibrate it.</string>
+    <string name="update_downloaded">An update has been downloaded</string>
 </resources>
