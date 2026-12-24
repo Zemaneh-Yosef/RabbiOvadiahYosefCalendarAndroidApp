@@ -1,6 +1,5 @@
 package com.ej.rovadiahyosefcalendar.activities;
 
-import static android.hardware.SensorManager.SENSOR_STATUS_UNRELIABLE;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.SHARED_PREF;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sLatitude;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sLongitude;
@@ -14,11 +13,6 @@ import android.graphics.Paint;
 import android.graphics.Point;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
-import android.hardware.GeomagneticField;
-import android.hardware.Sensor;
-import android.hardware.SensorEvent;
-import android.hardware.SensorEventListener;
-import android.hardware.SensorManager;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
@@ -26,7 +20,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Looper;
 import android.view.HapticFeedbackConstants;
-import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
@@ -38,13 +31,13 @@ import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.content.res.AppCompatResources;
 import androidx.appcompat.widget.TooltipCompat;
-import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.OneShotPreDrawListener;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.ej.rovadiahyosefcalendar.R;
+import com.ej.rovadiahyosefcalendar.classes.CompassHeading;
 import com.ej.rovadiahyosefcalendar.databinding.ActivityJerusalemDirectionMapsBinding;
 import com.google.android.gms.maps.CameraUpdate;
 import com.google.android.gms.maps.CameraUpdateFactory;
@@ -70,29 +63,19 @@ import com.google.maps.android.SphericalUtil;
 import com.kosherjava.zmanim.util.GeoLocation;
 
 import java.util.ArrayList;
-import java.util.LinkedList;
 import java.util.List;
 
 import uk.co.deanwild.materialshowcaseview.MaterialShowcaseSequence;
 import uk.co.deanwild.materialshowcaseview.MaterialShowcaseView;
 import uk.co.deanwild.materialshowcaseview.target.Target;
 
-public class JerusalemDirectionMapsActivity extends AppCompatActivity implements OnMapReadyCallback, SensorEventListener {
+public class JerusalemDirectionMapsActivity extends AppCompatActivity implements OnMapReadyCallback, CompassHeading.Listener {
 
     private static final String PREF_SHOW_WALKTHROUGH = "showJerusalemDirectionWalkthrough";
     private static final String PREF_COMPASS_VIEW = "jerusalemDirectionCompassView";
 
-    private SensorManager sensorManager;
-    private Sensor rotationVector;
-    private Sensor accelerometer;
-    private Sensor magnetometer;
-    private final float[] accelerometerReading = new float[3];
-    private final float[] magnetometerReading = new float[3];
-    private final float[] rotationMatrix = new float[9];
-    private final float[] screenRotationMatrix = new float[9];
-    private final LinkedList<Double> m_window = new LinkedList<>();
+    private CompassHeading compass;
     private float smoothedAzimuthDegrees = 0.0f;
-    private float declination;
     private Marker triMarker;
     private Marker deviceDot;// where the phone's GPS says it is, which can differ from the location chosen in the app
     private LocationManager locationManager;
@@ -101,7 +84,6 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
     private LatLng currentLocation;
     private double jerusalemBearing;
     private boolean isTriGreen = false;
-    private boolean isCompassAccuracyLow = false;
     private boolean isCompassView;// the map turns with the phone, with the user near the bottom; otherwise north stays up
     private boolean isZooming = false;// by the zoom buttons
     private final List<MaterialShowcaseView> walkthroughSteps = new ArrayList<>();
@@ -164,14 +146,10 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
             showMapView();
         });
 
-        sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
-        rotationVector = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
-        accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
-        magnetometer = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
-        if (rotationVector == null && (accelerometer == null || magnetometer == null)) {
+        compass = new CompassHeading(this, currentLocation.latitude, currentLocation.longitude, this);
+        if (!compass.isAvailable()) {
             Snackbar.make(findViewById(R.id.map), R.string.no_sensor_found, Snackbar.LENGTH_INDEFINITE).setAnchorView(binding.jerDirInstruction).show();
         }
-        declination = new GeomagneticField((float) currentLocation.latitude, (float) currentLocation.longitude, 0f, System.currentTimeMillis()).getDeclination();
 
         // Obtain the SupportMapFragment and get notified when the map is ready to be used.
         SupportMapFragment mapFragment = (SupportMapFragment) getSupportFragmentManager().findFragmentById(R.id.map);
@@ -205,22 +183,14 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
     @Override
     protected void onResume() {
         super.onResume();
-        // The fused rotation vector stays steady when the phone is tilted; the raw sensors are only a fallback
-        if (rotationVector != null) {
-            sensorManager.registerListener(this, rotationVector, SensorManager.SENSOR_DELAY_GAME);
-        } else if (accelerometer != null) {
-            sensorManager.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_UI);
-        }
+        compass.start();
         startDeviceLocation();
-        if (magnetometer != null) {// also registered with the rotation vector, for its calibration (accuracy) updates
-            sensorManager.registerListener(this, magnetometer, SensorManager.SENSOR_DELAY_UI);
-        }
     }
 
     @Override
     protected void onPause() {
         super.onPause();
-        sensorManager.unregisterListener(this);
+        compass.stop();
         if (locationManager != null) {
             locationManager.removeUpdates(deviceLocationListener);
         }
@@ -571,65 +541,9 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
         };
     }
 
-    private float filtrate(Double value) {//Credit to Rafael Sheink
-        m_window.add(value);
-        if (m_window.size() > (rotationVector != null ? 10 : 50)) {// about 0.2 s of the already smoothed rotation vector (50 a second), or 1.7 s of the noisier raw sensors
-            m_window.remove();
-        }
-
-        double sumx = 0.0;
-        double sumy = 0.0;
-        Object[] arr = m_window.toArray();
-        for (Object anArr : arr) {
-            if (anArr instanceof Double) {
-                sumx += Math.cos((Double) anArr / 360 * (2 * Math.PI));
-                sumy += Math.sin((Double) anArr / 360 * (2 * Math.PI));
-            }
-        }
-
-        double avgx = sumx / m_window.size();
-        double avgy = sumy / m_window.size();
-
-        double temp = Math.atan2(avgy, avgx) / (2 * Math.PI) * 360;
-        if (temp == 0.0) {
-            return 0.0f;
-        }
-
-        if (temp > 0) {
-            return (float) temp;
-        } else {
-            return (((float) temp) + 360) % 360;
-        }
-    }
-
-    /**
-     * The magnetic heading (degrees clockwise from north, -180 to 180) the phone points to, from a screen-to-world rotation
-     * matrix (east, north, up). That is where the top of the screen points, flattened onto the ground. When the phone is held
-     * up that is mostly sky, so it uses the direction the back of the phone faces instead; the two agree in between.
-     */
-    static double headingDegrees(float[] screenToWorld) {
-        double east = screenToWorld[1];
-        double north = screenToWorld[4];
-        if (Math.hypot(east, north) < 0.5) {
-            east = -screenToWorld[2];
-            north = -screenToWorld[5];
-        }
-        return Math.toDegrees(Math.atan2(east, north));
-    }
-
-    /** Turns {@link #rotationMatrix} (phone to world) into the compass heading the arrow shows. */
-    private void updateOrientation() {
-        // Measure in the screen's frame, so the heading is still right when the phone is turned sideways
-        int axisX, axisY;
-        switch (ContextCompat.getDisplayOrDefault(this).getRotation()) {
-            case Surface.ROTATION_90 -> { axisX = SensorManager.AXIS_Y; axisY = SensorManager.AXIS_MINUS_X; }
-            case Surface.ROTATION_180 -> { axisX = SensorManager.AXIS_MINUS_X; axisY = SensorManager.AXIS_MINUS_Y; }
-            case Surface.ROTATION_270 -> { axisX = SensorManager.AXIS_MINUS_Y; axisY = SensorManager.AXIS_X; }
-            default -> { axisX = SensorManager.AXIS_X; axisY = SensorManager.AXIS_Y; }
-        }
-        SensorManager.remapCoordinateSystem(rotationMatrix, axisX, axisY, screenRotationMatrix);
-        smoothedAzimuthDegrees = (filtrate(headingDegrees(screenRotationMatrix)) + declination + 360) % 360;
-
+    @Override
+    public void onHeadingChanged(float degrees) {
+        smoothedAzimuthDegrees = degrees;
         showHeading();
         updateDirection();
     }
@@ -668,37 +582,7 @@ public class JerusalemDirectionMapsActivity extends AppCompatActivity implements
     }
 
     @Override
-    public void onSensorChanged(SensorEvent event) {
-        if (event == null) {
-            return;
-        }
-        int type = event.sensor.getType();
-        if (type == Sensor.TYPE_ROTATION_VECTOR) {
-            SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values);
-            updateOrientation();
-        } else if (rotationVector == null) {
-            if (type == Sensor.TYPE_ACCELEROMETER) {
-                System.arraycopy(event.values, 0, accelerometerReading, 0, accelerometerReading.length);
-            } else if (type == Sensor.TYPE_MAGNETIC_FIELD) {
-                System.arraycopy(event.values, 0, magnetometerReading, 0, magnetometerReading.length);
-            }
-            if (SensorManager.getRotationMatrix(rotationMatrix, null, accelerometerReading, magnetometerReading)) {
-                updateOrientation();
-            }
-        }
-    }
-
-    @Override
-    public void onAccuracyChanged(Sensor sensor, int accuracy) {
-        int type = sensor.getType();
-        if (type != Sensor.TYPE_MAGNETIC_FIELD && type != Sensor.TYPE_ROTATION_VECTOR) {
-            return;// only the compass's accuracy matters for the direction
-        }
-        boolean isLow = accuracy == SENSOR_STATUS_UNRELIABLE || accuracy == SensorManager.SENSOR_STATUS_ACCURACY_LOW;
-        if (isLow == isCompassAccuracyLow) {
-            return;// only speak up when it gets worse, or better again
-        }
-        isCompassAccuracyLow = isLow;
+    public void onAccuracyChanged(boolean isLow) {
         if (isLow) {
             Snackbar.make(this.findViewById(R.id.map), R.string.sensor_accuracy_is_low_please_move_the_device_in_a_figure_eight_movement_to_increase_the_accuracy, Snackbar.LENGTH_LONG)
                     .setAnchorView(binding.jerDirInstruction)// above the instruction bar, not over it

@@ -3,10 +3,6 @@ package com.ej.rovadiahyosefcalendar.classes
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
-import android.hardware.SensorManager
 import android.text.SpannableString
 import android.widget.Toast
 import androidx.compose.animation.core.Spring
@@ -76,14 +72,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.preference.PreferenceManager
 import com.aghajari.compose.text.asAnnotatedString
+import com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity
 import com.ej.rovadiahyosefcalendar.activities.SiddurViewActivity
 import kotlinx.coroutines.launch
-import java.util.LinkedList
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.sin
 import com.ej.rovadiahyosefcalendar.R as AppR
 
 import androidx.compose.material3.DropdownMenu
@@ -611,106 +605,52 @@ private class ZoomAnchor(val index: Int, val fraction: Float, val focalY: Float,
 @Composable
 private fun Compass(instructionalText: String) {
 	val context = LocalContext.current
-	val sensorManager = remember {
-		context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-	}
-	val accelerometer = remember {
-		sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-	}
-	val magnetometer = remember {
-		sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
-	}
-
 	// Unwrapped heading: may go below 0 / above 360 so the animation always
 	// takes the shortest path across the 359° -> 0° boundary.
 	var unwrappedDegree by remember { mutableFloatStateOf(0f) }
 
-	DisposableEffect(Unit) {
-		val accelerometerReading = FloatArray(3)
-		val magnetometerReading = FloatArray(3)
-		val rotationMatrix = FloatArray(9)
-		val orientationAngles = FloatArray(3)
-		val window = LinkedList<Double>()
-		var lastFilteredDegree = Float.NaN // previous raw (0..360) heading
-
-		fun filtrate(value: Double): Float {
-			window.add(value)
-			if (window.size > 50) {
-				window.remove()
-			}
-			var sumx = 0.0
-			var sumy = 0.0
-			for (d in window) {
-				sumx += cos(d / 360 * (2 * Math.PI))
-				sumy += sin(d / 360 * (2 * Math.PI))
-			}
-			val avgx = sumx / window.size
-			val avgy = sumy / window.size
-			val temp = atan2(avgy, avgx) / (2 * Math.PI) * 360
-			return if (temp < 0) (temp + 360).toFloat() % 360 else temp.toFloat()
+	val compass = remember {
+		var latitude = MainFragmentManagerActivity.sLatitude
+		var longitude = MainFragmentManagerActivity.sLongitude
+		if (latitude == 0.0 && longitude == 0.0) {// the static location is gone if Android closed the app in the background
+			val sharedPreferences = context.getSharedPreferences(MainFragmentManagerActivity.SHARED_PREF, Context.MODE_PRIVATE)
+			latitude = Double.fromBits(sharedPreferences.getLong("Lat", 0))
+			longitude = Double.fromBits(sharedPreferences.getLong("Long", 0))
 		}
+		CompassHeading(context, latitude, longitude, object : CompassHeading.Listener {
+			private var isFirst = true
 
-		val sensorListener = object : SensorEventListener {
-			override fun onSensorChanged(event: SensorEvent?) {
-				if (event == null) return
-
-				if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
-					System.arraycopy(event.values, 0, accelerometerReading, 0, accelerometerReading.size)
-				} else if (event.sensor.type == Sensor.TYPE_MAGNETIC_FIELD) {
-					System.arraycopy(event.values, 0, magnetometerReading, 0, magnetometerReading.size)
-				}
-
-				if (SensorManager.getRotationMatrix(rotationMatrix, null, accelerometerReading, magnetometerReading)) {
-					SensorManager.getOrientation(rotationMatrix, orientationAngles)
-					val azimuthDegrees = Math.toDegrees(orientationAngles[0].toDouble())
-					val filtered = filtrate(azimuthDegrees)
-
-					if (lastFilteredDegree.isNaN()) {
-						unwrappedDegree = filtered
-					} else {
-						// Shortest signed difference between the two headings
-						var delta = filtered - lastFilteredDegree
-						if (delta > 180f) delta -= 360f
-						if (delta < -180f) delta += 360f
-						unwrappedDegree += delta
-					}
-					lastFilteredDegree = filtered
+			override fun onHeadingChanged(degrees: Float) {
+				if (isFirst) {
+					isFirst = false
+					unwrappedDegree = degrees
+				} else {
+					// Shortest signed difference between the two headings
+					unwrappedDegree += ((degrees - unwrappedDegree) % 360f + 540f) % 360f - 180f
 				}
 			}
 
-			override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
-				when (accuracy) {
-					SensorManager.SENSOR_STATUS_UNRELIABLE, SensorManager.SENSOR_STATUS_ACCURACY_LOW -> {
-						Toast.makeText(context, AppR.string.sensor_accuracy_is_low, Toast.LENGTH_SHORT).show()
-					}
-					SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM, SensorManager.SENSOR_STATUS_ACCURACY_HIGH -> {
-						Toast.makeText(context, AppR.string.sensor_accuracy_is_okay, Toast.LENGTH_SHORT).show()
-					}
-					SensorManager.SENSOR_STATUS_NO_CONTACT -> {
-						Toast.makeText(context, AppR.string.no_sensor_found, Toast.LENGTH_SHORT).show()
-					}
-				}
+			override fun onAccuracyChanged(isLow: Boolean) {
+				Toast.makeText(context, if (isLow) AppR.string.sensor_accuracy_is_low else AppR.string.sensor_accuracy_is_okay, Toast.LENGTH_SHORT).show()
 			}
-		}
+		})
+	}
 
-		sensorManager.registerListener(sensorListener, accelerometer, SensorManager.SENSOR_DELAY_UI)
-		sensorManager.registerListener(sensorListener, magnetometer, SensorManager.SENSOR_DELAY_UI)
-
-		onDispose {
-			sensorManager.unregisterListener(sensorListener)
-		}
+	LifecycleResumeEffect(compass) {
+		compass.start()
+		onPauseOrDispose { compass.stop() }
 	}
 
 	val animatedDegree by animateFloatAsState(
 		targetValue = -unwrappedDegree,
 		animationSpec = spring(
-			dampingRatio = Spring.DampingRatioMediumBouncy,
-			stiffness = Spring.StiffnessLow
+			dampingRatio = Spring.DampingRatioNoBouncy,// never past where it points
+			stiffness = Spring.StiffnessMedium
 		),
 		label = "CompassRotation"
 	)
 
-	if (accelerometer != null && magnetometer != null) {// need both
+	if (compass.isAvailable) {
 		Column(
 			modifier = Modifier
 				.fillMaxWidth()
