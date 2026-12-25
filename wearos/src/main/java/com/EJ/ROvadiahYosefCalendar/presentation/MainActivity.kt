@@ -1172,7 +1172,7 @@ class MainActivity : ComponentActivity() {
 
     private fun syncCalendars() {
         mROZmanimCalendar.localDate = mCurrentDateShown
-        mJewishDateInfo.jewishCalendar.setGregorianDate(mCurrentDateShown)
+        mJewishDateInfo.setLocalDate(mCurrentDateShown) // not its jewishCalendar alone: JewishDateInfo puts its own date back
     }
 
     private suspend fun isPhoneConnected(context: Context): Boolean {
