@@ -23,7 +23,7 @@ public class CompassHeading implements SensorEventListener {
         /** @param degrees clockwise from true north, 0 to 360 */
         void onHeadingChanged(float degrees);
 
-        /** Only called when the compass's accuracy gets low, or better again. */
+        /** Only called when the direction shown is likely wrong ({@code isLow}), or right again after that. */
         void onAccuracyChanged(boolean isLow);
     }
 
@@ -39,7 +39,8 @@ public class CompassHeading implements SensorEventListener {
     private final float[] rotationMatrix = new float[9];
     private final float[] screenRotationMatrix = new float[9];
     private final LinkedList<Double> m_window = new LinkedList<>();
-    private boolean isAccuracyLow = false;
+    private int magnetometerAccuracy = SensorManager.SENSOR_STATUS_ACCURACY_HIGH;// until it says otherwise
+    private final DirectionCheck directionCheck = new DirectionCheck();
 
     /**
      * @param context   the activity, for the way its screen is turned
@@ -63,6 +64,7 @@ public class CompassHeading implements SensorEventListener {
 
     public void start() {
         m_window.clear();// not averaged with where the phone pointed before
+        directionCheck.restart();
         // The fused rotation vector stays steady when the phone is tilted; the raw sensors are only a fallback
         if (rotationVector != null) {
             sensorManager.registerListener(this, rotationVector, SensorManager.SENSOR_DELAY_GAME);
@@ -112,16 +114,22 @@ public class CompassHeading implements SensorEventListener {
     /**
      * The magnetic heading (degrees clockwise from north, -180 to 180) the phone points to, from a screen-to-world rotation
      * matrix (east, north, up). That is where the top of the screen points, flattened onto the ground. When the phone is held
-     * up that is mostly sky, so it uses the direction the back of the phone faces instead; the two agree in between.
+     * up that is mostly sky, so it uses the direction the back of the phone faces instead. It goes from one to the other gradually:
+     * they differ when the phone also leans to a side, and the heading would jump.
      */
     public static double headingDegrees(float[] screenToWorld) {
-        double east = screenToWorld[1];
-        double north = screenToWorld[4];
-        if (Math.hypot(east, north) < 0.5) {
-            east = -screenToWorld[2];
-            north = -screenToWorld[5];
-        }
+        double upright = Math.max(0, Math.min(1, (0.7 - Math.hypot(screenToWorld[1], screenToWorld[4])) / 0.4));// 0 flat to 1 held up
+        double east = (1 - upright) * screenToWorld[1] - upright * screenToWorld[2];
+        double north = (1 - upright) * screenToWorld[4] - upright * screenToWorld[5];
         return Math.toDegrees(Math.atan2(east, north));
+    }
+
+    /**
+     * For a needle that turns to a new heading the short way around: the heading (which can go below 0 or above 360) nearest to
+     * {@code current}. It starts from where the needle is, not from the heading before, so no error can add up and spin it.
+     */
+    public static float turnTo(float current, float degrees) {
+        return current + ((degrees - current) % 360f + 540f) % 360f - 180f;
     }
 
     /** Turns {@link #rotationMatrix} (phone to world) into the heading, and tells the listener. */
@@ -135,7 +143,11 @@ public class CompassHeading implements SensorEventListener {
             default -> { axisX = SensorManager.AXIS_X; axisY = SensorManager.AXIS_Y; }
         }
         SensorManager.remapCoordinateSystem(rotationMatrix, axisX, axisY, screenRotationMatrix);
-        listener.onHeadingChanged((filtrate(headingDegrees(screenRotationMatrix)) + declination + 360) % 360);
+        double heading = headingDegrees(screenRotationMatrix);
+        if (Double.isNaN(heading)) {// a bad reading would stay in the average
+            return;
+        }
+        listener.onHeadingChanged((filtrate(heading) + declination + 360) % 360);
     }
 
     @Override
@@ -144,9 +156,13 @@ public class CompassHeading implements SensorEventListener {
             return;
         }
         int type = event.sensor.getType();
+        if (type == Sensor.TYPE_MAGNETIC_FIELD) {
+            magnetometerAccuracy = event.accuracy;
+        }
         if (type == Sensor.TYPE_ROTATION_VECTOR) {
             SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values);
             updateOrientation();
+            checkDirection(event.values.length > 4 ? event.values[4] : -1, event.timestamp);
         } else if (rotationVector == null) {
             if (type == Sensor.TYPE_ACCELEROMETER) {
                 System.arraycopy(event.values, 0, accelerometerReading, 0, accelerometerReading.length);
@@ -155,21 +171,60 @@ public class CompassHeading implements SensorEventListener {
             }
             if (SensorManager.getRotationMatrix(rotationMatrix, null, accelerometerReading, magnetometerReading)) {
                 updateOrientation();
+                checkDirection(-1, event.timestamp);
             }
         }
     }
 
     @Override
     public void onAccuracyChanged(Sensor sensor, int accuracy) {
-        int type = sensor.getType();
-        if (type != Sensor.TYPE_MAGNETIC_FIELD && type != Sensor.TYPE_ROTATION_VECTOR) {
-            return;// only the compass's accuracy matters for the direction
+        // read from each magnetometer event instead: Android doesn't always call this for the first accuracy
+    }
+
+    private void checkDirection(float errorRadians, long nanos) {
+        if (directionCheck.update(isDirectionOff(errorRadians, magnetometerAccuracy), nanos)) {
+            listener.onAccuracyChanged(directionCheck.isOff);
         }
-        boolean isLow = accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE || accuracy == SensorManager.SENSOR_STATUS_ACCURACY_LOW;
-        if (isLow == isAccuracyLow) {
-            return;// only speak up when it gets worse, or better again
+    }
+
+    /**
+     * Whether the heading is likely wrong. Low accuracy alone doesn't mean that: phones report it until they are moved around, while
+     * the heading is fine.
+     *
+     * @param errorRadians the rotation vector's own estimate of how far off its heading is; 0 or less if the phone doesn't give one
+     */
+    static boolean isDirectionOff(float errorRadians, int magnetometerAccuracy) {
+        if (errorRadians > 0) {
+            return Math.toDegrees(errorRadians) > 35 && magnetometerAccuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW;
         }
-        isAccuracyLow = isLow;
-        listener.onAccuracyChanged(isLow);
+        return magnetometerAccuracy <= SensorManager.SENSOR_STATUS_UNRELIABLE;
+    }
+
+    /** Waits until the direction has been wrong (or right again) for 2 seconds: the first readings are often bad for a moment. */
+    static final class DirectionCheck {
+
+        private static final long STEADY_NANOS = 2_000_000_000L;
+        boolean isOff = false;
+        private boolean isChanging = false;
+        private long changingSince;
+
+        void restart() {
+            isChanging = false;
+        }
+
+        /** @return true if {@link #isOff} changed */
+        boolean update(boolean isOffNow, long nanos) {
+            if (isOffNow == isOff) {
+                isChanging = false;
+            } else if (!isChanging) {
+                isChanging = true;
+                changingSince = nanos;
+            } else if (nanos - changingSince >= STEADY_NANOS) {
+                isChanging = false;
+                isOff = isOffNow;
+                return true;
+            }
+            return false;
+        }
     }
 }

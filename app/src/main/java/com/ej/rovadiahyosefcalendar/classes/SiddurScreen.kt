@@ -618,20 +618,17 @@ private fun Compass(instructionalText: String) {
 			longitude = Double.fromBits(sharedPreferences.getLong("Long", 0))
 		}
 		CompassHeading(context, latitude, longitude, object : CompassHeading.Listener {
-			private var isFirst = true
-
 			override fun onHeadingChanged(degrees: Float) {
-				if (isFirst) {
-					isFirst = false
-					unwrappedDegree = degrees
-				} else {
-					// Shortest signed difference between the two headings
-					unwrappedDegree += ((degrees - unwrappedDegree) % 360f + 540f) % 360f - 180f
-				}
+				unwrappedDegree = CompassHeading.turnTo(unwrappedDegree, degrees)
 			}
 
 			override fun onAccuracyChanged(isLow: Boolean) {
-				Toast.makeText(context, if (isLow) AppR.string.sensor_accuracy_is_low else AppR.string.sensor_accuracy_is_okay, Toast.LENGTH_SHORT).show()
+				Toast.makeText(
+					context,
+					if (isLow) AppR.string.sensor_accuracy_is_low_please_move_the_device_in_a_figure_eight_movement_to_increase_the_accuracy
+					else AppR.string.sensor_accuracy_is_okay,
+					Toast.LENGTH_LONG
+				).show()
 			}
 		})
 	}
