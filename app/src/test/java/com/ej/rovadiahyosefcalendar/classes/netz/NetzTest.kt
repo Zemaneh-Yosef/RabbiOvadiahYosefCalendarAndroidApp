@@ -131,8 +131,8 @@ class NetzTest {
     @Test
     fun countdownPhases() {
         val t0 = Instant.ofEpochSecond(1_800_000_000)   // a whole second
-        val today = NetzDay(t0, true, t0.plusSeconds(6 * 3600), t0.minusSeconds(6 * 3600))
-        val tomorrow = NetzDay(t0.plusSeconds(86400 + 60), true, t0.plusSeconds(86400 + 6 * 3600), t0.plusSeconds(18 * 3600))
+        val today = NetzDay(t0, true, t0.plusSeconds(6 * 3600))
+        val tomorrow = NetzDay(t0.plusSeconds(86400 + 60), true, t0.plusSeconds(86400 + 6 * 3600))
 
         fun shown(now: Instant): Pair<NetzPhase, Long?> {
             val p = NetzCountdown.phaseAt(today, tomorrow, now, true)
@@ -154,7 +154,7 @@ class NetzTest {
         shown(t0.plusSeconds(6 * 3600)).let { p = it.first; s = it.second }
         assertSame(tomorrow, p.day); assertFalse(p.countingUp); assertEquals(18L * 3600 + 60, s)
         // no sunrise today (polar): tomorrow's; neither: no clock
-        val none = NetzDay(null, false, t0, null)
+        val none = NetzDay(null, false, t0)
         assertSame(tomorrow, NetzCountdown.phaseAt(none, tomorrow, t0, true).day)
         assertNull(NetzCountdown.secondsShown(NetzCountdown.phaseAt(none, none, t0, true), t0))
         // the stored choice of sunrise
@@ -180,7 +180,6 @@ class NetzTest {
         assertTrue(any.fromTerrain)
         assertEquals(cal.getHaNetz(true), any.sunrise)
         assertEquals(cal.chatzot, any.chatzot)
-        assertEquals(cal.previousSolarMidnight, any.hatzotHalayla)
         val full = NetzCountdown.dayOf(cal, date, SunriseKind.FULL_REVEAL)
         assertTrue(full.fromTerrain)
         assertEquals(cal.sunriseFullDisk, full.sunrise)
@@ -387,8 +386,8 @@ class NetzTest {
     @Test
     fun partialDayCountsUpUntilNoon() {
         val t0 = Instant.ofEpochSecond(1_800_000_000)
-        val today = NetzDay(t0, true, null, null, partial = true)
-        val tomorrow = NetzDay(t0.plusSeconds(86400), true, null, null, partial = true)
+        val today = NetzDay(t0, true, null, partial = true)
+        val tomorrow = NetzDay(t0.plusSeconds(86400), true, null, partial = true)
         fun phase(now: Instant, beforeNoon: Boolean) = NetzCountdown.phaseAt(today, tomorrow, now, beforeNoon)
         phase(t0.minusSeconds(60), true).let { assertSame(today, it.day); assertFalse(it.countingUp) }
         phase(t0.plusSeconds(60), true).let { assertSame(today, it.day); assertTrue(it.countingUp) }

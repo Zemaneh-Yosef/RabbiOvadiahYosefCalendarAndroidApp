@@ -372,7 +372,7 @@ object PanoramaRenderer {
     private fun <T> inBands(w: Int, parallelism: Int, isCancelled: () -> Boolean, band: (from: Int, until: Int) -> T): List<T>? {
         val n = if (parallelism <= 1) 1 else min(w, parallelism * BANDS_PER_CORE)
         val results = arrayOfNulls<Any?>(n)
-        // on the low-priority Visuals pool, so the calculations and the screen come first
+        // on the Visuals pool, below the calculations' priority, so the calculations and the screen come first
         if (n > 1) Visuals.parallelFor(n) { b -> results[b] = band(w * b / n, w * (b + 1) / n) }
         else results[0] = band(0, w)
         if (isCancelled()) return null

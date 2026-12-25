@@ -12,10 +12,10 @@ import kotlin.math.abs
 enum class SunriseKind(val pref: String) { ANY_PEAK("anyPeak"), FULL_REVEAL("fullReveal") }
 
 /**
- * One day's sunrise of the chosen kind, the chatzot after it and the hatzot halayla before it. partial: only the sunrise yet
- * (chatzot and hatzot halayla follow: see [NetzCountdown.dayOf]).
+ * One day's sunrise of the chosen kind and the chatzot after it. partial: only the sunrise yet (chatzot follows: see
+ * [NetzCountdown.dayOf]).
  */
-class NetzDay(val sunrise: Instant?, val fromTerrain: Boolean, val chatzot: Instant?, val hatzotHalayla: Instant?, val partial: Boolean = false)
+class NetzDay(val sunrise: Instant?, val fromTerrain: Boolean, val chatzot: Instant?, val partial: Boolean = false)
 
 /** What is shown at an instant: counting down to (or up from, after it) a day's sunrise. */
 class NetzPhase(val day: NetzDay, val countingUp: Boolean)
@@ -29,15 +29,15 @@ object NetzCountdown {
     const val MAX_SUN_OFFSET_DEG = 1.0
 
     /**
-     * A day's moments. Without full, only the sunrise: chatzot and hatzot halayla are traced through the day's air too, which
-     * the first time for a place takes a second or two each, and the countdown needn't wait for them.
+     * A day's moments. Without full, only the sunrise: chatzot is traced through the day's air too, which the first
+     * time for a place takes a second or two, and the countdown needn't wait for it.
      */
     fun dayOf(cal: ROZmanimCalendar, date: LocalDate, kind: SunriseKind, full: Boolean = true): NetzDay {
         cal.localDate = date
         val visibleSunrise = cal.haNetz// null without a terrain horizon: then both kinds are from sea level (mishor)
         val sunrise = if (kind == SunriseKind.FULL_REVEAL) cal.sunriseFullDisk else visibleSunrise ?: cal.seaLevelSunrise
-        if (!full) return NetzDay(sunrise, visibleSunrise != null, null, null, partial = true)
-        return NetzDay(sunrise, visibleSunrise != null, cal.chatzot, cal.previousSolarMidnight)
+        if (!full) return NetzDay(sunrise, visibleSunrise != null, null, partial = true)
+        return NetzDay(sunrise, visibleSunrise != null, cal.chatzot)
     }
 
     /**

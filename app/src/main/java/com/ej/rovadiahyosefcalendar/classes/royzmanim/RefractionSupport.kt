@@ -169,7 +169,7 @@ object RefractionSupport {
     private val pending = HashSet<String>()
     /**
      * The visible sunrise is what the app is for: its thread is a step above normal (Java 6: Android nice -2), ahead of the
-     * Netz screen's pictures (low priority, see Visuals) and the app's other background work, and still below the screen's
+     * Netz screen's pictures (normal priority, see Visuals) and the app's other background work, and still below the screen's
      * drawing (Android runs the foreground app's UI and render threads at nice -10), so it never makes the screen stutter.
      */
     private val visibleExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "visible-sunrise").apply { isDaemon = true; priority = Thread.NORM_PRIORITY + 1 } }

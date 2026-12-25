@@ -377,15 +377,9 @@ class NetzActivity : AppCompatActivity() {
         val phase = days?.let { NetzCountdown.phaseAt(it.first, it.second, now, StarNightfall.sunAltAz(now.toEpochMilli().toDouble(), lat, lon)[1] < 180.0) }
         val target = phase?.day?.sunrise
 
-        // The sky follows the Sun, but never from earlier than the hatzot halayla before the counted sunrise: before it, the
-        // sky is hatzot halayla's.
-        val hatzot = phase?.day?.hatzotHalayla
-        val skyTime = if (hatzot != null && now.isBefore(hatzot)) hatzot else now
-
         // The air at the counted sunrise (the place's haze then and the weather's humidity and temperature), for the sky and the haze
-        // over the terrain; null only until it is first worked out (the haze's averages take a moment the first time), when the
-        // panorama waits for it rather than being drawn twice. Later the last air is kept until new data's is ready (as a rule
-        // the same, rounded, so the panorama isn't redrawn). Typical air when there are no data.
+        // over the terrain; null only until it is first worked out (it is downloaded), when the terrain is drawn for typical air
+        // rather than waiting for it. Later the last air is kept until new data's is ready. Typical air when there are no data.
         val riseDate = target?.atZone(zone)?.toLocalDate()
         val data = cal.refractionData
         // the haze's make-up, fetched while the sunrises are worked out
@@ -424,9 +418,10 @@ class NetzActivity : AppCompatActivity() {
             val vantage = NetzCountdown.vantageFor(horizonSet, riseAltAz?.get(1) ?: 90.0)
             val renderW = NetzScene.renderWidth(wPx)
             val renderH = NetzScene.renderHeight(wPx, hPx)
-            val view = if (riseAltAz == null || skyAir == null) null else
-                NetzScene.view(lat, lon, horizonSet, vantage, riseAltAz[0], riseAltAz[1], wPx, hPx, skyAir)
-            // The sky in every direction on the screen (see PhysicalSky), for the Sun at skyTime, the day's air, the light pollution
+            // (for typical air: the day's only changes the haze, redrawn below in milliseconds)
+            val view = if (riseAltAz == null) null else
+                NetzScene.view(lat, lon, horizonSet, vantage, riseAltAz[0], riseAltAz[1], wPx, hPx)
+            // The sky in every direction on the screen (see PhysicalSky), for the Sun now, the day's air, the light pollution
             // and the eye's height, seen as the panorama sees it: worked out on a small grid away from the main thread (the
             // countdown never waits for it: the last sky stays up until the next is ready) and stretched smoothly over the screen.
             // With it, how lit the ground is. One frame at a time, paced by how long frames take: every SKY_EVERY_S (the Sun moves
@@ -437,9 +432,9 @@ class NetzActivity : AppCompatActivity() {
             val skyFov = NetzScene.hFovDeg(renderW, renderH)
             val skyElevation = vantage?.height ?: cal.geoLocation?.elevation ?: 0.0
             val lightPollution = data?.haze?.blpCdM2
-            val latestSkyTime by rememberUpdatedState(skyTime)
+            val latestSkyTime by rememberUpdatedState(now)
             var skyImage by remember { mutableStateOf<Triple<ImageBitmap, Float, Float>?>(null) }
-            // each new sky fades in over the one before (the first over the night sky), rather than jumping
+            // each new sky fades in over the one before (the first over a plain one), rather than jumping
             var prevSky by remember { mutableStateOf<ImageBitmap?>(null) }
             val skyFade = remember { Animatable(1f) }
             LaunchedEffect(skyImage?.first) {
@@ -448,7 +443,7 @@ class NetzActivity : AppCompatActivity() {
                 skyFade.animateTo(1f, tween(SKY_FADE_MS))
             }
             LaunchedEffect(wPx, hPx, skyHeading, skyCentreAlt, skyFov, skyTablesAir, lightPollution, skyElevation) {
-                if (skyTablesAir == null) return@LaunchedEffect// (the night sky meanwhile)
+                if (skyTablesAir == null) return@LaunchedEffect// (a plain sky meanwhile)
                 var lastSecond = Long.MIN_VALUE
                 var everyMs = SKY_EVERY_S * 1000
                 while (isActive) {
@@ -476,24 +471,7 @@ class NetzActivity : AppCompatActivity() {
             var panorama by remember { mutableStateOf<Panorama?>(null) }
             var image by remember { mutableStateOf<ImageBitmap?>(null) }
             LaunchedEffect(view) {
-                if (view == null) { panorama = null; image = null; return@LaunchedEffect }
-                // only the air changed (its data came in): the same terrain, its haze redrawn, in a few milliseconds
-                val old = panorama
-                if (old != null && old.complete && !old.preview && old.view != view && old.view.copy(air = view.air) == view) {
-                    val retinted = withContext(Dispatchers.Default) {
-                        val t0 = SystemClock.elapsedRealtime()
-                        PanoramaRenderer.retint(old, view.air)?.also {
-                            it.bitmap
-                            Log.i("NetzPanorama", "panorama ${view.width}x${view.height}: new air, retinted in ${SystemClock.elapsedRealtime() - t0} ms")
-                        }
-                    }
-                    if (retinted != null) {
-                        image = retinted.bitmap.asImageBitmap()
-                        panorama = retinted
-                        return@LaunchedEffect
-                    }
-                }
-                if (panorama?.view != view) { panorama = null; image = null }
+                if (view == null) return@LaunchedEffect // (the last picture, if any, stays up until the next is ready)
                 // offline with nothing cached: no terrain or Sun, and try again now and then. A picture drawn partly from AWS
                 // heights (the server slow or unreachable) is shown, then redrawn a few times so it becomes the server's terrain.
                 // a fresh TerrainTiles per attempt: it gives up on a host for its lifetime once it looks unreachable
@@ -530,7 +508,6 @@ class NetzActivity : AppCompatActivity() {
                         if (withTimeoutOrNull(PREVIEW_AFTER_MS.milliseconds) { full.join() } == null) {
                             val rough = renderOnce(true)
                             if (rough != null && !full.isCompleted) {
-                                image = rough.bitmap.asImageBitmap()
                                 panorama = rough
                             }
                         }
@@ -538,12 +515,17 @@ class NetzActivity : AppCompatActivity() {
                     }
                     first = false
                     if (p != null) {
-                        image = p.bitmap.asImageBitmap()
                         panorama = p
                         if (p.complete || ++redraws > MAX_REDRAWS) break
                     }
                     delay(OFFLINE_RETRY_MS.milliseconds)
                 }
+            }
+
+            // the picture with the day's haze
+            LaunchedEffect(panorama, skyAir) {
+                val p = panorama ?: return@LaunchedEffect
+                image = withContext(Dispatchers.Default) { (skyAir?.let { PanoramaRenderer.retint(p, it) } ?: p).bitmap.asImageBitmap() }
             }
 
             val pano = panorama
@@ -556,11 +538,13 @@ class NetzActivity : AppCompatActivity() {
             }
             val horizonY = pano?.project(pano.view.headingDeg, 0.0)?.y?.times(scale) ?: (hPx * NetzScene.HORIZON_FRACTION)
             val groundTopAt = { x: Float -> pano?.skylineAt(x / scale)?.times(scale) ?: (hPx * NetzScene.HORIZON_FRACTION) }
-            // the terrain as lit now: dimmer, and greyer in night vision
+            // the terrain as lit now: dimmer, and greyer in night vision, but lighter than the eye would see it, so that the land
+            // can be made out at night
             val darken = remember(ground, groundColour) {
+                val light = NIGHT_LAND + (1 - NIGHT_LAND) * ground
                 ColorFilter.colorMatrix(ColorMatrix().apply {
-                    setToSaturation(groundColour)
-                    timesAssign(ColorMatrix().apply { setToScale(ground, ground, ground, 1f) })
+                    setToSaturation(NIGHT_LAND + (1 - NIGHT_LAND) * groundColour)
+                    timesAssign(ColorMatrix().apply { setToScale(light, light, light, 1f) })
                 })
             }
             // The system bars are hidden here, so safeDrawing has nothing at the bottom: keep clear of where the navigation bar
@@ -580,7 +564,7 @@ class NetzActivity : AppCompatActivity() {
                 val under = prevSky
                 val skySize = IntSize(size.width.roundToInt(), size.height.roundToInt())
                 if (skyImg == null || fade < 1f) {
-                    if (under == null) drawRect(Color(NIGHT_SKY)) else drawImage(
+                    if (under == null) drawRect(Color(SkyColors.mix(NIGHT_SKY, DAY_SKY, ((sunNow[0] + 12) / 18).toFloat().coerceIn(0f, 1f)))) else drawImage(
                         under, srcOffset = IntOffset.Zero, srcSize = IntSize(under.width, under.height),
                         dstSize = skySize, filterQuality = FilterQuality.Medium,
                     )
@@ -829,13 +813,16 @@ class NetzActivity : AppCompatActivity() {
         private const val SKY_TABLES_MS = 150L
         /** How long the sky waits for the day's air before it is drawn for typical air (see skyTablesAir). */
         private const val FIRST_AIR_WAIT_MS = 3000L
-        /** The sky until it is first worked out */
-        private const val NIGHT_SKY = 0xFF04060C
+        /** The sky until it is first worked out: between these by the Sun's height (from 12 degrees below the horizon to 6 above) */
+        private const val NIGHT_SKY = 0xFF04060C.toInt()
+        private const val DAY_SKY = 0xFF6F9BD1.toInt()
+        /** The least light and colour the land is shown with at night (0-1, 1: as by day) */
+        private const val NIGHT_LAND = 0.65f
         private const val OFFLINE_RETRY_MS = 60_000L
         /** How many times a picture drawn partly from AWS heights is redrawn, OFFLINE_RETRY_MS apart. */
         private const val MAX_REDRAWS = 3
         /** How long the picture may take before a rough preview is drawn in the meantime. */
-        private const val PREVIEW_AFTER_MS = 1500L
+        private const val PREVIEW_AFTER_MS = 700L
         /** The longest the "updating" banner stays up: downloads time out well before this, so reaching it means something got stuck. */
         private const val MAX_UPDATING_MS = 120_000L
     }
