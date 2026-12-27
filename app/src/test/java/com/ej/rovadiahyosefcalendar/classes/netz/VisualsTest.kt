@@ -6,10 +6,10 @@ import org.junit.Test
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicIntegerArray
 
-/** The Netz screen's pictures are worked out on low-priority threads, so the calculations come first (see Visuals). */
+/** The Netz screen's pictures are worked out on threads below the calculations' priority, so those come first (see Visuals). */
 class VisualsTest {
     @Test
-    fun picturesRunOnLowPriorityThreads() {
+    fun picturesRunBelowTheCalculations() {
         val priorities = ConcurrentHashMap.newKeySet<Int>()
         val names = ConcurrentHashMap.newKeySet<String>()
         val ran = AtomicIntegerArray(1000)
@@ -20,6 +20,7 @@ class VisualsTest {
         }
         for (i in 0 until 1000) assertEquals("each index once", 1, ran.get(i))
         assertEquals(setOf(Visuals.PRIORITY), priorities)
+        assertTrue(Visuals.PRIORITY < com.ej.rovadiahyosefcalendar.classes.Calculations.pool.priority)
         assertTrue(names.all { it.startsWith("visuals-") })
         // nested: runs in place, no deadlock
         assertEquals(42, Visuals.run { Visuals.run { 42 } })

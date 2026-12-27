@@ -8,7 +8,7 @@ import java.util.stream.IntStream
 
 /**
  * A thread a core, at one priority, for work shared out among the cores: the calculations ([Calculations], above normal) and the
- * Netz screen's pictures ([com.ej.rovadiahyosefcalendar.classes.netz.Visuals], below), so that the shared ForkJoin pool's
+ * Netz screen's pictures ([com.ej.rovadiahyosefcalendar.classes.netz.Visuals], normal), so that the shared ForkJoin pool's
  * normal priority doesn't put the two level. Android maps Java priorities to nice values: 4 -> 10 (the background priority),
  * 5 -> 0, 6 -> -2; the screen's own drawing runs at -10, ahead of both.
  */

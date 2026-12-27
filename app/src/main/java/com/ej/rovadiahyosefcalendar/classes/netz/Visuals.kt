@@ -3,14 +3,14 @@ package com.ej.rovadiahyosefcalendar.classes.netz
 import com.ej.rovadiahyosefcalendar.classes.CorePool
 
 /**
- * The cores the Netz screen's pictures (the sky's tables and frames, the panorama) are worked out on: one low-priority
- * thread a core (Android nice 10, the background priority), so the calculations the zmanim are made of (the visible
- * sunrise, at above-normal priority; see RefractionSupport and Calculations) and the screen's own drawing come first. On an
- * otherwise idle phone the pictures still get every core.
+ * The cores the Netz screen's pictures (the sky's tables and frames, the panorama) are worked out on: one
+ * normal-priority thread a core, so the calculations the zmanim are made of (the visible sunrise, at above-normal priority;
+ * see RefractionSupport and Calculations) and the screen's own drawing come first. Not the background priority: with it the
+ * pictures got almost no time until the visible sunrise was done, and the screen stayed empty for seconds.
  */
 object Visuals {
-    /** Java priority 4: Android maps it to nice 10 (THREAD_PRIORITY_BACKGROUND). */
-    const val PRIORITY = Thread.NORM_PRIORITY - 1
+    /** Java priority 5: Android maps it to nice 0. */
+    const val PRIORITY = Thread.NORM_PRIORITY
 
     private val pool = CorePool("visuals", PRIORITY)
 

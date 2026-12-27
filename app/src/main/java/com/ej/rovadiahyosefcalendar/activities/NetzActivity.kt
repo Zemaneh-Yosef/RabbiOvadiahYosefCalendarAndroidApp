@@ -383,9 +383,8 @@ class NetzActivity : AppCompatActivity() {
         val skyTime = if (hatzot != null && now.isBefore(hatzot)) hatzot else now
 
         // The air at the counted sunrise (the place's haze then and the weather's humidity and temperature), for the sky and the haze
-        // over the terrain; null only until it is first worked out (the haze's averages take a moment the first time), when the
-        // panorama waits for it rather than being drawn twice. Later the last air is kept until new data's is ready (as a rule
-        // the same, rounded, so the panorama isn't redrawn). Typical air when there are no data.
+        // over the terrain; null only until it is first worked out (it is downloaded), when the terrain is drawn for typical air
+        // rather than waiting for it. Later the last air is kept until new data's is ready. Typical air when there are no data.
         val riseDate = target?.atZone(zone)?.toLocalDate()
         val data = cal.refractionData
         // the haze's make-up, fetched while the sunrises are worked out
@@ -424,8 +423,9 @@ class NetzActivity : AppCompatActivity() {
             val vantage = NetzCountdown.vantageFor(horizonSet, riseAltAz?.get(1) ?: 90.0)
             val renderW = NetzScene.renderWidth(wPx)
             val renderH = NetzScene.renderHeight(wPx, hPx)
-            val view = if (riseAltAz == null || skyAir == null) null else
-                NetzScene.view(lat, lon, horizonSet, vantage, riseAltAz[0], riseAltAz[1], wPx, hPx, skyAir)
+            // (for typical air: the day's only changes the haze, redrawn below in milliseconds)
+            val view = if (riseAltAz == null) null else
+                NetzScene.view(lat, lon, horizonSet, vantage, riseAltAz[0], riseAltAz[1], wPx, hPx)
             // The sky in every direction on the screen (see PhysicalSky), for the Sun at skyTime, the day's air, the light pollution
             // and the eye's height, seen as the panorama sees it: worked out on a small grid away from the main thread (the
             // countdown never waits for it: the last sky stays up until the next is ready) and stretched smoothly over the screen.
@@ -476,24 +476,7 @@ class NetzActivity : AppCompatActivity() {
             var panorama by remember { mutableStateOf<Panorama?>(null) }
             var image by remember { mutableStateOf<ImageBitmap?>(null) }
             LaunchedEffect(view) {
-                if (view == null) { panorama = null; image = null; return@LaunchedEffect }
-                // only the air changed (its data came in): the same terrain, its haze redrawn, in a few milliseconds
-                val old = panorama
-                if (old != null && old.complete && !old.preview && old.view != view && old.view.copy(air = view.air) == view) {
-                    val retinted = withContext(Dispatchers.Default) {
-                        val t0 = SystemClock.elapsedRealtime()
-                        PanoramaRenderer.retint(old, view.air)?.also {
-                            it.bitmap
-                            Log.i("NetzPanorama", "panorama ${view.width}x${view.height}: new air, retinted in ${SystemClock.elapsedRealtime() - t0} ms")
-                        }
-                    }
-                    if (retinted != null) {
-                        image = retinted.bitmap.asImageBitmap()
-                        panorama = retinted
-                        return@LaunchedEffect
-                    }
-                }
-                if (panorama?.view != view) { panorama = null; image = null }
+                if (view == null) return@LaunchedEffect // (the last picture, if any, stays up until the next is ready)
                 // offline with nothing cached: no terrain or Sun, and try again now and then. A picture drawn partly from AWS
                 // heights (the server slow or unreachable) is shown, then redrawn a few times so it becomes the server's terrain.
                 // a fresh TerrainTiles per attempt: it gives up on a host for its lifetime once it looks unreachable
@@ -530,7 +513,6 @@ class NetzActivity : AppCompatActivity() {
                         if (withTimeoutOrNull(PREVIEW_AFTER_MS.milliseconds) { full.join() } == null) {
                             val rough = renderOnce(true)
                             if (rough != null && !full.isCompleted) {
-                                image = rough.bitmap.asImageBitmap()
                                 panorama = rough
                             }
                         }
@@ -538,12 +520,17 @@ class NetzActivity : AppCompatActivity() {
                     }
                     first = false
                     if (p != null) {
-                        image = p.bitmap.asImageBitmap()
                         panorama = p
                         if (p.complete || ++redraws > MAX_REDRAWS) break
                     }
                     delay(OFFLINE_RETRY_MS.milliseconds)
                 }
+            }
+
+            // the picture with the day's haze
+            LaunchedEffect(panorama, skyAir) {
+                val p = panorama ?: return@LaunchedEffect
+                image = withContext(Dispatchers.Default) { (skyAir?.let { PanoramaRenderer.retint(p, it) } ?: p).bitmap.asImageBitmap() }
             }
 
             val pano = panorama
