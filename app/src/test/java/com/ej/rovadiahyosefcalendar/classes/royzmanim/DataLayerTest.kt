@@ -130,7 +130,7 @@ class DataLayerTest {
         // by listing the folder (so no "index"), and the horizon is not keyed by the terrain version.
         val files = data.dir.list()!!.toSet()
         val id = "31.78330_35.21670"
-        for (f in listOf("$id.cells.json", "$id.forecast.json", "$id.normals.json", "$id.haze.json", "$id.sky.json", "$id.static.bin",
+        for (f in listOf("$id.cells.json", "$id.forecast5.json", "$id.netz5.json", "$id.normals.json", "$id.haze.json", "$id.sky.json", "$id.static.bin",
             "reference_climate_30_35.json")) assertTrue("missing $f in ${files.sorted()}", f in files)
 
         // a new launch (nothing in memory, the same folder) half an hour later: what is stored is read without any network
@@ -229,7 +229,7 @@ class DataLayerTest {
             // forecast, light pollution, climatology). The Android RefractionStatus has no such record, so the equivalents are read from
             // the data itself; the fallback model and the climatology flag have none and are not checked.
             assertEquals("icon_seamless", OpenMeteoPath.chooseModel(place.lat, place.lon))
-            val spec = d.provider!!.airFor(java.time.LocalDate.parse("2026-12-03"), SolarEvent.SUNRISE, GeoLocation("", place.lat, place.lon, 0.0, ZoneOffset.UTC))
+            val spec = d.provider!!.airFor(java.time.LocalDate.parse("2026-12-30"), SolarEvent.SUNRISE, GeoLocation("", place.lat, place.lon, 0.0, ZoneOffset.UTC))
             assertTrue("forecast from the Open-Meteo path profiles: $spec", spec is PathAir && spec.key!!.startsWith("om|icon_seamless"))
             assertEquals("Jerusalem", d.horizonAreaName)
             assertEquals("cams", d.haze!!.forecastSource)
@@ -243,12 +243,12 @@ class DataLayerTest {
     fun nwsGetsTheUserAgent() {
         val place = RefractionPlace.byPrefix("lakewood")
         val r = start(place)
-        r.failing = listOf(Regex("^https://api\\.open-meteo\\.com/v1/forecast\\?latitude=[^&]*,"))
+        r.failing = listOf(Regex("^https://api\\.open-meteo\\.com/v1/forecast\\?latitude=[^&]*,"), Regex("^https://hanetz\\.royzmanim\\.com/open-meteo/"))
         val d = data.load(place)
         assertEquals(emptyList<String>(), r.unknown)
-        // the forecast is NWS's point temperature (the iOS sources.forecast "nws")
-        val spec = d.provider!!.airFor(java.time.LocalDate.parse("2026-12-02"), SolarEvent.SUNRISE, GeoLocation("", place.lat, place.lon, 0.0, ZoneOffset.UTC))
-        assertTrue("$spec", spec is SurfaceAir && spec.source == "forecast")
+        // the forecast is the server's along the path, then NWS's point temperature for the dates it doesn't reach (none here)
+        val spec = d.provider!!.airFor(java.time.LocalDate.parse("2026-12-29"), SolarEvent.SUNRISE, GeoLocation("", place.lat, place.lon, 0.0, ZoneOffset.UTC))
+        assertTrue("$spec", spec is PathAir && spec.source == "forecast" && spec.key!!.startsWith("srv|2026122900|"))
         val nws = r.headers.filterKeys { "weather.gov" in it }
         assertEquals(nws.keys.toString(), 2, nws.size)
         for ((_, h) in nws) assertEquals(WeatherHttp.USER_AGENT, h["User-Agent"])
@@ -278,7 +278,11 @@ class DataLayerTest {
     fun openMeteo429BlocksFurtherRequestsUntilRetryAfter() {
         val t0 = 1_796_244_594_745L
         data.clock.set(t0)
-        val calls = FakeTransport { FakeTransport.response(429, """{"error":true,"reason":"Too many requests"}""", mapOf("Retry-After" to "120")) }
+        val api = "https://api.open-meteo.com/v1/"
+        val calls = FakeTransport {
+            if (it.startsWith(api)) FakeTransport.response(429, """{"error":true,"reason":"Too many requests"}""", mapOf("Retry-After" to "120"))
+            else FakeTransport.response(503, "")// our own copy is down
+        }
         data.transport(calls)
         try {
             WeatherHttp.getOpenMeteo("https://api.open-meteo.com/v1/forecast?x=1")
@@ -289,10 +293,10 @@ class DataLayerTest {
         assertEquals(t0 + 120_000, WeatherHttp.openMeteoBlockedUntil())
         // until then nothing is sent
         try { WeatherHttp.getOpenMeteo("https://api.open-meteo.com/v1/forecast?x=2") } catch (_: java.io.IOException) {}
-        assertEquals(1, calls.asked.size)
+        assertEquals(1, calls.count(api))
         data.clock.set(t0 + 121_000)
         try { WeatherHttp.getOpenMeteo("https://api.open-meteo.com/v1/forecast?x=3") } catch (_: java.io.IOException) {}
-        assertEquals(2, calls.asked.size)
+        assertEquals(2, calls.count(api))
     }
 
     @Test
@@ -301,11 +305,13 @@ class DataLayerTest {
         val sleeps = ArrayList<Long>()
         DataEnvironment.sleep = { sleeps.add(it) }
         var n = 0
+        val api = "https://api.open-meteo.com/v1/"
         val t = FakeTransport {
-            n++
-            when (n) {
-                1 -> FakeTransport.response(429, "", mapOf("retry-after" to "5"))
-                2 -> FakeTransport.response(200, "Unexpected error while streaming data: timeoutReached")
+            if (it.startsWith(api)) n++
+            when {
+                !it.startsWith(api) -> FakeTransport.response(503, "")// our own copy is down
+                n == 1 -> FakeTransport.response(429, "", mapOf("retry-after" to "5"))
+                n == 2 -> FakeTransport.response(200, "Unexpected error while streaming data: timeoutReached")
                 else -> FakeTransport.response(200, """{"ok":1}""")
             }
         }
@@ -313,7 +319,7 @@ class DataLayerTest {
         // two retries: the 429 (waited out), then the plain-text 200 (retried)
         val j = WeatherHttp.getOpenMeteo("https://api.open-meteo.com/v1/forecast?y=1", retries = 2) as JSONObject
         assertEquals(1, j.getInt("ok"))
-        assertEquals(3, t.asked.size)
+        assertEquals(3, t.count(api))
         assertEquals("the Retry-After of 5 s is waited out first", 5000L, sleeps[0])
     }
 

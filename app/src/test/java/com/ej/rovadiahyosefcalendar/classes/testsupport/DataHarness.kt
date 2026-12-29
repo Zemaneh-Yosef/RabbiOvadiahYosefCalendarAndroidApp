@@ -44,7 +44,10 @@ class DataHarness : ExternalResource() {
     fun transport(t: HttpTransport) { DataEnvironment.transport = t }
 
     /** A new launch of the app: the same stored files, nothing in memory. */
-    fun relaunch() = RefractionRepository.useStorageForTests(dir)
+    fun relaunch() {
+        RefractionRepository.useStorageForTests(dir)
+        WeatherHttp.resetRateLimitForTests()// with it what is known of our Open-Meteo server, and the ground heights
+    }
 
     /** Empty storage and nothing in memory (a first launch). */
     fun clearStorage() {
@@ -59,9 +62,10 @@ class DataHarness : ExternalResource() {
         RefractionSupport.hazeTzet = haze
         RefractionSupport.humidity = humidity
         RefractionSupport.elevation = true
+        RefractionRepository.visibleSunsetAir = RefractionRepository.VISIBLE_SUNSET_AIR
     }
 
-    /** Loads a place's data as the app does, with the clock at the place's recording time (or [clockMs]). */
-    fun load(place: RefractionPlace, force: Boolean = false) =
-        RefractionRepository.load(place.lat, place.lon, force)
+    /** Loads a place's data as the app does, with the place's own base level; [quick]: as a first visit (`loadRest` gives the whole horizon). */
+    fun load(place: RefractionPlace, force: Boolean = false, quick: Boolean = false) =
+        RefractionRepository.load(place.lat, place.lon, force, place.elevation, quick)
 }

@@ -79,6 +79,41 @@ class OwnBaseTest {
         assertNull(OwnBases.find(lat + 0.001, lon, eye, set))
     }
 
+    /**
+     * The own base level can't be had: a horizon that came without its points' candidates is asked for again with them; one kept for
+     * another height stands in, and saves that.
+     */
+    @Test
+    fun withoutItTheHorizonIsAskedForWithBaseLevels() {
+        val full = Fixtures.obj("horizon-jerusalem-vantage.json").apply {
+            put("terrain", (optJSONObject("terrain") ?: JSONObject()).put("base", JSONObject(answer).getJSONObject("terrain").getString("base")))
+            put("hasBase", true)
+            put("area", JSONObject("""{"id":"jerusalem","name":"Jerusalem","bbox":[31.6,35.0,32.0,35.4]}"""))
+        }
+        val bare = JSONObject(full.toString()).put("baseLeftOut", true)
+        for (i in 0 until bare.getJSONArray("points").length()) for (ev in listOf("sunrise", "sunset"))
+            bare.getJSONArray("points").getJSONObject(i).optJSONArray(ev)?.let { es -> for (k in 0 until es.length()) es.getJSONObject(k).remove("baseCandidates") }
+        fun server(base: (String) -> String?) = FakeTransport { url ->
+            if ("/v1/horizon?" in url) FakeTransport.response(200, (if ("&base=0" in url) bare else full).toString())
+            else base(url)?.takeIf { "/v1/base?" in url }?.let { FakeTransport.response(200, it) } ?: FakeTransport.response(500, "{}")
+        }.also { data.transport(it) }
+        fun horizons(s: FakeTransport) = s.asked.filter { "/v1/horizon?" in it }.map { "&base=0" in it }
+        data.setSwitches(weather = false, haze = false)
+        val down = server { null }
+        val got = RefractionRepository.load(lat, lon, heightM = eye)
+        assertEquals(listOf(true, false), horizons(down))
+        assertTrue("${got.notes}", got.notes.any { it.startsWith("base level") })
+        assertFalse(got.horizon!!.baseLeftOut)
+        assertTrue(got.horizon!!.points.any { p -> p.sunrise?.points?.any { !(it as DemHorizonPoint).baseCandidates.isNullOrEmpty() } == true })
+
+        data.clearStorage()
+        val onlyThis = server { url -> answer.takeIf { "height=754" in url } }
+        RefractionRepository.load(lat, lon, heightM = eye)
+        val other = RefractionRepository.load(lat, lon, heightM = eye + 3)
+        assertEquals(listOf(true), horizons(onlyThis))
+        assertNotNull(OwnBases.standIn(lat, lon, other.horizon!!))
+    }
+
     @Test
     fun aFailureLeavesTheVantagePointAndIsNotRepeatedAtOnce() {
         val net = serve(500, "{}")

@@ -43,8 +43,11 @@ object WeatherHttp {
     /** When Open-Meteo's last 429 said to ask again (epoch ms); 0 = no wait. */
     @Volatile private var openMeteoBlockedAt = 0L
 
-    /** Forgets Open-Meteo's last 429 (tests). */
-    internal fun resetRateLimitForTests() { openMeteoBlockedAt = 0L }
+    /** Forgets Open-Meteo's last 429, and what our own copy of it said (tests). */
+    internal fun resetRateLimitForTests() { openMeteoBlockedAt = 0L; OpenMeteoServer.forgetForTests() }
+
+    /** The user asked for newer data: Open-Meteo is asked again. */
+    internal fun unblockOpenMeteo() { openMeteoBlockedAt = 0L }
 
     /** When Open-Meteo's last 429 said to ask again (epoch ms), or 0 once that has passed. */
     @JvmStatic
@@ -62,6 +65,11 @@ object WeatherHttp {
         return body ?: throw WeatherHttpException("$what failed: not JSON", status)
     }
 
+    /** A JSON answer to an Open-Meteo address, from our own server or the hosted service ([OpenMeteoServer]). */
+    @JvmStatic
+    fun getOpenMeteo(url: String, retries: Int = 1, timeoutMs: Int = 20000, retryDelayMs: Long = 2000): Any =
+        OpenMeteoServer.orHosted(url, timeoutMs) { getHosted(it, retries, timeoutMs, retryDelayMs) }
+
     /**
      * GET a JSON response from Open-Meteo, with retries for passing trouble: a 200 with a plain-text body ("timeoutReached"),
      * a timeout or network error and HTTP 5xx are retried `retries` times; HTTP 4xx is not. HTTP 429 (a limit reached) is
@@ -69,8 +77,7 @@ object WeatherHttp {
      * passed every request fails at once with the same error instead of spending more of the quota. The body may be one object
      * or an array (several locations).
      */
-    @JvmStatic
-    fun getOpenMeteo(url: String, retries: Int = 1, timeoutMs: Int = 20000, retryDelayMs: Long = 2000): Any {
+    private fun getHosted(url: String, retries: Int, timeoutMs: Int, retryDelayMs: Long): Any {
         var attempt = 0
         while (true) {
             val blocked = openMeteoBlockedUntil()

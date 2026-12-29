@@ -54,7 +54,64 @@ are in its `_tests/refraction/ray-invariants.md` and `load-invariants.md`.
 * A tile of the server's whose pixel doesn't count is replaced by AWS's for that height. If AWS's doesn't either, there is no height.
 * AWS's sea bed is laid at 0, after the pixel is checked.
 
+## The forecast's air (air version 5)
+
+* The air is numbered (`AIR_VERSION`, 5). An answer of the server's, a stored forecast or a stored sunrise of another version is never
+  used. Raise the number together with the website's.
+* The forecast is asked for from yesterday's sunrise to this Saturday, and from Wednesday on to the next Saturday. Later days use
+  average air. The days are counted by the Sun at the place, not by the phone's clock. Yesterday comes with every new forecast.
+* The air 2 m above the ground is given its pressure at that height, and forecast levels at or below it are left out. The forecast's
+  heights are turned into metres before a ray is traced through them.
+* From 10 to 150 km away the air is blended between the four cells of the weather model around a point. Nearer, and from 200 km on,
+  the nearest cell is taken.
+* The direction and the hour of an event are those of the Sun's centre at -0.833 degrees.
+* Water and land are told apart by the ground height of the cell, a lake by its own height. The sunset correction for land applies by
+  the share of land.
+* A model that has ended, or gives holes, is replaced by the next as a whole. Air no atmosphere can have is refused.
+
+## Where the air comes from
+
+* Our server's ready-made air comes first (`/v1/air`). It counts only if its version is this one and it reaches the last forecast day.
+  Otherwise the app works out the same air itself, from our copy of the forecasts, or from Open-Meteo's own service.
+* Our copy counts only while its status says that it was checked within the hour, and that it isn't behind on the models asked for.
+  After a failure it is left alone for five minutes. A refusal (4xx) is an answer, not a failure.
+* Humidity isn't in our copy: with that setting on, the forecast comes from Open-Meteo.
+* While our server is up, a limit reached at Open-Meteo doesn't stop a forecast.
+* Every request names the app. Our server refuses others.
+
+## Netz's own air
+
+* The visible sunrise is seen through the air of the vantage point that sees the Sun first. That point is found in standard air, for
+  each date. Everything else (the listed times, dawn, nightfall) keeps the air of the person's own place.
+* It is tied to the horizon it was worked out from (its area, terrain and points). For another horizon it isn't used.
+* Where it is missing, the place's own air is used, never none.
+* A partial answer is completed from the stored one and doesn't replace it.
+* The visible sunset can have the same. It is off (`VISIBLE_SUNSET_AIR`): nothing is worked out, downloaded for it or stored. Neither
+  app shows a visible sunset.
+
+## Terrain
+
+* A place's first visit downloads only the directions the Sun passes on the forecast's days, and shows the times with them. The whole
+  horizon follows at once, and only it is stored. Both give the same times.
+* On a date outside the part's days there is no visible time yet, as opposed to a Sun that isn't seen. Nothing is stored for it.
+* The lowest ground and floor of the whole horizon come with the part, so that its rays may go as low as with the whole.
+* A vantage point has a profile only for the event it is kept for. An empty profile isn't a flat horizon: the point is left out.
+* The horizon comes without base levels where the person's own base level is used. That one counts only if its settings are the
+  horizon's. If it can't be had, the horizon is asked for with base levels.
+* A horizon the server calls outdated is used, and checked again soon. A changed boundary of the area counts as changed terrain.
+
+## What is stored of a forecast
+
+* A stored forecast serves places within 250 m of its own. One without a reported cell serves only within GPS noise.
+* An incomplete forecast, or a one-temperature one, is usable offline but never counts as current. The next ordinary load tries again,
+  unless Open-Meteo has said to wait.
+* A complete stored forecast is never replaced by a worse one: what the new one lacks is taken from it.
+* A forecast that doesn't reach the last forecast day is out of date, however new its run.
+
 ## Undoing a change
 
 Revert its commits. Stored visible sunrises carry the app's build in their fingerprint (`RefractionSupport`), so they are worked out
 again once after any update. No stored file needs to be converted or deleted.
+
+Forecasts are stored under names that carry the air's version, and horizons with the version of their layout. An older app doesn't find
+them and downloads its own. Loading twice gives the same files as loading once.

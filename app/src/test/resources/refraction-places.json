@@ -4,7 +4,7 @@
   "name": "Jerusalem, Jaffa Rd",
   "lat": 31.7833,
   "lon": 35.2167,
-  "clock": 1796244594745,
+  "clock": 1798522399517,
   "scenarios": {
    "humid": {
     "humidity": true,
@@ -12,61 +12,105 @@
    },
    "nohaze": {
     "haze": false
+   },
+   "ourcopy": {
+    "fail": [
+     "^https://hanetz\\.royzmanim\\.com/open-meteo/v1/air"
+    ]
+   },
+   "hosted": {
+    "fail": [
+     "^https://hanetz\\.royzmanim\\.com/open-meteo/"
+    ]
    }
-  }
+  },
+  "elevation": 780,
+  "tz": "Asia/Jerusalem"
  },
  {
   "slug": "bnei-brak",
   "name": "Bnei Brak",
   "lat": 32.083,
   "lon": 34.833,
-  "clock": 1796244630272,
+  "clock": 1798522399517,
   "scenarios": {
    "humid": {
     "humidity": true,
     "seaSurface": true
    }
-  }
+  },
+  "elevation": 30,
+  "tz": "Asia/Jerusalem"
  },
  {
   "slug": "dead-sea-ein-bokek",
   "name": "Dead Sea, Ein Bokek",
   "lat": 31.2,
   "lon": 35.3625,
-  "clock": 1796244765345
+  "clock": 1798522399517,
+  "elevation": 0,
+  "tz": "Asia/Jerusalem",
+  "scenarios": {
+   "ourcopy": {
+    "fail": [
+     "^https://hanetz\\.royzmanim\\.com/open-meteo/v1/air"
+    ]
+   }
+  }
  },
  {
   "slug": "lakewood-nj",
   "name": "Lakewood, NJ",
   "lat": 40.0821,
   "lon": -74.2097,
-  "clock": 1796244649174,
+  "clock": 1798522399517,
   "scenarios": {
    "pathdown": {
     "fail": [
+     "^https://hanetz\\.royzmanim\\.com/open-meteo/",
+     "^https://api\\.open-meteo\\.com/v1/forecast\\?latitude=[^&]*,"
+    ]
+   },
+   "ourcopy": {
+    "fail": [
+     "^https://hanetz\\.royzmanim\\.com/open-meteo/v1/air"
+    ]
+   },
+   "keptpath": {
+    "after": "first",
+    "force": true,
+    "fail": [
+     "^https://hanetz\\.royzmanim\\.com/open-meteo/",
      "^https://api\\.open-meteo\\.com/v1/forecast\\?latitude=[^&]*,"
     ]
    }
-  }
+  },
+  "elevation": 20,
+  "tz": "America/New_York"
  },
  {
   "slug": "london-stamford-hill",
   "name": "London, Stamford Hill",
   "lat": 51.57,
   "lon": -0.073,
-  "clock": 1796244664773
+  "clock": 1798522399517,
+  "elevation": 40,
+  "tz": "Europe/London",
+  "scenarios": {}
  },
  {
   "slug": "moscow",
   "name": "Moscow",
   "lat": 55.7558,
   "lon": 37.6173,
-  "clock": 1796244713145,
+  "clock": 1798522399517,
   "scenarios": {
    "humid": {
     "humidity": true,
     "seaSurface": true
    }
-  }
+  },
+  "elevation": 150,
+  "tz": "Europe/Moscow"
  }
 ]

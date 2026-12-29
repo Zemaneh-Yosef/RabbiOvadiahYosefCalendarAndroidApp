@@ -256,7 +256,7 @@ class HorizonViewActivity : AppCompatActivity() {
             StarNightfall.hazeOn(data.haze, date, StarNightfall.HazeMoment(SUN_AT_HORIZON_DEPRESSION_DEG, event == SolarEvent.SUNRISE))?.aod
         } catch (e: Exception) { Log.e(TAG, "Haze failed", e); null }
         val spec = try {
-            geo?.let { data.provider?.airFor(date, event, it) }
+            data.provider?.visibleAir(date, event) ?: geo?.let { data.provider?.airFor(date, event, it) }
         } catch (e: Exception) { Log.e(TAG, "Weather failed", e); null }
         val haze = if (data.haze == null || geo == null || at == null) null else try {
             SkyAirClient.at(geo.latitude, geo.longitude, at)
@@ -271,7 +271,7 @@ class HorizonViewActivity : AppCompatActivity() {
             val inside = if (w[0] <= w[1]) azDeg >= w[0] && azDeg <= w[1] else azDeg >= w[0] || azDeg <= w[1]
             if (inside) return p
         }
-        return set.points.firstOrNull { it.profile(event) != null } ?: set.points[0]
+        return set.points.firstOrNull { !it.profile(event)?.points.isNullOrEmpty() } ?: set.points[0]
     }
 
     /** Which of the server's horizons a direction belongs to: the east's (sunrise) or the west's (sunset). */
@@ -595,8 +595,8 @@ class HorizonViewActivity : AppCompatActivity() {
                         try {
                             val calc = copy.royCalculator ?: return@withContext null
                             val geo = GeoLocation("", sunVantage?.lat ?: lat, sunVantage?.lon ?: lon, max(0.0, sunEyeM ?: 0.0), zone)
-                            val refraction = calc.getRefractionFor(date, geo, sunFacing, sunEyeM, sunVantage?.ground)
-                            val thresholds = sunProfile?.let { calc.getHorizonThresholds(date, geo, it, sunFacing, sunEyeM, sunVantage?.ground) }
+                            val refraction = calc.getRefractionFor(date, geo, sunFacing, sunEyeM, sunVantage?.ground, ofSet = sunVantage != null)
+                            val thresholds = sunProfile?.takeIf { it.points.size >= 2 }?.let { calc.getHorizonThresholds(date, geo, it, sunFacing, sunEyeM, sunVantage?.ground, lowest = sunVantage.lowest?.get(sunFacing), ofSet = true) }
                             CalendarCheck(refraction, calc, geo, thresholds)
                         } catch (e: Exception) {
                             Log.e(TAG, "The calendar's refraction failed", e); null
@@ -702,10 +702,10 @@ class HorizonViewActivity : AppCompatActivity() {
                             val jd = at.toEpochMilli() / 86_400_000.0 + 2440587.5
                             val az = calc.sunTrue(jd, GeoLocation("", lat, lon, 0.0, zone))[1]
                             val v = vantageFor(horizonSet, sunFacing, az) ?: return@withContext null
-                            val prof = v.profile(sunFacing) ?: return@withContext null
+                            val prof = v.profile(sunFacing)?.takeIf { it.points.isNotEmpty() } ?: return@withContext null
                             val e = v.height + eyeExtra
                             val geo = GeoLocation("", v.lat, v.lon, max(0.0, e), zone)
-                            val c = CalendarCheck(calc.getRefractionFor(date, geo, sunFacing, e, v.ground), calc, geo, null)
+                            val c = CalendarCheck(calc.getRefractionFor(date, geo, sunFacing, e, v.ground, ofSet = true), calc, geo, null)
                             Pair(c, ServerHorizon(prof))
                         } catch (e: Exception) {
                             Log.e(TAG, "The day's Sun anchor failed", e); null

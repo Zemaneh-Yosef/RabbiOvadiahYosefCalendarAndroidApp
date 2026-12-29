@@ -67,7 +67,7 @@ object NetzCountdown {
             val inside = if (w[0] <= w[1]) azDeg >= w[0] && azDeg <= w[1] else azDeg >= w[0] || azDeg <= w[1]
             if (inside) return p
         }
-        return set.points.firstOrNull { it.sunrise != null } ?: set.points[0]
+        return set.points.firstOrNull { !it.sunrise?.points.isNullOrEmpty() } ?: set.points[0]
     }
 
     /**

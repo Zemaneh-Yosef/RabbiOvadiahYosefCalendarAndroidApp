@@ -66,7 +66,7 @@ object RefractionSupport {
         val view = RefractionData(
             if (w) data.provider else null, if (t) data.horizon else null, if (t) data.horizonAreaName else null,
             if (w) data.normals else null, if (h) data.haze else null, if (w) data.forecastFetchedAt else null,
-            data.fromCache, data.notes, data.horizonRetryS, data.forecastHasHumidity,
+            data.fromCache, data.notes, data.horizonRetryS, data.forecastHasHumidity, if (w) data.netzFetchedAt else null, data.forecastComplete, data.forecastFailed,
         )
         synchronized(views) { views[data] = flags to view }
         return view
@@ -196,7 +196,7 @@ object RefractionSupport {
      */
     @JvmStatic
     fun isVisibleSunriseKnown(data: RefractionData?, geo: GeoLocation, date: LocalDate, options: VisibleOptions, tag: String = ""): Boolean {
-        if (data?.horizon == null) return true
+        if (data?.horizon?.covers(date) != true) return true// (of a horizon still loading, only the forecast's days are here)
         val key = dataKey(data) + "|" + visiblePlaceKey(geo) + "|" + options + "|" + tag + "|"
         if (synchronized(visibleCache) { visibleCache[key + date] } != null) return true
         val stored = VisibleSunriseStore.get(visiblePlaceKey(geo) + "|" + options + "|" + tag + "|" + date)
@@ -206,14 +206,14 @@ object RefractionSupport {
     /** Whether the visible sunrise for a date is being computed in the background right now (see [visibleSunrise] with defer). */
     @JvmStatic
     fun isVisibleSunrisePending(data: RefractionData?, geo: GeoLocation, date: LocalDate, options: VisibleOptions, tag: String = ""): Boolean {
-        if (data?.horizon == null) return false
+        if (data?.horizon?.covers(date) != true) return false
         val key = dataKey(data) + "|" + visiblePlaceKey(geo) + "|" + options + "|" + tag + "|"
         return synchronized(pending) { pending.contains(key + date) }
     }
 
     @JvmStatic
     fun visibleSunrise(data: RefractionData?, geo: GeoLocation, date: LocalDate, options: VisibleOptions, defer: Boolean, tag: String = ""): Pair<Double, Boolean> {
-        val horizon = data?.horizon ?: return Pair(Double.NaN, false)
+        val horizon = data?.horizon?.takeIf { it.covers(date) } ?: return Pair(Double.NaN, false)
         val key = dataKey(data) + "|" + visiblePlaceKey(geo) + "|" + options + "|" + tag + "|"
         synchronized(visibleCache) { visibleCache[key + date] }?.let { return Pair(it, false) }
         // computed in an earlier run of the app: the same data -> the same time; older data -> a close estimate meanwhile
@@ -271,14 +271,15 @@ object RefractionSupport {
 
     /**
      * What a visible sunrise depends on, in a form that survives a restart of the app (unlike [dataKey]): the forecast's download
-     * time, whether there are monthly normals, the terrain horizon's contents, the humidity setting, and the app's build.
+     * time, that of the visible sunrise's own air, whether there are monthly normals, the terrain horizon's contents, the humidity setting, and the app's build.
      */
     private fun fingerprint(data: RefractionData): String {
         val k = dataKey(data)
         synchronized(fingerprints) { fingerprints[k] }?.let { return it }
-        val h = data.horizon?.contentHash ?: 17L
+        // the server's name for a horizon: the same for a part of it and the whole, whose times are the same
+        val h = data.horizon?.let { it.id ?: java.lang.Long.toHexString(it.contentHash) } ?: "none"
         // the build too: a calculation changed by an update (or a new debug build) gives other times from the same data
-        val f = "${data.forecastFetchedAt ?: "none"}|${data.normals != null}|${java.lang.Long.toHexString(h)}${if (humidity) "|h" else ""}|${RefractionRepository.buildId}"
+        val f = "${data.forecastFetchedAt ?: "none"}|${data.normals != null}|${data.netzFetchedAt ?: "none"}|$h${if (humidity) "|h" else ""}|${RefractionRepository.buildId}"
         synchronized(fingerprints) { fingerprints[k] = f }
         return f
     }
