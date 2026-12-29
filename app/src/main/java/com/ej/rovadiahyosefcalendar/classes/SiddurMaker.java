@@ -640,7 +640,7 @@ public class SiddurMaker {
 			"בָּרוּךְ אַתָּה יְהוָֹה, אֱלֹהֵֽינוּ מֶֽלֶךְ הָעוֹלָם, אֲשֶׁר יָצַר אֶת הָאָדָם בְּחׇכְמָה, וּבָֽרָא בוֹ נְקָבִים נְקָבִים, חֲלוּלִים חֲלוּלִים, גָּלוּי וְיָדֽוּעַ לִפְנֵי כִסֵּא כְבוֹדֶֽךָ, שֶׁאִם יִסָּתֵם אֶחָד מֵהֶם, אוֹ אִם יִפָּתֵֽח אֶחָד מֵהֶם, אֵי אֶפְשָׁר לְהִתְקַיֵּם אַפִֽלּוּ שָׁעָה אֶחָת. בָּרוּךְ אַתָּה יְהֹוָה, רוֹפֵא כָל־בָּשָׂר וּמַפְלִיא לַעֲשׂוֹת:");
 		addInstructionToSiddur((isHebrew ? "טוב לסמוך \"אלהי נשמה\" לברכת \"אשר יצר\"" : "It is preferable to juxtapose \"אלהי נשמה\" with \"אשר יצר\"") + "\n" + " (הליכות עולם א, נא)");
 		addToSiddur(byGender("אֱלֹהַי (יפסיק מעט) נְשָׁמָה שֶׁנָּתַֽתָּ בִּי טְהוֹרָה, אַתָּה בְרָאתָהּ, אַתָּה יְצַרְתָּהּ, אַתָּה נְפַחְתָּהּ בִּי, וְאַתָּה מְשַׁמְּרָהּ בְּקִרְבִּי, וְאַתָּה עָתִיד לִטְּלָהּ מִמֶּֽנִּי, וּלְהַחֲזִירָהּ בִּי לֶעָתִיד לָבוֹא, כָּל־זְמַן שֶׁהַנְּשָׁמָה בְקִרְבִּי, מוֹדֶה (האשה אומרת: מוֹדָה) אֲנִי לְפָנֶֽיךָ יְהֹוָה אֱלֹהַי וֵאלֹהֵי אֲבוֹתַי, רִבּוֹן כָּל־הַמַּעֲשִׂים אֲדוֹן כָּל־הַנְּשָׁמוֹת. בָּרוּךְ אַתָּה יְהֹוָה, הַמַּחֲזִיר נְשָׁמוֹת לִפְגָרִים מֵתִים:".replace(isHebrew ? "@" : "יפסיק מעט", "pause")).replace(isHebrew ? "@" : "האשה אומרת", "women say"));
-		addInstructionToSiddur((isHebrew ? "קודם שיברך איזה ברכה, צריך הוא לדעת איזה ברכה שהוא צריך לברך, כדי שבשעה שהוא מזכיר את השם יתברך שהוא עיקר הברכה, ידע מה שיסיים." : "Before a person recites a blessing, they must know which blessing they are reciting when they mention God's name as God's name is the main part of the blessing.") + " (קיצור שלחן ערוך ו:א)");
+		addInstructionToSiddur((isHebrew ? "קודם שיברך איזה ברכה, צריך הוא לדעת איזה ברכה שהוא צריך לברך, כדי שבשעה שהוא מזכיר את השם יתברך שהוא עיקר הברכה, ידע מה שיסיים." : "Before a person recites a blessing, they must know which blessing they are reciting when they mention God's name as God's name is the main part of the blessing.") + "\n(קיצור שלחן ערוך ו:א)");
 		addToSiddur(
 			"בָּרוּךְ אַתָּה יְהוָֹה, אֱלֹהֵֽינוּ מֶֽלֶךְ הָעוֹלָם, הַנוֹתֵן לַשֶּׂכְוִי בִינָה, לְהַבְחִין בֵּין יוֹם וּבֵין לָֽיְלָה: \n" +
 			"בָּרוּךְ אַתָּה יְהוָֹה, אֱלֹהֵֽינוּ מֶֽלֶךְ הָעוֹלָם, פּוֹקֵֽחַ עִוְרִים: \n" +
@@ -659,7 +659,7 @@ public class SiddurMaker {
 				: "בָּרוּךְ אַתָּה יְהוָֹה, אֱלֹהֵֽינוּ מֶֽלֶךְ הָעוֹלָם, שֶׁלֹּא עָשַֽׂנִי אִשָּׁה: \n\n") +
 			"בָּרוּךְ אַתָּה יְהוָֹה, אֱלֹהֵֽינוּ מֶֽלֶךְ הָעוֹלָם, הַמַּעֲבִיר חֶבְלֵי שֵׁנָה מֵעֵינָי וּתְנוּמָה מֵעַפְעַפָּי. וִיהִי רָצוֹן מִלְפָנֶֽיךָ יְהֹוָה, אֱלֹהַי וֵאלֹהֵי אֲבוֹתַי, שֶׁתַרְגִּילֵֽנִי בְּתוֹרָתֶֽךָ, וְתַדְבִּיקֵֽנִי בְּמִצְוֹתֶֽיךָ, וְאַל תְּבִיאֵֽנִי לִידֵי חֵטְא, וְלֹא לִידֵי עָוֹן, וְלֹא לִידֵי נִסָיוֹן, וְלֹא לִידֵי בִזָּיוֹן, וְתַרְחִיקֵֽנִי מִיֵּֽצֶר הָרָע, וְתַדְבִּיקֵֽנִי בְּיֵֽצֶר הַטּוֹב, וְכוֹף אֶת־יִצְרִי לְהִשְׁתַּעְבֶּד לָּךְ, וּתְנֵֽנִי הַיּוֹם וּבְכָל־יוֹם לְחֵן וּלְחֶֽסֶד וּלְרַחֲמִים בְּעֵינֶֽיךָ וּבְעֵינֵי כָל־רוֹאַי, וְגָמְלֵֽנִי חֲסָדִים טוֹבִים. בָּרוּךְ אַתָּה יְהֹוָה, גּוֹמֵל חֲסָדִים טוֹבִים לְעַמּוֹ יִשְׂרָאֵל: \n\n" +
 			"יְהִי רָצוֹן מִלְּפָנֶיךָ יְהֹוָה, אֱלֹהַי וֵאלֹהֵי אֲבוֹתַי, שֶׁתַּצִּילֵנִי הַיּוֹם וּבְכָל יוֹם וָיוֹם, מֵעַזֵּי פָנִים, וּמֵעַזּוּת פָּנִים, מֵאָדָם רָע, מִיֵּֽצֶר רָע, מֵחָבֵר רָע, מִשָּׁכֵן רָע, מִפֶּגַע רָע, מֵעַֽיִן הָרָע, וּמִלָּשׁוֹן הָרָע, מִדִּין קָשֶׁה, וּמִבַּֽעַל דִּין קָשֶׁה, בֵּין שֶׁהוּא בֶן־בְּרִית, וּבֵין שֶׁאֵינוֹ בֶן־בְּרִית:");
-		addInstructionToSiddur((isHebrew ? "יכוין לפטור בברכות אלו כל מה שילמד ביום ובלילה שאחריו עד שיישן." : "One should intend to exempt with these blessings everything they will study during the day and the following night, until they go to sleep.") + " (עוד יוסף חי וישב, טז)");
+		addInstructionToSiddur((isHebrew ? "יכוין לפטור בברכות אלו כל מה שילמד ביום ובלילה שאחריו עד שיישן." : "One should intend to exempt with these blessings everything they will study during the day and the following night, until they go to sleep.") + "\n(עוד יוסף חי וישב, טז)");
 		addToSiddur(
 			"בָּרוּךְ אַתָּה יְהֹוָה, אֱלֹהֵֽינוּ מֶֽלֶךְ הָעוֹלָם, אֲשֶׁר קִדְּשָֽׁנוּ בְּמִצְוֹתָיו וְצִוָּֽנוּ עַל דִּבְרֵי תוֹרָה: \n\n" +
 			"וְהַעֲרֵב נָא, יְהֹוָה אֱלֹהֵֽינוּ, אֶת־דִּבְרֵי תוֹרָֽתְךָֽ בְּפִינוּ וּבְפִיפִיּוֹת עַמְּךָ בֵּית יִשְׂרָאֵל, וְנִהְיֶה אֲנַחְנוּ וְצֶאֱצָאֵינוּ, וְצֶאֱצָאֵי צֶאֱצָאֵינוּ, וְצֶאֱצָאֵי עַמְּךָ בֵּית יִשְׂרָאֵל, כֻּלָּֽנוּ יוֹדְעֵי שְׁמֶֽךָ, וְלוֹמְדֵי תוֹרָֽתְךָֽ לִשְׁמָהּ. בָּרוּךְ אַתָּה יְהֹוָה, הַמְלַמֵּד תּוֹרָה לְעַמּוֹ יִשְׂרָאֵל: \n\n" +
@@ -1013,7 +1013,7 @@ public class SiddurMaker {
 				addToSiddur(lineBreak);
 				addInstructionToSiddurHighlighted(
 					(isHebrew ?
-						"ב-14 באדר, בעיר שהיא ספק מוקפת חומה, קוראים את התורה עם הברכות, ולא אומרים את הברכות ב-15. עם זאת, אלו שיש להם מנהג לומר את הברכות גם ב-15 יש להם על מה לסמוך" : "In a safek mufak choma, we read the Torah with the berachot on the 14th of Adar (Purim), and we do not say the berachot on the 15th (Shushan Purim). However, those that have a custom to say the berachot on the 15th as well have what to rely on") + " (הליכות עולם רלא)");
+						"ב-14 באדר, בעיר שהיא ספק מוקפת חומה, קוראים את התורה עם הברכות, ולא אומרים את הברכות ב-15. עם זאת, אלו שיש להם מנהג לומר את הברכות גם ב-15 יש להם על מה לסמוך" : "In a safek mufak choma, we read the Torah with the berachot on the 14th of Adar (Purim), and we do not say the berachot on the 15th (Shushan Purim). However, those that have a custom to say the berachot on the 15th as well have what to rely on") + "\n(הליכות עולם רלא)");
 				addToSiddur(lineBreak);
 			}
 			addInstructionToSiddur(isHebrew ? "כשמגיע לדוכן, מגביה את ספר התורה ומראה הכתב לקהל ואומרים" : "When it reaches the platform, raise the Torah for everyone to see and say");
@@ -1370,7 +1370,7 @@ public class SiddurMaker {
 				addInstructionToSiddurHighlighted(
 					(isHebrew ?
 						"ב-14 באדר, בעיר שהיא ספק מוקפת חומה, קוראים את המגילה עם הברכות, ולא אומרים את הברכות ב-15"
-					: "In a Safek Mukaf Choma, the Megilah with its blessings are read on the 14th of Adar; the blessings are omitted on the 15th.") + " (הליכות עולם רל)");
+					: "In a Safek Mukaf Choma, the Megilah with its blessings are read on the 14th of Adar; the blessings are omitted on the 15th.") + "\n(הליכות עולם רל)");
 				addToSiddur(lineBreak);
 			}
 			addInstructionToSiddurHighlighted(isHebrew ? "לפני קריאת המגילה הש\"ץ מברך מעומד, וגם הקהל יעמדו בשעת הברכה" : "The congregation should stand for the following blessings that are recited by the reader of the Megila.");
@@ -2124,7 +2124,7 @@ public class SiddurMaker {
 		}
 
 		addToSiddurHighlighted(
-                (isHebrew ? "כסגולה לאריכות ימים, יאמר בסיום ההלל ג' פעמים" : "As a segulah for long life, say this 3 times after Hallel") + " (חזו״ע חנוכה ש)" + "\n\n" +
+                (isHebrew ? "כסגולה לאריכות ימים, יאמר בסיום ההלל ג' פעמים" : "As a segulah for long life, say this 3 times after Hallel") + "\n(חזו״ע חנוכה ש)" + "\n\n" +
 			"וְאַבְרָהָ֣ם זָקֵ֔ן בָּ֖א בַּיָּמִ֑ים וַֽיהֹוָ֛ה בֵּרַ֥ךְ אֶת־אַבְרָהָ֖ם בַּכֹּֽל׃\n\n" +
                         "זְבַדְיָה " + (isHebrew ? "(ויכוין בשם המלאך)" : "(Have in mind)") + "\n\n" +
                         (isHebrew ? "(ואחר כך יאמר)" : "(And then say)") + "\n\n" +
@@ -3205,7 +3205,7 @@ public class SiddurMaker {
 			addTwoWordToSiddur(
 				"הָשִֽׁיבָה שֽׁוֹפְטֵֽינוּ כְּבָרִֽאשׁוֹנָה, וְיֽוֹעֲצֵֽינוּ כְּבַתְּחִלָּה, וְהָסֵר מִמֶּֽנּוּ יָגוֹן וַֽאֲנָחָה. וּמְלוֹךְ עָלֵֽינוּ מְהֵרָה אַתָּה יְהֹוָה לְבַדְּךָ, בְּחֶֽסֶד וּבְרַֽחֲמִים, בְּצֶֽדֶק וּבְמִשְׁפָּט: בָּרוּךְ אַתָּה יוּהוּווּהוּ, ");
 			addToSiddurHighlighted("הַמֶּלֶךְ הַמִּשְׁפָּט:");
-			addInstructionToSiddurHighlighted((isHebrew ? "ואם טעה ואמר \"מלך אוהב צדקה ומשפט\", (או שהוא מסופק), ואם נזכר לאחר כדי דיבור, או שנזכר בברכות לאחר-מכן, חוזר ל\"השיבה\". ואם סיים תפילתו חוזר לראש. וטוב שיעשה תנאי של נדבה" : "If you recited \"מלך אוהב צדקה ומשפט\", (or you are unsure), if you did not correct yourself in 2-3 seconds, return to \"השיבה\" as long as you have not finished the Amidah. If you finished the Amidah return to the beginning (ideally making a conditional voluntary offering i.e. תנאי של נדבה).") + " (חזון עובדיה ימים נוראים, קצג)");
+			addInstructionToSiddurHighlighted((isHebrew ? "ואם טעה ואמר \"מלך אוהב צדקה ומשפט\", (או שהוא מסופק), ואם נזכר לאחר כדי דיבור, או שנזכר בברכות לאחר-מכן, חוזר ל\"השיבה\". ואם סיים תפילתו חוזר לראש. וטוב שיעשה תנאי של נדבה" : "If you recited \"מלך אוהב צדקה ומשפט\", (or you are unsure), if you did not correct yourself in 2-3 seconds, return to \"השיבה\" as long as you have not finished the Amidah. If you finished the Amidah return to the beginning (ideally making a conditional voluntary offering i.e. תנאי של נדבה).") + "\n(חזון עובדיה ימים נוראים, קצג)");
 		} else {
 			addTwoWordToSiddur(
 				"הָשִֽׁיבָה שֽׁוֹפְטֵֽינוּ כְּבָרִֽאשׁוֹנָה, וְיֽוֹעֲצֵֽינוּ כְּבַתְּחִלָּה, וְהָסֵר מִמֶּֽנּוּ יָגוֹן וַֽאֲנָחָה. וּמְלוֹךְ עָלֵֽינוּ מְהֵרָה אַתָּה יְהֹוָה לְבַדְּךָ, בְּחֶֽסֶד וּבְרַֽחֲמִים, בְּצֶֽדֶק וּבְמִשְׁפָּט: בָּרוּךְ אַתָּה יוּהוּווּהוּ, מֶֽלֶךְ אוֹהֵב צְדָקָה וּמִשְׁפָּט:");
@@ -3279,7 +3279,7 @@ public class SiddurMaker {
 
 		if (jewishDateInfo.getJewishCalendar().isChanukah() || jewishDateInfo.getJewishCalendar().isPurim()) {
 			if (jewishDateInfo.getJewishCalendar().getIsSafekMukafChoma()) {
-				addToSiddurHighlighted((isHebrew ? "בספק מוקפת חומה, עדיף שלא לומר ועל הניסים ב-15" : "In a safek mukaf choma, it is better not to say \"Al Hanisim\" on the 15th") + " (הליכות עולם רלב)");
+				addToSiddurHighlighted((isHebrew ? "בספק מוקפת חומה, עדיף שלא לומר ועל הניסים ב-15" : "In a safek mukaf choma, it is better not to say \"Al Hanisim\" on the 15th") + "\n(הליכות עולם רלב)");
 			}
 			addTwoWordToSiddurHighlighted("וְעַל הַנִּסִּים וְעַל הַפֻּרְקָן וְעַל הַגְּבוּרוֹת וְעַל הַתְּשׁוּעוֹת וְעַל הַנִּפְלָאוֹת וְעַל הַנֶּחָמוֹת שֶׁעָשִֽׂיתָ לַאֲבוֹתֵֽינוּ בַּיָּמִים הָהֵם בַּזְּמַן הַזֶּה:");
 
@@ -4040,7 +4040,7 @@ public class SiddurMaker {
 				"(יִבָּקַע אוֹרִי יָהּ כַּשַּׁחַר. עַל רְשָׁעִים צוּר אַפּוֹ יִחַר. וּבְעַמּוֹ יִבְחַר. הַבּוֹחֵר בִּירוּשָׁלַיִם: (וּבְעַמּוֹ יִבְחַר. הַבּוֹחֵר בִּירוּשָׁלַיִם))";
 
 		if (jewishDateInfo.getJewishCalendar().isRoshChodesh()) {
-			addInstructionToSiddur((isHebrew ? "בליל ראש חודש יש שנהגו לומר קודם ערבית מזמור \"ברכי נפשי\", ויש לזה יסוד בזוהר הקדוש.\nוהנוהגים כן, טוב שיקדימו לאומרו בבין השמשות של ליל ראש חודש." : "On the night of Rosh Chodesh, some have the custom to say \"Barekhi Nafshi\" before Arvit. Those that have the custom to say it, should ideally say it in the time of twilight before the night of Rosh Chodesh.") + " (חזון עובדיה חנוכה רנח)");
+			addInstructionToSiddur((isHebrew ? "בליל ראש חודש יש שנהגו לומר קודם ערבית מזמור \"ברכי נפשי\", ויש לזה יסוד בזוהר הקדוש.\nוהנוהגים כן, טוב שיקדימו לאומרו בבין השמשות של ליל ראש חודש." : "On the night of Rosh Chodesh, some have the custom to say \"Barekhi Nafshi\" before Arvit. Those that have the custom to say it, should ideally say it in the time of twilight before the night of Rosh Chodesh.") + "\n(חזון עובדיה חנוכה רנח)");
 			addTwoWordToSiddur(getTehilimChapterTextByIndex(104));
 		} else if (jewishDateInfo.getJewishCalendar().isPurim()) {
 			addOneWordToSiddur(getTehilimChapterTextByIndex(22));
@@ -4073,11 +4073,11 @@ public class SiddurMaker {
 
 		addTwoWordToSiddur("וְה֤וּא רַח֨וּם ׀ יְכַפֵּ֥ר עָוֺן֮ וְֽלֹא־יַֽ֫שְׁחִ֥ית וְ֭הִרְבָּה לְהָשִׁ֣יב אַפּ֑וֹ וְלֹא־יָ֝עִ֗יר כׇּל־חֲמָתֽוֹ׃ יְהֹוָ֥ה הוֹשִׁ֑יעָה הַ֝מֶּ֗לֶךְ יַעֲנֵ֥נוּ בְיוֹם־קׇרְאֵֽנוּ:");
 		if (jewishDateInfo.getJewishCalendar().getDayOfWeek() == Calendar.SUNDAY) {
-			addMinyanInstructionToSiddur((isHebrew ? "המאריך במוצ\"ש באמירת \"ברוך ה' המברך\", זוכה להצלחה, וניצול מהיזק." : "One who lengthens the line, \"ברוך ה' המברך\" on Motzaeh Shabbat, merits success and will be saved from harm.") + " (חזון עובדיה שבת ב, שעט)");
+			addMinyanInstructionToSiddur((isHebrew ? "המאריך במוצ\"ש באמירת \"ברוך ה' המברך\", זוכה להצלחה, וניצול מהיזק." : "One who lengthens the line, \"ברוך ה' המברך\" on Motzaeh Shabbat, merits success and will be saved from harm.") + "\n(חזון עובדיה שבת ב, שעט)");
 		}
 		addBarchu(true);
 
-		addMinyanInstructionToSiddur((isHebrew ? "כיון שענה \"ברוך ה' המברך\", איו להפסיק בדיבור, אף לא לאמירת \"והוא רחום\"" : "Once a person answers \"ברוך ה' המברך\", they should not interrupt [in speech] even to say \"והוא רחום\"") + " (יביע אומר ב, ה)");
+		addMinyanInstructionToSiddur((isHebrew ? "כיון שענה \"ברוך ה' המברך\", אין להפסיק בדיבור, אף לא לאמירת \"והוא רחום\"" : "Once a person answers \"ברוך ה' המברך\", they should not interrupt [in speech] even to say \"והוא רחום\"") + "\n(יביע אומר ב, ה)");
 
 		{int from = siddur.size();
 		addToSiddur(
@@ -4130,7 +4130,7 @@ public class SiddurMaker {
 		if (purim) {
 			addCategoryToSiddur("קריאת המגילה");
 			if (jewishDateInfo.getJewishCalendar().getIsSafekMukafChoma()) {
-				addToSiddurHighlighted((isHebrew ? "ב-14 באדר, בעיר שהיא ספק מוקפת חומה, קוראים את המגילה עם הברכות, ולא אומרים את הברכות ב-15" : "On the 14th of Adar, in a safek mufak choma, we read the megilah with the berachot, and we do not say the berachot on the 15th") + " (הליכות עולם רל)");
+				addToSiddurHighlighted((isHebrew ? "ב-14 באדר, בעיר שהיא ספק מוקפת חומה, קוראים את המגילה עם הברכות, ולא אומרים את הברכות ב-15" : "On the 14th of Adar, in a safek mufak choma, we read the megilah with the berachot, and we do not say the berachot on the 15th") + "\n(הליכות עולם רל)");
 			}
 			if (jewishDateInfo.getJewishCalendar().getDayOfWeek() == Calendar.SUNDAY) {
 				addToSiddurHighlighted((isHebrew ? "אנחנו מברכים על האש לפני קריאת המגילה" : "We say the beracha on fire before the Megilah is read") + "\n" + "(חזון עובדיה פורים קו)" + "\n\n" +
@@ -4360,7 +4360,7 @@ public class SiddurMaker {
 
 		if (jewishDateInfo.getJewishCalendar().isChanukah() || jewishDateInfo.getJewishCalendar().isPurim()) {
 			if (jewishDateInfo.getJewishCalendar().getIsSafekMukafChoma()) {
-				addToSiddurHighlighted((isHebrew ? "בספק מוקפת חומה, עדיף שלא לומר ועל הניסים ב-15." : "In a safek mukaf choma, it is better not to say \"Al Hanisim\" on the 15th.") + " (הליכות עולם רלב)");
+				addToSiddurHighlighted((isHebrew ? "בספק מוקפת חומה, עדיף שלא לומר ועל הניסים ב-15." : "In a safek mukaf choma, it is better not to say \"Al Hanisim\" on the 15th.") + "\n(הליכות עולם רלב)");
 			}
 			addTwoWordToSiddurHighlighted("וְעַל הַנִּסִּים וְעַל הַפֻּרְקָן וְעַל הַגְּבוּרוֹת וְעַל הַתְּשׁוּעוֹת וְעַל הַנִּפְלָאוֹת וְעַל הַנֶּחָמוֹת שֶׁעָשִֽׂיתָ לַאֲבוֹתֵֽינוּ בַּיָּמִים הָהֵם בַּזְּמַן הַזֶּה:");
 		}
@@ -4617,7 +4617,7 @@ public class SiddurMaker {
 		siddur = new ArrayList<>();
 
 		addInfoToSiddur(isHebrew ? "היוצא לדרך, " : "Someone who travels ",
-                (isHebrew ? "ושוהה בנסיעתו מחוץ לעיר לפחות מהלך שיעור פרסה (72 דקות) אומר תפלת הדרך עם הזכרת שם השם, פחות מזה, בלי שם השם. ברכה זו מברך לאחר שיצא מהעיר." : "outside the city for at least 72 minutes says this prayer with Hashem's name. It should be said without Hashem's name otherwise. It should ideally be said after you leave the city.") + " (ילקוט יוסף תפילה ב סימן קי)");
+                (isHebrew ? "ושוהה בנסיעתו מחוץ לעיר לפחות מהלך שיעור פרסה (72 דקות) אומר תפלת הדרך עם הזכרת שם השם, פחות מזה, בלי שם השם. ברכה זו מברך לאחר שיצא מהעיר." : "outside the city for at least 72 minutes says this prayer with Hashem's name. It should be said without Hashem's name otherwise. It should ideally be said after you leave the city.") + "\n(ילקוט יוסף תפילה ב סימן קי)");
 
 		addToSiddur(
 			"יְהִי רָצוֹן מִלְּפָנֶֽיךָ יְהֹוָה אֱלֹהֵֽינוּ וֵאלֹהֵי אֲבוֹתֵֽינוּ, שֶׁתּוֹלִיכֵֽנוּ לְשָׁלוֹם, וְתַצְעִידֵֽנוּ לְשָׁלוֹם, וְתִסְמְכֵֽנוּ לְשָׁלוֹם,\n\n(אם חוזר בו ביום מוסיף:\nוְתַחֲזִירֵֽנוּ לְשָׁלוֹם),\n\nוְתַצִּילֵֽנוּ מִכַּף כָּל־אוֹיֵב וְאוֹרֵב בַּדֶּֽרֶךְ, וְתִשְׁלַח בְּרָכָה בְּמַעֲשֵׂה יָדֵֽינוּ, וְתִתְּנֵֽנוּ לְחֵן וּלְחֶֽסֶד וּלְרַחֲמִים בְּעֵינֶֽיךָ וּבְעֵינֵי כָל־רוֹאֵֽינוּ. בָּרוּךְ (אַתָּה יְהֹוָה) שׁוֹמֵֽעַ תְּפִלָּה:".replace(isHebrew ? "@" : "אם חוזר בו ביום מוסיף", "if returning on the same day"));
@@ -4641,7 +4641,7 @@ public class SiddurMaker {
 			"צוּרִי בָּעוֹלָם הַזֶּה וְגוֹאֲלִי לָעוֹלָם הַבָּא. וְכׇל־קַרְנֵ֣י רְשָׁעִ֣ים אֲגַדֵּ֑עַ תְּ֝רוֹמַ֗מְנָה קַֽרְנ֥וֹת צַדִּֽיק׃");
 		addOneWordToSiddur(
 			"הַ֥לְלוּיָ֨הּ ׀ הַֽלְל֣וּ אֶת־יְ֭הֹוָה מִן־הַשָּׁמַ֑יִם הַֽ֝לְל֗וּהוּ בַּמְּרוֹמִֽים׃ הַֽלְל֥וּהוּ כׇל־מַלְאָכָ֑יו הַ֝לְל֗וּהוּ כׇּל־צְבָאָֽו׃ הַֽ֭לְלוּהוּ שֶׁ֣מֶשׁ וְיָרֵ֑חַ הַֽ֝לְל֗וּהוּ כׇּל־כּ֥וֹכְבֵי אֽוֹר׃ הַֽ֭לְלוּהוּ שְׁמֵ֣י הַשָּׁמָ֑יִם וְ֝הַמַּ֗יִם אֲשֶׁ֤ר ׀ מֵעַ֬ל הַשָּׁמָֽיִם׃ יְֽ֭הַלְלוּ אֶת־שֵׁ֣ם יְהֹוָ֑ה כִּ֤י ה֖וּא צִוָּ֣ה וְנִבְרָֽאוּ׃ וַיַּעֲמִידֵ֣ם לָעַ֣ד לְעוֹלָ֑ם חׇק־נָ֝תַ֗ן וְלֹ֣א יַעֲבֽוֹר׃");
-		addInstructionToSiddur((isHebrew ? "אחר שיאמר \"כי אראה שמיך מעשה אצבעותיך\" יסתכל בלבנה וברך מיד, אבל כשיתחיל לברך לא יראה בה עוד כלל" : "After you say the next line, look at the moon for a brief moment, immediately say the beracha, and then don't look at it anymore.") + " (חזון עובדיה חנוכה שכט)");
+		addInstructionToSiddur((isHebrew ? "אחר שיאמר \"כי אראה שמיך מעשה אצבעותיך\" יסתכל בלבנה וברך מיד, אבל כשיתחיל לברך לא יראה בה עוד כלל" : "After you say the next line, look at the moon for a brief moment, immediately say the beracha, and then don't look at it anymore.") + "\n(חזון עובדיה חנוכה שכט)");
 		addToSiddur("כִּֽי־אֶרְאֶ֣ה שָׁ֭מֶיךָ מַעֲשֵׂ֣ה אֶצְבְּעֹתֶ֑יךָ יָרֵ֥חַ וְ֝כוֹכָבִ֗ים אֲשֶׁ֣ר כּוֹנָֽנְתָּה׃ יְהֹוָ֥ה אֲדֹנֵ֑ינוּ מָה־אַדִּ֥יר שִׁ֝מְךָ֗ בְּכׇל־הָאָֽרֶץ׃ \n\n" +
 			"בָּרוּךְ אַתָּה יְהֹוָה, אֱלֹהֵינוּ מֶלֶךְ הָעוֹלָם, אֲשֶׁר בְּמַאֲמָרוֹ בָּרָא שְׁחָקִים וּבְרוּחַ פִּיו כָּל צְבָאָם, חֹק וּזְמַן נָתַן לָהֶם שֶׁלֹּא יְשַׁנוּ אֶת תַּפְקִידָם, שָׂשִׂים וּשְׂמֵחִים לַעֲשׂוֹת רְצוֹן קוֹנֵיהֶם, פּוֹעֵל אֱמֶת שֶׁפְּעֻלָּתוֹ אֱמֶת, וְלַלְּבָנָה אָמַר שֶׁתִּתְחַדֵּשׁ, עֲטֶרֶת תִּפְאֶרֶת לַעֲמוּסֵי בָטֶן, שֶׁגַּם הֵם עֲתִידִים לְהִתְחַדֵּשׁ כְּמוֹתָהּ וּלְפָאֵר לְיוֹצְרָם עַל שֵׁם כְּבוֹד מַלְכוּתוֹ. בָּרוּךְ אַתָּה יְהֹוָה, מְחַדֵּשׁ חֳדָשִׁים: \n\n" +
 			"סִימָן טוֹב תְּהִי לָנוּ וּלְכָל יִשְׂרָאֵל: \n" +
@@ -4757,7 +4757,7 @@ public class SiddurMaker {
 			addToSiddurHighlighted("עַד אָנָה בִּכְיָה בְּצִיּוֹן וּמִסְפֵּד בִּירוּשָׁלָיִם:");
 		}
 		addToSiddur("תָּקוּם תְּרַחֵם צִיּוֹן, תִּבְנֶה חוֹמוֹת יְרוּשָׁלָיִם:");
-		addInstructionToSiddur((isHebrew ? "מנהג לומר אחר סיום תיקון לאה מלך רחמן וכו' ומזמור בשוב וכו' כדי לפסוק בנחמה" : "The custom is to conclude Tikkun Leah with these verses of consolation") + " (בא\"ח וישלח הי\"ב)");
+		addInstructionToSiddur((isHebrew ? "מנהג לומר אחר סיום תיקון לאה מלך רחמן וכו' ומזמור בשוב וכו' כדי לפסוק בנחמה" : "The custom is to conclude Tikkun Leah with these verses of consolation") + "\n(בא\"ח וישלח הי\"ב)");
 		addToSiddur(
 			"אֱלֹהֵינוּ וֵאלֹהֵי אֲבוֹתֵינוּ, מֶלֶךְ רַחֲמָן רַחֵם עָלֵינוּ, טוֹב וּמֵטִיב הִדָּרֶשׁ לָנוּ, שׁוּבָה עָלֵינוּ בַּהֲמוֹן רַחֲמֶיךָ, בִּגְלַל אָבוֹת שֶׁעָשׂוּ רְצוֹנֶךָ, בְּנֵה בֵיתְךָ כְּבַתְּחִלָּה, כּוֹנֵן בֵּית מִקְדָּשְׁךָ עַל מְכוֹנוֹ, הַרְאֵנוּ בְּבִנְיָנוֹ, שַׂמְּחֵנוּ בְּתִקּוּנוֹ, וְהָשֵׁב שְׁכִינָתְךָ לְתוֹכוֹ, וְהָשֵׁב כֹּהֲנִים לַעֲבוֹדָתָם, וּלְוִיִּים לְדוּכָנָם, לְשִׁירָם וּלְזִמְרָם, וְהָשֵׁב יִשְׂרָאֵל לִנְוֵיהֶם. וְשָׁם נַעֲלֶה וְנֵרָאֶה וְנִשְׁתַּחֲוֶה לְפָנֶיךָ: יְהִי רָצוֹן מִלְּפָנֶיךָ יְהֹוָה אֱלֹהֵינוּ וֵאלֹהֵי אֲבֹתֵינוּ, שֶׁתַּעֲלֵנוּ בְּשִׂמְחָה לְאַרְצֵנוּ, וְתִטָּעֵנוּ בִּגְבוּלֵנוּ, וְשָׁם נַעֲשֶׂה לְפָנֶיךָ אֶת קָרְבְּנוֹת חֹבֹתֵינוּ, תְּמִידִים כְּסִדְרָם וּמוּסָפִים כְּהִלְכָתָם:");
 		addTwoWordToSiddur(getTehilimChapterTextByIndex(126));
@@ -4772,7 +4772,7 @@ public class SiddurMaker {
 		addTwoWordToSiddur(
 			"וְעַתָּ֥ה יְהֹוָ֖ה אָבִ֣ינוּ אָ֑תָּה אֲנַ֤חְנוּ הַחֹ֙מֶר֙ וְאַתָּ֣ה יֹצְרֵ֔נוּ וּמַעֲשֵׂ֥ה יָדְךָ֖ כֻּלָּֽנוּ׃ אַל־תִּקְצֹ֤ף יְהֹוָה֙ עַד־מְאֹ֔ד וְאַל־לָעַ֖ד תִּזְכֹּ֣ר עָוֺ֑ן הֵ֥ן הַבֶּט־נָ֖א עַמְּךָ֥ כֻלָּֽנוּ׃ עָרֵ֥י קׇדְשְׁךָ֖ הָי֣וּ מִדְבָּ֑ר צִיּוֹן֙ מִדְבָּ֣ר הָיָ֔תָה יְרוּשָׁלַ֖‍ִם שְׁמָמָֽה׃ בֵּ֧ית קׇדְשֵׁ֣נוּ וְתִפְאַרְתֵּ֗נוּ אֲשֶׁ֤ר הִֽלְל֙וּךָ֙ אֲבֹתֵ֔ינוּ הָיָ֖ה לִשְׂרֵ֣פַת אֵ֑שׁ וְכׇל־מַחֲמַדֵּ֖ינוּ הָיָ֥ה לְחׇרְבָּֽה׃ הַעַל־אֵ֥לֶּה תִתְאַפַּ֖ק יְהֹוָ֑ה תֶּחֱשֶׁ֥ה וּתְעַנֵּ֖נוּ עַד־מְאֹֽד׃");
 		if (isForDay) {
-			addInstructionToSiddur((isHebrew ? "בסוף פסוקי הקינות יאמר" : "Some add") + " (מורה באצבע מ״ה)");
+			addInstructionToSiddur((isHebrew ? "בסוף פסוקי הקינות יאמר" : "Some add") + "\n(מורה באצבע מ״ה)");
 			addToSiddur("אוֹי לִי עַל גָּלוּת הַשְּׁכִינָה, אוֹי לִי עַל חֻרְבַּן בֵּית הַמִּקְדָּשׁ, אוֹי לִי עַל שְׂרֵיפַת הַתּוֹרָה, אוֹי לִי עַל הַרִיגַת הַצַּדִּיקִים, אוֹי לִי עַל חִלוּל שְׁמוֹ הַגָּדוֹל וְתוֹרָתוֹ הַקְּדוֹשָׁה, אוֹי לִי עַל כִּי גָבַר אוֹיֵב, אוֹי לִי עַל צַֽעַר כָּל־הָעוֹלָמוֹת, אוֹי לִי עַל צַֽעַר הָאָבוֹת הַקְּדוֹשִׁים וְהָאִמָּהוֹת הַקְּדוֹשׁוֹת, אוֹי לִי עַל צַֽעַר הַנְּבִיאִים וְהַחֲסִידִים וְהַצַּדִּיקִים אֲשֶׁר בְּגַן עֵֽדֶן, אוֹי לִי עַל צַעֲרוֹ שֶׁל מָשִֽׁיחַ. עֲוֹנוֹתֵֽינוּ הִטּוּ אֵֽלֶּה וּפְשָׁעֵֽינוּ הֶאֱרִֽיכוּ קִצֵּֽנוּ, וְחַטֹּאתֵֽינוּ מָֽנְעֽוּ הַטּוֹב מִמֶּֽנּוּ, אוֹי לָהֶם לַבָּנִים שֶׁגָּלוּ מֵעַל שֻׁלְחַן אֲבִיהֶם זֶה כַּמָּה אֽוֹרֶךְ יָמִים וְשָׁנִים רַבִּים וְרָעִים, כָּל־דּוֹר שֶׁלֹּא נִבְנָה בֵּית הַמִּקְדָּשׁ בְּיָמָיו כְּאִלּוּ נֶחֱרַב בְּיָמָיו:");
 			addInstructionToSiddur(isHebrew ? "יקום ויתנער ממקומו, ויאמר" : "Stand up and say");
 			addToSiddur(
