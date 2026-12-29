@@ -93,6 +93,11 @@ class PathAir(val path: List<PathProfile>, override val key: String? = null, val
 /** The actual air at sunrise / sunset for a date; null = no data for that event (the next provider or the default model). */
 fun interface AtmosphereProvider {
     fun airFor(date: LocalDate, event: SolarEvent, geo: GeoLocation): AtmosphereSpec?
+    /**
+     * The place's average air (its monthly averages), which stands in for a forecast that gives no visible sunrise; null: none, and
+     * standard air does.
+     */
+    val monthly: AtmosphereProvider? get() = null
 }
 
 /** A provider built from monthly normals (chainProviders checks the other sources' air against it). */
@@ -113,11 +118,8 @@ internal fun airKey(spec: AtmosphereSpec?): String = when (spec) {
  */
 class NearFloor(val m: Double, val floorM: Double)
 
-/**
- * The previous ridge's correction to the one-curvature estimate (traced minus estimate, degrees), written back by
- * [Refraction.terrainElevation]; null before any. One per run of ridges traced in order, never shared between threads.
- */
-class RidgeHint { var corr: Double? = null }
+/** A ray took more than [Refraction.RAY_MOST_STEPS]. That says nothing about where it leads, unlike NaN: it leads nowhere. */
+class RayWorkException(mostSteps: Int) : RuntimeException("a ray took more than $mostSteps steps")
 
 /**
  * N - 1 and dN/dz at height z, written to out[0] and out[1]. A fun interface rather than a Kotlin function type, which on the
@@ -132,6 +134,8 @@ interface Medium {
     fun dndh(h: Double): Double
     /** Total refraction (degrees) of the ray leaving ho at apparent altitude aDeg; NaN if it meets the surface. */
     fun refraction(ho: Double, aDeg: Double, R: Double, floorM: Double = 0.0, near: NearFloor? = null): Double
+    /** [refraction], traced to BOUND_RAY_TOLERANCE in path media. */
+    fun boundRefraction(ho: Double, aDeg: Double, R: Double, floorM: Double): Double = refraction(ho, aDeg, R, floorM)
     /** Apparent altitude (degrees, <= 0) of the lowest direction the Sun can be seen in. */
     fun seaHorizon(ho: Double, R: Double, floorM: Double = 0.0, near: NearFloor? = null): Double
     /** Path media only: the ray's height at ground distance distM (see terrainElevation); null for 1D air. */
@@ -490,19 +494,14 @@ object Refraction {
      * Apparent elevation (degrees) of a terrain point: the ray from the observer that reaches it, traced through the air
      * (path media) or the one-curvature estimate (1D air). See the website file for the image search's choices.
      *
-     * [near]: the surface near the eye (see [NearFloor]). [hint]: the previous ridge's correction to the one-curvature estimate
-     * (traced minus estimate, degrees). Where it is within 0.05 deg (a choice: neighbouring azimuths see much the same air, and
-     * a bigger one may be another image) the search starts there, which often lands within the 1 cm the secant stops at on the
-     * first ray; this ridge's correction is written back.
+     * [near]: the surface near the eye (see [NearFloor]).
      */
     @JvmStatic
     fun terrainElevation(atm: Medium, ho: Double, targetM: Double, distM: Double, R: Double, floorM: Double = 0.0, images: ImageSearch = ImageSearch.OFF,
-                         near: NearFloor? = null, hint: RidgeHint? = null): Double {
+                         near: NearFloor? = null): Double {
         val geo = geometricElevation(ho, targetM, distM, R)
         val chord = hypot(distM, (R + targetM) * cos(distM / R) - (R + ho))
-        val est0 = geo + terrestrialRefraction(atm, ho, targetM, chord)
-        val hc = hint?.corr
-        val est = if (hc != null && kotlin.math.abs(hc) <= 0.05) est0 + hc else est0
+        val est = geo + terrestrialRefraction(atm, ho, targetM, chord)
         if (!atm.hasHeightAt) return est
         val f = { a: Double -> atm.heightAt(ho, a, R, distM, floorM, near)!! - targetM }
         val slope = distM * DEG
@@ -515,7 +514,6 @@ object Refraction {
             }
         }
         val first = firstSolution(f, est, slope)
-        if (hint != null) hint.corr = first - est0
         if (images != ImageSearch.AUTO) return first
         val top = atm.trapLimit(ho, first, R) ?: return first
         return scanBetween(f, first, top)
@@ -704,6 +702,8 @@ object Refraction {
     internal class ColumnPieces(
         val z: DoubleArray, val T: DoubleArray, val lp: DoubleArray, val dT: DoubleArray, val dlp: DoubleArray,
         val le: DoubleArray?, val dle: DoubleArray?, val below: Atmosphere, val above: Atmosphere,
+        /** what sets the air above the highest level, exactly (its key is rounded) */
+        val aboveKey: List<Double>,
     )
 
     /**
@@ -736,8 +736,39 @@ object Refraction {
      * and other hard air, 1e-12 gave each the same as 1e-13 (measured on the website).
      */
     private const val RAY_TOLERANCE = 1e-12
+    /**
+     * RAY_TOLERANCE for the rays that only bound what a vantage point can see (thrFloor), let down past the surface: under half the
+     * steps. They led up to 1.1e-3 deg from where RAY_TOLERANCE's did (measured on the website), a ninth of the THRESHOLD_SLACK_DEG
+     * those bounds are lowered by. Not for rays that come near the surface.
+     */
+    private const val BOUND_RAY_TOLERANCE = 1e-9
     /** How far (m) a ray held in a duct is followed: about 40 % of the way round the Earth (a choice) */
     private const val RAY_REACH_M = 1.6e7
+    /**
+     * How near level (rad) a ray that meets a forecast level counts as running along it, where the air on both sides turns it back to
+     * the level: a seventh of the 7e-7 rad that 0.01 s of sunrise is. Stepped across the level instead, it takes the more steps the
+     * nearer it is, without end at the level itself.
+     */
+    private const val ALONG_LEVEL_RAD = 1e-7
+    /** The least stretch (m) a ray is carried along a level at once; a shorter one is stepped (a choice: it only has to get on) */
+    private const val ALONG_LEVEL_MIN_M = 1.0
+    /** The most steps tried for one ray: five times the most any took on the website, a few seconds (a choice) */
+    internal const val RAY_MOST_STEPS = 3_000_000
+    /** The most steps of a ray now (tests set fewer). */
+    @Volatile internal var mostRaySteps = RAY_MOST_STEPS
+    /**
+     * The rest of a ray's way, once it climbs past the last column and above the forecast (skyBend), is looked up between rays this far
+     * apart in elevation (deg), by the polynomial through SKY_POINTS of them.
+     */
+    private const val SKY_STEP_DEG = 0.1
+    private const val SKY_POINTS = 8
+    /** How many airs, radii and heights skyBend's rays are kept for (a choice; each holds some tens of numbers) */
+    private const val SKY_RAYS_KEPT = 64
+    /**
+     * skyBend's rays by the air above the forecast, radius and height, then by their place in steps of SKY_STEP_DEG. The sunrise rule
+     * asks for a dozen airs that mostly differ below their top level only, on every core.
+     */
+    private val skyRays = ROYSPACalculator.lru<List<Double>, java.util.concurrent.ConcurrentHashMap<Int, Double>>(SKY_RAYS_KEPT)
 
     /**
      * Traces rays through columns of air at distances ds (m, ascending) in the vertical plane: height z and elevation b against the
@@ -782,6 +813,8 @@ object Refraction {
         /** the least height in that step, and the middle of the step (m): the surface under it is the same all along */
         var low = 0.0; private set
         var lowM = 0.0; private set
+        /** whether that step ended on a border of the air's pieces */
+        var atBorder = false; private set
 
         /** the cell the ray is in, the column before it, and the piece of the cell */
         private var cell = cellAfter(if (cols.size == 1 || ds[0] <= 0) 0 else -1)
@@ -795,6 +828,10 @@ object Refraction {
         /** the next step's length, and whether the slopes at its start are yet to be worked out */
         private var h = 0.0
         private var fresh = true
+        private var tolerance = RAY_TOLERANCE
+        /** the steps tried since [aim], and the most that may be */
+        private var tried = 0
+        private var most = RAY_MOST_STEPS
         /** the ray's end (rad), and the distances (rad) on the way where a step ends, with the next one's place */
         private var end = 0.0
         private var stops = DoubleArray(0)
@@ -866,7 +903,8 @@ object Refraction {
         }
 
         /** A ray from height ho at aDeg above level, over an Earth of radius earthM, as far as distM */
-        fun aim(ho: Double, aDeg: Double, earthM: Double, distM: Double, near: NearFloor?) {
+        fun aim(ho: Double, aDeg: Double, earthM: Double, distM: Double, near: NearFloor?, tol: Double = RAY_TOLERANCE) {
+            tolerance = tol; tried = 0; most = mostRaySteps
             R = earthM; th = 0.0; z = ho; eye = ho; b = aDeg * DEG; at = 0
             end = min(distM, RAY_REACH_M) / R
             stops = if (near == null) DoubleArray(marks.size) { marks[it] / R }
@@ -875,20 +913,50 @@ object Refraction {
             h = 1.0                                                    // (a radian: the error estimate brings it down)
         }
 
-        /** One step, as far as the first border it meets. False once the ray is at its end. */
+        /**
+         * How far (rad) a level ray at the border above piece [lower] is held to it, up to [limit]: while it climbs in the air below and
+         * falls in the air above. Between columns both slopes change evenly with the distance. th: not at all.
+         */
+        private fun heldUntil(lower: Int, limit: Double): Double {
+            val own = piece
+            /** the slope of a level ray's elevation in a piece */
+            fun slope(p: Int, t: Double): Double { piece = p; slopes(t, z, 0.0); return db }
+            try {
+                val below = slope(lower, th)
+                val above = slope(lower + 1, th)
+                if (!(below > 0 && above < 0)) return th
+                val belowEnd = slope(lower, limit)
+                val aboveEnd = slope(lower + 1, limit)
+                val share = min(1.0, min(if (belowEnd > 0) 1.0 else below / (below - belowEnd), if (aboveEnd < 0) 1.0 else above / (above - aboveEnd)))
+                return if (share == 1.0) limit else th + (limit - th) * share
+            } finally { piece = own }
+        }
+
+        /** One step, as far as the first border it meets, or along the border that holds it. False once the ray is at its end. */
         fun step(): Boolean {
+            atBorder = false
             while (at < stops.size && stops[at] <= th) at++
             while (cell.end / R <= th) enter(j + 1)
             val zs = cell.zs
             val limit = min(min(end, cell.end / R), if (at < stops.size) stops[at] else Double.POSITIVE_INFINITY)
             val floor = if (piece > 0) zs[piece - 1] else Double.NEGATIVE_INFINITY
             val roof = if (piece < zs.size) zs[piece] else Double.POSITIVE_INFINITY
+            if (kotlin.math.abs(b) <= ALONG_LEVEL_RAD && (z == roof || z == floor)) {
+                val to = heldUntil(if (z == roof) piece else piece - 1, limit)
+                if (R * (to - th) > ALONG_LEVEL_MIN_M) {
+                    low = z; height = z; lowM = R * (th + to) / 2
+                    th = to; b = 0.0; angle = 0.0; fresh = true
+                    distanceM = if (to == cell.end / R) cell.end else R * to
+                    return to < end
+                }
+            }
             if (fresh) { slopes(th, z, b); z1st = dz; b1st = db; fresh = false }
             val p1 = z1st; val q1 = b1st
             var H: Double; var z1: Double; var b1: Double; var next: Double; var whole: Boolean
             var p3: Double; var p4: Double; var p5: Double; var p6: Double; var p7: Double
             var q3: Double; var q4: Double; var q5: Double; var q6: Double; var q7: Double
             while (true) {
+                if (++tried > most) throw RayWorkException(most)
                 whole = th + h >= limit
                 H = if (whole) limit - th else h
                 slopes(th + H / 5, z + H / 5 * p1, b + H / 5 * q1)
@@ -911,7 +979,7 @@ object Refraction {
                 val offZ = H * (71.0 / 57600 * p1 - 71.0 / 16695 * p3 + 71.0 / 1920 * p4 - 17253.0 / 339200 * p5 + 22.0 / 525 * p6 - 1.0 / 40 * p7)
                 val offB = H * (71.0 / 57600 * q1 - 71.0 / 16695 * q3 + 71.0 / 1920 * q4 - 17253.0 / 339200 * q5 + 22.0 / 525 * q6 - 1.0 / 40 * q7)
                 // (an error in height moves the ray sideways by its cosine's share, seen from as far as the ray has come)
-                val err = max(kotlin.math.abs(offB), kotlin.math.abs(offZ * cos(b)) / hypot(R * (th + H), z1 - eye)) / RAY_TOLERANCE
+                val err = max(kotlin.math.abs(offB), kotlin.math.abs(offZ * cos(b)) / hypot(R * (th + H), z1 - eye)) / tolerance
                 // (no number: far too long a step)
                 next = if (err >= 0) H * min(5.0, max(0.2, 0.9 * err.pow(-0.2))) else H * 0.2
                 if (err <= 1) break
@@ -934,7 +1002,7 @@ object Refraction {
                 if (!to.isNaN()) {
                     lowM = R * (th + H * x / 2)
                     b = value(pb, x); th += H * x; z = to; piece += if (to == roof) 1 else -1; h = next; fresh = true
-                    low = min(low, z); height = z; angle = b; distanceM = R * th
+                    low = min(low, z); height = z; angle = b; distanceM = R * th; atBorder = true
                     return true
                 }
             }
@@ -1000,7 +1068,7 @@ object Refraction {
         fun at(of: (Pt) -> Double) = DoubleArray(pts.size) { of(pts[it]) }
         // moist: ln e linear in height between levels
         val pieces = ColumnPieces(zs, at { it.T }, at { it.lp }, slope { it.T }, slope { it.lp },
-            if (vap != null) at { it.le } else null, if (vap != null) slope { it.le } else null, below, above)
+            if (vap != null) at { it.le } else null, if (vap != null) slope { it.le } else null, below, above, listOf(top.T, top.lp, top.z, eOf(top), latitudeDeg))
         /** the piece the last height was in (the next is mostly in the same); used under the medium's lock, as the table's scratch */
         var layer = 0
         val exact = ColumnFn { z, out ->
@@ -1047,6 +1115,8 @@ object Refraction {
         private val rays = RayTracer(tabs.map { it.pieces }, ds, if (anyWater) DoubleArray(ds.size - 1) { (ds[it + 1] + ds[it]) / 2 } else DoubleArray(0))
         private val warmWater = surfaceLayer && sorted.any { p -> p.water && (p.skinC?.isFinite() ?: false) && p.levels.isNotEmpty() && p.skinC!! > p.levels[0].t }
         private val dLast = if (tabs.size == 1) Double.NEGATIVE_INFINITY else ds[ds.size - 1]
+        /** the air past the last column alone: made when a ray first needs it */
+        private val sky by lazy { RayTracer(listOf(tabs[tabs.size - 1].pieces), doubleArrayOf(0.0), DoubleArray(0)) }
         private val climbSafeFrom = HashMap<Double, Double>()
         private val grids = HashMap<Double, Pair<DoubleArray, List<DoubleArray>>>()
 
@@ -1096,30 +1166,79 @@ object Refraction {
         }
 
         /**
+         * How much (rad) the direction of a ray still turns, against the ground's own turning, from height z up out of the air, where it
+         * climbs at elevation b (rad). Past the last column and above its levels the air changes only with height, so this depends on z
+         * and b alone, and smoothly on b: rays are traced at a few elevations, and the others lie between them. NaN: too near level or
+         * straight up for that (trace it).
+         */
+        private fun skyBend(z: Double, b: Double, R: Double): Double {
+            val x = b / DEG / SKY_STEP_DEG
+            val first = floor(x).toInt() - SKY_POINTS / 2 + 1
+            if (first < 1 || (first + SKY_POINTS - 1) * SKY_STEP_DEG >= 90) return Double.NaN
+            val key = tabs[tabs.size - 1].pieces.aboveKey + listOf(R, z)
+            val known = synchronized(skyRays) { skyRays.getOrPut(key) { java.util.concurrent.ConcurrentHashMap() } }
+            var sum = 0.0
+            for (i in first until first + SKY_POINTS) {
+                var v = known[i] ?: run {
+                    val from = i * SKY_STEP_DEG
+                    sky.aim(z, from, R, Double.POSITIVE_INFINITY, null)
+                    while (sky.step() && sky.height < PATH_TOP_M) { /* on */ }
+                    (if (sky.height >= PATH_TOP_M) sky.angle - sky.distanceM / R - from * DEG else Double.NaN).also { known[i] = it }
+                }
+                // Lagrange's polynomial
+                for (j in first until first + SKY_POINTS) if (j != i) v *= (x - j) / (i - j)
+                sum += v
+            }
+            return sum
+        }
+
+        /**
          * The ray integration; see the website file. With [clear], a probe that measures as well: it returns the ray's least clearance
          * above the surface (m), as far as the probe would trace it, negative for a ray that comes down to it (traced on past it until
          * it turns up again or is CLEAR_DEPTH_M below it). Negative exactly where the probe gives NaN, and it changes smoothly with
          * aDeg, so the sea horizon is found in a few rays (seaHorizon).
+         * A ray that turns down where the air no longer changes along the way never leaves it (it is symmetric about its highest point),
+         * so it is not followed further; with [clear], until it has passed its lowest point after that.
          */
-        private fun run(ho: Double, aDeg: Double, R: Double, floorM: Double, probe: Boolean, near: NearFloor? = null, clear: Boolean = false): Double {
+        private fun run(ho: Double, aDeg: Double, R: Double, floorM: Double, probe: Boolean, near: NearFloor? = null, clear: Boolean = false,
+                        tolerance: Double = RAY_TOLERANCE): Double {
             // straight up: across every layer squarely, so not bent (and tan b has no value there)
             if (aDeg >= 90) return if (clear) Double.POSITIVE_INFINITY else 0.0
             val zSafe = if (probe || clear) safeHeight(R) else Double.POSITIVE_INFINITY
+            val lastTop = tabs[tabs.size - 1].pieces.z.last()
+            /** from here on (m) the air and the surface stay the same */
+            val evenFrom = max(dLast, near?.m ?: 0.0)
             var least = Double.POSITIVE_INFINITY
-            rays.aim(ho, aDeg, R, Double.POSITIVE_INFINITY, near)
+            /** the ray's last elevation that wasn't level, and where the last step ended (m) */
+            var leaning = aDeg
+            var from = 0.0
+            var turnedDown = false
+            rays.aim(ho, aDeg, R, Double.POSITIVE_INFINITY, near, tolerance)
             while (true) {
                 val going = rays.step()
                 val c = rays.low - surfaceAt(rays.lowM, floorM, near)
                 val z = rays.height
                 val b = rays.angle
+                if (z.isNaN()) return Double.NaN// lost
                 if (clear) {
                     if (c < least) least = c
                     if (least < 0 && (b > 0 || c < -CLEAR_DEPTH_M)) return least
                 } else if (c < 0) return Double.NaN
                 if (b > 0 && b < 1 && z >= zSafe && rays.distanceM >= dLast) return if (clear) least else 0.0
                 if (z >= PATH_TOP_M) return if (clear) least else aDeg - (b - rays.distanceM / R) / DEG
-                // held by a duct all the way round (or lost): it never leaves the air
-                if (!going) return if (clear && !z.isNaN()) least else Double.NaN
+                // at a border of the air above the forecast (its top, or a layer's of the standard atmosphere)
+                if (!clear && b > 0 && z >= lastTop && rays.atBorder && rays.distanceM >= dLast) {
+                    val bend = skyBend(z, b, R)
+                    if (!bend.isNaN()) return aDeg - (b + bend - rays.distanceM / R) / DEG
+                }
+                if (from >= evenFrom) {
+                    if (leaning > 0 && b < 0) turnedDown = true
+                    if (turnedDown && (!clear || (leaning < 0 && b > 0))) return if (clear) least else Double.NaN
+                }
+                if (b != 0.0) leaning = b
+                from = rays.distanceM
+                // held by a duct all the way round: it never leaves the air
+                if (!going) return if (clear) least else Double.NaN
             }
         }
 
@@ -1146,6 +1265,7 @@ object Refraction {
         @Synchronized override fun nm1(h: Double) = nearCol(h)[0]
         @Synchronized override fun dndh(h: Double) = nearCol(h)[1]
         @Synchronized override fun refraction(ho: Double, aDeg: Double, R: Double, floorM: Double, near: NearFloor?) = run(ho, aDeg, R, floorM, false, near)
+        @Synchronized override fun boundRefraction(ho: Double, aDeg: Double, R: Double, floorM: Double) = run(ho, aDeg, R, floorM, false, tolerance = BOUND_RAY_TOLERANCE)
         override val hasHeightAt get() = true
 
         @Synchronized
@@ -1551,8 +1671,10 @@ object Refraction {
     fun chainProviders(vararg providers: AtmosphereProvider?): AtmosphereProvider {
         val list = providers.filterNotNull()
         val climate = list.firstOrNull { it is ClimatologyProvider }
-        return AtmosphereProvider { date, event, geo ->
-            for (p in list) {
+        return object : AtmosphereProvider {
+            override val monthly: AtmosphereProvider? = climate ?: list.firstNotNullOfOrNull { it.monthly }
+            override fun airFor(date: LocalDate, event: SolarEvent, geo: GeoLocation): AtmosphereSpec? {
+              for (p in list) {
                 val spec = p.airFor(date, event, geo) ?: continue
                 val source = (spec as? SurfaceAir)?.source ?: (spec as? PathAir)?.source ?: "provider"
                 val problem = AtmosphereGuard.specProblem(spec)
@@ -1563,9 +1685,10 @@ object Refraction {
                     val anomaly = AtmosphereGuard.anomalyProblem(spec, date, geo, normal)
                     if (anomaly != null) { AtmosphereGuard.report("$source for $date $event: $anomaly"); continue }
                 }
-                return@AtmosphereProvider spec
+                return spec
+              }
+              return null
             }
-            null
         }
     }
 }
