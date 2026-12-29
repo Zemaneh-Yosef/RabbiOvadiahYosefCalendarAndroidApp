@@ -106,11 +106,12 @@ class NetzTest {
     @Test
     fun groundPixelMatchesWebsite() {
         // TerrainTiles.ground has the tile maths inline: read through it. Every pixel of the tile it asks for is a height that
-        // names its index (quarter metres above -500 m), so the height read back is the pixel's index.
-        val terrain = SyntheticTerrain { _, _, _, row, col -> (row * 256 + col) * 0.25 - 500 }
-        for ((n, p) in fixture["groundPixels"].array.withIndex()) {
+        // names its row (then, on another terrain, its column) in metres: its whole index would be higher than any ground.
+        val rows = SyntheticTerrain { _, _, _, row, _ -> row.toDouble() }
+        val columns = SyntheticTerrain { _, _, _, _, col -> col.toDouble() }
+        for ((n, p) in fixture["groundPixels"].array.withIndex()) for ((axis, terrain) in listOf("row" to rows, "column" to columns)) {
             val where = "${p["lat"].d}, ${p["lon"].d}"
-            val tiles = terrain.tiles(folder.newFolder("ground$n"))
+            val tiles = terrain.tiles(folder.newFolder("ground-$axis$n"))
             val before = terrain.transport.asked.size
             val g = com.ej.rovadiahyosefcalendar.classes.royzmanim.withDataEnvironment(transport = terrain.transport) { tiles.ground(p["lat"].d, p["lon"].d) }
             assertNotNull("ground at $where", g)
@@ -122,7 +123,7 @@ class NetzTest {
             assertEquals("ground's tiles at $where, of all asked: $sinceBefore", 1, groundTiles.size)
             val asked = groundTiles.single()
             assertTrue(asked, asked.contains("/v1/terrain-tiles/14/${p["x"].i}/${p["y"].i}.png"))
-            assertEquals("pixel of $where", p["i"].i, ((g!!.metres + 500) * 4).toInt())
+            assertEquals("$axis of $where", if (axis == "row") p["i"].i / 256 else p["i"].i % 256, g!!.metres.toInt())
         }
     }
 

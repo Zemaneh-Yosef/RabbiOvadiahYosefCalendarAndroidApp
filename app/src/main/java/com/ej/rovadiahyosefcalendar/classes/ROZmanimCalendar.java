@@ -376,7 +376,7 @@ public class ROZmanimCalendar extends ZmanimCalendar {
      * Whether the times shown for a place and date are still going to change: the place's data are downloading (or the server is
      * still building its terrain horizon), or the newest data are in but the date's visible sunrise isn't computed with them yet.
      * The second part has no gap after the first: the moment a download lands, its visible sunrise is not computed yet. It ends
-     * when that is done (or failed: the failure is stored as a result too), without any timer.
+     * when that is done (or failed twice: that is kept until the next launch), without any timer.
      *
      * @param geo the place as the calendar shown has it (its elevation and time zone are part of what is computed)
      * @param fullDisk the full-disk visible sunrise rather than the first glimpse (the Netz countdown's "full reveal")
@@ -900,7 +900,7 @@ public class ROZmanimCalendar extends ZmanimCalendar {
     }
 
     /**
-     * Tzet when the Sun is `degree` below the horizon, moved by the {@link #getHazeDelay(double) haze delay}. Where the Sun
+     * Tzet when the Sun is `degree` below the horizon, moved by the {@link #getHazeDelay(double) haze delay}, never past solar midnight. Where the Sun
      * doesn't get that low before solar midnight: 5.2 degrees (from a higher degree), else solar midnight.
      */
     public Instant getDegreeTzetWithHaze(double degree) {
@@ -910,7 +910,11 @@ public class ROZmanimCalendar extends ZmanimCalendar {
             return degree > 5.2 ? getDegreeTzetWithHaze(5.2) : midnight;
         }
         Duration haze = getHazeDelay(degree);
-        return haze == null ? tzait : tzait.plus(haze);
+        if (haze == null) {
+            return tzait;
+        }
+        Instant moved = tzait.plus(haze);
+        return midnight != null && moved.isAfter(midnight) ? midnight : moved;
     }
 
     /**
@@ -1006,7 +1010,8 @@ public class ROZmanimCalendar extends ZmanimCalendar {
     }
 
     /**
-     * Percentage of a shaah zmanis for a dip of the given degrees, measured on the equinox (March 17).
+     * Percentage of a shaah zmanis for a dip of the given degrees, measured on the equinox (March 17) in the place's monthly
+     * average air, so that one day's weather doesn't move the rest of the year.
      * @return the percentage, or null if it can't be computed
      */
     public Double getEquinoxPercentOfShaahZmanis(double degrees, boolean sunset) {
@@ -1015,6 +1020,7 @@ public class ROZmanimCalendar extends ZmanimCalendar {
         double percentage = RefractionSupport.cachedNumber(refractionData, getGeoLocation(),
                 "equinox|" + year + "|" + degrees + "|" + sunset + "|" + isUseElevation(), () -> {
                     ROZmanimCalendar equinox = getCopy();
+                    equinox.setAstronomicalCalculator(RefractionSupport.equinoxCalculatorFor(refractionData, getGeoLocation()));
                     equinox.setLocalDate(LocalDate.of(year, Month.MARCH, 17));
                     return equinox.getPercentOfShaahZmanisFromDegrees(degrees, sunset);
                 });

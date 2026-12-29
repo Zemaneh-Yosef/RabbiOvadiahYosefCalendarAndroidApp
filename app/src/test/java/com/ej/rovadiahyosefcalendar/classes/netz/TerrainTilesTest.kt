@@ -176,6 +176,37 @@ class TerrainTilesTest {
 
     // ---- helpers ----
 
+    /**
+     * A damaged or empty height tile of the server's, or one with an impossible height, isn't believed: AWS's is used, and its own
+     * empty pixels aren't taken for the sea (the website's ground-height.test.mjs).
+     */
+    @Test
+    fun aPixelWithNoHeightIsNotTheGround() {
+        val bad = listOf("broken" to "broken".toByteArray(), "too small" to pixelPng(0xFF802A00.toInt(), 1), "not opaque" to pixelPng(0x00800000),
+            "empty" to pixelPng(0xFF000000.toInt()), "too high" to pixelPng(0xFFFFFFFF.toInt()))
+        bad.forEachIndexed { n, (what, body) ->
+            val lat = 31.0 + n // another tile each time (decoded tiles are kept in memory)
+            val aws = FakeTransport { url -> if (url.contains("/v1/terrain-tiles/")) FakeTransport.response(200, body) else ok(42.5) }
+            val g = using(aws) { tiles().ground(lat, 35.235) }
+            assertEquals(what, 42.5, g!!.metres, 0.0)
+            assertFalse(what, g.fromServer)
+            val neither = FakeTransport { FakeTransport.response(200, body) }
+            assertNull(what, using(neither) { tiles(key = "other").ground(lat + 10, 35.235) })
+        }
+        // land below sea level is kept
+        val low = FakeTransport { url -> if (url.contains("/v1/terrain-tiles/")) ok(-430.5) else ok(1.0) }
+        val deadSea = using(low) { tiles().ground(31.2, 35.36) }
+        assertEquals(-430.5, deadSea!!.metres, 0.0)
+        assertTrue(deadSea.fromServer)
+    }
+
+    /** A tile of one ARGB pixel. */
+    private fun pixelPng(argb: Int, side: Int = 256): ByteArray {
+        val img = BufferedImage(side, side, BufferedImage.TYPE_INT_ARGB)
+        for (y in 0 until side) for (x in 0 until side) img.setRGB(x, y, argb)
+        return ByteArrayOutputStream().also { check(ImageIO.write(img, "png", it)) }.toByteArray()
+    }
+
     private fun ok(m: Double) = FakeTransport.response(200, terrariumPng(m))
 
     private fun notFound(pending: Boolean) =

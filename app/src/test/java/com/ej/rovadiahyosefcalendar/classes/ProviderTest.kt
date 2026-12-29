@@ -1,5 +1,7 @@
 package com.ej.rovadiahyosefcalendar.classes
 
+import com.ej.rovadiahyosefcalendar.classes.royzmanim.HorizonSet
+import com.ej.rovadiahyosefcalendar.classes.royzmanim.HorizonSetPoint
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.RefractionRepository
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.RefractionSupport
 import com.ej.rovadiahyosefcalendar.classes.testsupport.DataHarness
@@ -185,6 +187,46 @@ class ProviderTest {
         val again = calendar("2026-12-03")
         assertTrue(again.isHaNetzKnown)
         assertEquals(netz, again.getHaNetz(false))
+    }
+
+    /** A failed calculation is tried once more; failing again, it isn't stored, and a later launch tries again (the website's incomplete-results.test.mjs). */
+    @Test
+    fun failedVisibleSunriseIsTriedOnceMoreAndNotStored() {
+        start()
+        RefractionRepository.load(place.lat, place.lon)
+        val good = ROZmanimCalendar(geo).refractionData
+        var failures = 0
+        var left = 0
+        fun broken(times: Int): ROZmanimCalendar {
+            left = times
+            failures = 0
+            val set = good.horizon!!
+            val points = object : AbstractList<HorizonSetPoint>() {
+                override val size get() = set.points.size
+                override fun get(index: Int): HorizonSetPoint {
+                    if (left > 0) { left--; failures++; throw IllegalStateException("broken") }
+                    return set.points[index]
+                }
+            }
+            val horizon = HorizonSet(set.mode, points, set.algorithm, set.terrainKey, fullHorizons = set.fullHorizons, minKm = set.minKm,
+                knownHash = set.contentHash, base = set.base)
+            val d = RefractionRepository.RefractionData(good.provider, horizon, good.horizonAreaName, good.normals, good.haze,
+                good.forecastFetchedAt, good.fromCache, good.notes, good.horizonRetryS, good.forecastHasHumidity)
+            return ROZmanimCalendar(geo, d).also { it.localDate = date("2026-12-04") }
+        }
+        val failing = broken(Int.MAX_VALUE)
+        assertNull(failing.getHaNetz(true))
+        val tried = failures
+        assertEquals("one more try", 2, tried)
+        assertNull(failing.getHaNetz(true))
+        assertEquals("not tried over and over in one launch", tried, failures)
+        // new data objects, as a later launch: nothing was stored, so it is worked out, though its first try fails
+        val again = broken(1)
+        assertFalse(again.isHaNetzKnown)
+        val netz = again.getHaNetz(true)
+        assertNotNull(netz)
+        assertEquals(1, failures)
+        assertTrue("now it is stored", broken(Int.MAX_VALUE).isHaNetzKnown)
     }
 
     /** The visible sunrise written to a file, so the next run of the app shows it at once. */
