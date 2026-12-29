@@ -80,8 +80,17 @@ object RefractionSupport {
 
     /** One calculator per data and latitude, shared by every calendar for the place (as the website's calculatorFor). */
     @JvmStatic
-    fun calculatorFor(data: RefractionData?, geo: GeoLocation): ROYSPACalculator {
-        val latitude = "|" + String.format(java.util.Locale.ROOT, "%.6f", geo.latitude)
+    fun calculatorFor(data: RefractionData?, geo: GeoLocation): ROYSPACalculator = calculatorFor(data, geo, "") { data?.provider }
+
+    /**
+     * The calculator of the degree-based times' reference day: in the place's monthly average air (standard air without averages, or
+     * with the weather off).
+     */
+    @JvmStatic
+    fun equinoxCalculatorFor(data: RefractionData?, geo: GeoLocation): ROYSPACalculator = calculatorFor(data, geo, "|equinox") { data?.normals?.provider() }
+
+    private fun calculatorFor(data: RefractionData?, geo: GeoLocation, kind: String, provider: () -> AtmosphereProvider?): ROYSPACalculator {
+        val latitude = "$kind|" + String.format(java.util.Locale.ROOT, "%.6f", geo.latitude)
         val key = dataKey(data) + latitude
         synchronized(calculators) {
             calculators[key]?.let { return it }
@@ -93,7 +102,7 @@ object RefractionSupport {
                 (k.endsWith(latitude) && s in 1 until seq).also { if (it) calculators.remove(k) }
             }
             val calc = ROYSPACalculator()
-            calc.setAtmosphereProvider(data?.provider)
+            calc.setAtmosphereProvider(provider())
             calc.setHumidity(humidity)
             calc.configureForLocation(geo)
             calculators[key] = calc
@@ -221,14 +230,15 @@ object RefractionSupport {
             // another copy of the same data (a reload: another key here) may have queued this day too and just finished it
             val done = VisibleSunriseStore.get(storeKey)?.takeIf { it.first == fingerprint }?.second
             val place = GeoLocation(geo.locationName, geo.latitude, geo.longitude, 0.0, geo.zoneId)// see visiblePlaceKey
-            val ms = done ?: try { calc.getVisibleSunrise(date, place, horizon, options) } catch (e: Exception) {
-                Log.e(TAG, "Visible sunrise failed", e)
-                RefractionStatus.computeFailed(geo.latitude, geo.longitude)// the screens tell the user (the sea-level sunrise is shown)
-                Double.NaN
+            var ms = done
+            for (attempt in 1..VISIBLE_ATTEMPTS) {
+                if (ms != null) break
+                try { ms = calc.getVisibleSunrise(date, place, horizon, options) } catch (e: Exception) { Log.e(TAG, "Visible sunrise failed (attempt $attempt)", e) }
             }
-            synchronized(visibleCache) { visibleCache[key + date] = ms }
-            VisibleSunriseStore.put(storeKey, fingerprint, ms)
-            ms
+            if (ms == null) RefractionStatus.computeFailed(geo.latitude, geo.longitude)// the screens tell the user (the sea-level sunrise is shown)
+            else VisibleSunriseStore.put(storeKey, fingerprint, ms)
+            // a failure isn't stored (a later run of the app tries again); in memory it keeps the screens from trying over and over
+            (ms ?: Double.NaN).also { synchronized(visibleCache) { visibleCache[key + date] = it } }
         }
         if (!defer) return Pair(compute(), false)
         val first: Boolean
@@ -253,6 +263,9 @@ object RefractionSupport {
         }
         return Pair(Double.NaN, false)
     }
+
+    /** How many times a visible sunrise whose calculation fails is tried. */
+    private const val VISIBLE_ATTEMPTS = 2
 
     private val fingerprints = ROYSPACalculator.lru<String, String>(16)
 

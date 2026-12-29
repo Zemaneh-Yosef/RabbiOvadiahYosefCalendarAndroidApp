@@ -2,6 +2,7 @@ package com.ej.rovadiahyosefcalendar.classes.netz
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import com.ej.rovadiahyosefcalendar.classes.royzmanim.AtmosphereGuard
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.DataEnvironment
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.HostUnreachableException
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.RefractionRepository
@@ -125,8 +126,8 @@ class TerrainTiles @JvmOverloads constructor(
      * The ground height at a point from the refraction server's terrain tiles (hanetz.royzmanim.com: the heights its horizons,
      * and so the sunrise and sunset base levels, are computed from), one zoom-14 tile (~10 m pixels at 30 deg) kept on disk.
      * When the server has no tile or can't be reached, the AWS Terrain Tiles stand in ([Ground.fromServer] false, the sea at 0):
-     * a value a few metres off beats none (sea level), but it should be asked of the server again later. Null when neither
-     * answers. Blocking.
+     * a value a few metres off beats none (sea level), but it should be asked of the server again later. A pixel that holds no
+     * height counts as no tile. Null when neither has one. Blocking.
      */
     fun ground(lat: Double, lon: Double): Ground? {
         val z = GROUND_ZOOM
@@ -138,8 +139,8 @@ class TerrainTiles @JvmOverloads constructor(
         val ty = kotlin.math.floor(py / TILE).toInt().coerceIn(0, n - 1)
         val i = kotlin.math.floor(py - ty * TILE).toInt().coerceIn(0, TILE - 1) * TILE +
             kotlin.math.floor(px - kotlin.math.floor(px / TILE) * TILE).toInt().coerceIn(0, TILE - 1)
-        loadDem(z, tx, ty, serverOnly = true)?.let { return Ground(heightAt(it, i).toDouble(), true) }
-        return awsDem(z, tx, ty)?.let { Ground(heightAt(it, i).toDouble(), false, serverEtaS, serverRetryAfterS) }
+        loadDem(z, tx, ty, serverOnly = true)?.takeIf { it[i] != NO_HEIGHT }?.let { return Ground(heightAt(it, i).toDouble(), true) }
+        return awsDem(z, tx, ty)?.takeIf { it[i] != NO_HEIGHT }?.let { Ground(heightAt(it, i).toDouble(), false, serverEtaS, serverRetryAfterS) }
     }
 
     // ---- DEM ----
@@ -207,14 +208,18 @@ class TerrainTiles @JvmOverloads constructor(
         }
     }
 
-    /** Terrarium: h = R*256 + G + B/256 - 32768. [clampSea] flattens AWS's bathymetry to sea level. */
+    /**
+     * Terrarium: h = R*256 + G + B/256 - 32768. [clampSea] flattens AWS's bathymetry, however deep, to sea level. [NO_HEIGHT] where
+     * a pixel can't be a height: not opaque, empty, or outside the guard's limits for ground (the website's ground-height.js).
+     */
     private fun decodeDem(bytes: ByteArray, clampSea: Boolean): ShortArray? {
         val px = decodePixels(bytes, premultiplied = false) ?: return null
         val out = ShortArray(TILE * TILE)
         for (i in out.indices) {
             val c = px[i]
-            val h = ((c shr 16) and 0xFF) * 256f + ((c shr 8) and 0xFF) + (c and 0xFF) / 256f - 32768f
-            out[i] = packHeight(if (clampSea && h < 0f) 0f else h)
+            val h = ((c shr 16) and 0xFF) * 256f + ((c shr 8) and 0xFF) + (c and 0xFF) / 256f + TERRARIUM_OFFSET_M
+            val valid = c ushr 24 == 0xFF && h != TERRARIUM_OFFSET_M && h <= AtmosphereGuard.GROUND_M[1] && (clampSea || h >= AtmosphereGuard.GROUND_M[0])
+            out[i] = if (valid) packHeight(if (clampSea && h < 0f) 0f else h) else NO_HEIGHT
         }
         return out
     }
@@ -339,6 +344,11 @@ class TerrainTiles @JvmOverloads constructor(
         private val decoded = object : LinkedHashMap<String, ShortArray>(DECODED_KEPT + 1, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ShortArray>?) = size > DECODED_KEPT
         }
+
+        /** A packed pixel that holds no height (it reads as -500 m, lower than any ground). */
+        private const val NO_HEIGHT: Short = 0
+        /** The Terrarium height of an empty pixel (R, G and B all 0), m. */
+        private const val TERRARIUM_OFFSET_M = -32768f
 
         /** Heights in quarter metres above -500 m, unsigned: -500 m to 15,883 m. */
         @JvmStatic
