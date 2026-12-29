@@ -27,11 +27,6 @@ class Replay(directory: File) : HttpTransport {
     /** Requests that fail like a dead connection (a scenario's `fail` patterns). */
     @Volatile var failing: List<Regex> = emptyList()
 
-    /** Answer a request for other points with the recording of the same request: the paths turn a little every day with the Sun. */
-    @Volatile var anyPoints = false
-
-    private fun withoutPoints(url: String) = url.replace(Regex("latitude=[^&]*&longitude=[^&]*"), "")
-
     init {
         val files = directory.listFiles { f -> f.extension == "json" } ?: error("no recordings in $directory")
         for (f in files) {
@@ -63,34 +58,54 @@ class Replay(directory: File) : HttpTransport {
             askedList.add(url)
             headerMap[url] = HashMap(headers)
             if (failing.any { it.containsMatchIn(url) }) throw HostUnreachableException("replay: connection failed: $url")
-            r = byUrl[url] ?: fromToday(url) ?: run { unknownList.add(url); throw IOException("replay: no recording for $url") }
+            r = byUrl[url] ?: pointByPoint(url) ?: anyBase(url) ?: run { unknownList.add(url); throw IOException("replay: no recording for $url") }
         }
         if (r.error != null) throw HostUnreachableException("replay: ${r.error}")
         return HttpResponse(r.status, r.body, r.headers)
     }
 
-    /**
-     * The website asks Open-Meteo's paths for yesterday too, the app only from today on ([websiteUrl]): the website's recording without
-     * the hours before the UTC day it is now, as Open-Meteo would answer.
-     */
-    private fun fromToday(url: String): Recording? {
-        val site = websiteUrl(url)
-        val r = byUrl[site] ?: (if (anyPoints) byUrl.entries.firstOrNull { withoutPoints(it.key) == withoutPoints(site) }?.value else null) ?: return null
-        val text = String(r.body, Charsets.UTF_8)
-        val places = if (text.trimStart().startsWith("[")) JSONArray(text) else JSONArray().put(JSONObject(text))
-        val from = Math.floorDiv(DataEnvironment.now(), 86400000L) * 86400
-        for (i in 0 until places.length()) {
-            val hourly = places.getJSONObject(i).getJSONObject("hourly")
-            val times = hourly.getJSONArray("time")
-            val drop = (0 until times.length()).count { times.getLong(it) < from }
-            for (k in hourly.keys().asSequence().toList()) hourly.getJSONArray(k).let { c -> hourly.put(k, JSONArray((drop until c.length()).map { c.get(it) })) }
+    // ── requests for many points ──
+    // Which of the place's and the visible sunrise's air asks for a point both need depends on which gets there first, so a request for
+    // many points is answered, and compared, point by point.
+
+    private class PointAnswer(val headers: Map<String, String>, val answer: Any)
+
+    private val byPoint: Map<String, PointAnswer> by lazy {
+        val all = HashMap<String, PointAnswer>()
+        for ((u, r) in byUrl) {
+            val ps = points(u)
+            if (r.status != 200 || r.error != null || ps == listOf(u)) continue
+            val j = org.json.JSONTokener(String(r.body, Charsets.UTF_8)).nextValue()
+            val answers = (j as? JSONObject)?.optJSONArray("elevation") ?: j as? JSONArray ?: JSONArray().put(j)
+            if (answers.length() == ps.size) ps.forEachIndexed { i, p -> all[p] = PointAnswer(r.headers, answers.get(i)) }
         }
-        return Recording(r.status, r.headers, (if (places.length() == 1) places.getJSONObject(0) else places).toString().toByteArray(Charsets.UTF_8), r.error)
+        all
     }
 
+    private fun pointByPoint(url: String): Recording? {
+        val asked = points(url)
+        if (asked == listOf(url)) return null
+        val found = asked.map { byPoint[it] ?: return null }
+        val body = if ("/v1/elevation?" in url) JSONObject().put("elevation", JSONArray(found.map { it.answer }))
+            else if (found.size == 1) found[0].answer else JSONArray(found.map { it.answer })
+        return Recording(200, found[0].headers, body.toString().toByteArray(Charsets.UTF_8), null)
+    }
+
+    /** A base level asked with the terrain's version named, from the same request without it. */
+    private fun anyBase(url: String) = if ("/v1/base?" in url) byUrl[url.substringBefore("&v=")] else null
+
     companion object {
-        /** The website's URL for one of the app's: its path requests begin a day earlier. */
-        fun websiteUrl(url: String) = url.replace("&past_days=0&", "&past_days=1&")
+        /** "url without points @ lat,lon[,elevation]" of each point asked; the URL itself when it isn't a request for points. */
+        fun points(url: String): List<String> {
+            if ("/v1/elevation?" !in url && "/v1/forecast?" !in url) return listOf(url)
+            val items = url.substringAfter('?').split('&')
+            fun column(name: String) = items.firstOrNull { it.startsWith("$name=") }?.substringAfter('=')?.split(',')
+            val lat = column("latitude") ?: return listOf(url)
+            val lon = column("longitude")?.takeIf { it.size == lat.size } ?: return listOf(url)
+            val height = column("elevation")
+            val rest = url.substringBefore('?') + "?" + items.filter { it.substringBefore('=') !in setOf("latitude", "longitude", "elevation") }.joinToString("&")
+            return lat.indices.map { i -> "$rest @ ${lat[i]},${lon[i]}" + (if (height == null) "" else "," + (if (height.size == lat.size) height[i] else height.joinToString(","))) }
+        }
 
         /** A place's recordings, from the test resources. */
         fun place(slug: String): Replay = Replay(resource("recorded/$slug"))
@@ -102,14 +117,14 @@ class Replay(directory: File) : HttpTransport {
 }
 
 /** A place of refraction-places.json. */
-class RefractionPlace(val slug: String, val name: String, val lat: Double, val lon: Double, val clock: Long, val scenarios: Map<String, J>) {
+class RefractionPlace(val slug: String, val name: String, val lat: Double, val lon: Double, val clock: Long, val elevation: Double, val scenarios: Map<String, J>) {
     companion object {
         val all: List<RefractionPlace> by lazy {
             val a = org.json.JSONArray(Replay.resource("refraction-places.json").readText())
             List(a.length()) {
                 val o = a.getJSONObject(it)
                 val sc = o.optJSONObject("scenarios")
-                RefractionPlace(o.getString("slug"), o.getString("name"), o.getDouble("lat"), o.getDouble("lon"), o.getLong("clock"),
+                RefractionPlace(o.getString("slug"), o.getString("name"), o.getDouble("lat"), o.getDouble("lon"), o.getLong("clock"), o.getDouble("elevation"),
                     if (sc == null) emptyMap() else sc.keys().asSequence().sorted().associateWith { k -> J(sc.getJSONObject(k)) })
             }
         }

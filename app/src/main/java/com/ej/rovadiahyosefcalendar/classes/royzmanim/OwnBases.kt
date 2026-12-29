@@ -7,6 +7,7 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 
@@ -57,15 +58,35 @@ object OwnBases {
     @JvmStatic
     @Synchronized
     fun find(lat: Double, lon: Double, heightM: Double, set: HorizonSet): OwnBase? {
+        openFolder()
+        return near(lat, lon, heightM)
+            .sortedBy { n -> coordinates(n)!!.let { RefractionRepository.metres(it[0], it[1], lat, lon) } }
+            .firstNotNullOfOrNull { n -> ofBase(n, set) }
+    }
+
+    /**
+     * The nearest kept for another height or place of the same area, with the same base settings: it stands in while this one's own isn't
+     * here.
+     */
+    @JvmStatic
+    @Synchronized
+    fun standIn(lat: Double, lon: Double, set: HorizonSet): OwnBase? {
+        val b = set.bbox ?: return null
+        openFolder()
+        return files.mapNotNull { n -> coordinates(n)?.takeIf { it[0] in b[0]..b[2] && it[1] in b[1]..b[3] }?.let { n to RefractionRepository.metres(it[0], it[1], lat, lon) } }
+            .sortedBy { it.second }.firstNotNullOfOrNull { (n, _) -> ofBase(n, set) }
+    }
+
+    /** A file's, if it is of the same base settings as [set]. */
+    private fun ofBase(name: String, set: HorizonSet) = read.getOrPut(name) { readFile(name) }?.takeIf { it.base == set.base }
+
+    private fun openFolder() {
         val dir = RefractionRepository.storageDir()
         if (dir !== folder) {
             folder = dir
             read.clear()
             files = dir?.list { _, n -> n.startsWith(PREFIX) && n.endsWith(SUFFIX) }?.toList() ?: emptyList()
         }
-        return near(lat, lon, heightM)
-            .sortedBy { n -> coordinates(n)!!.let { RefractionRepository.metres(it[0], it[1], lat, lon) } }
-            .firstNotNullOfOrNull { n -> read.getOrPut(n) { readFile(n) }?.takeIf { it.base == set.base } }
     }
 
     private fun near(lat: Double, lon: Double, heightM: Double) =
@@ -102,26 +123,35 @@ object OwnBases {
     private val running = ConcurrentHashMap<String, FutureTask<Boolean>>()
     private val notBefore = ConcurrentHashMap<String, Long>()
     private val retries = ConcurrentHashMap<String, Int>()
+    private val askedForHorizon = ConcurrentHashMap.newKeySet<String>()
     private val background = Executors.newSingleThreadExecutor { r -> Thread(r, "own-base").apply { isDaemon = true } }
     private val retryScheduler by lazy { Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "own-base-retry").apply { isDaemon = true } } }
 
-    /** Whether the terrain has a base level at all (bare-earth terrain, a server that sends it): only then is a place's own asked for. */
-    private fun carriesBase(set: HorizonSet) = set.points.any { p ->
-        listOfNotNull(p.sunrise, p.sunset).any { pr -> pr.points.any { it is DemHorizonPoint && !it.baseCandidates.isNullOrEmpty() } }
-    }
+    /**
+     * What a first visit asks for beside the horizon, not after it: the horizon says which base settings it must be of, and it is used only
+     * where its own are the same. Null when it can't be had.
+     */
+    internal fun early(lat: Double, lon: Double, heightM: Double): Future<HorizonClient.ServerHorizon?> =
+        fetch { try { ask(lat, lon, heightM, null) } catch (e: Exception) { null } }
+
+    /** Whether nothing can give the place a base level: neither its own nor one nearby is here, and the horizon came without its own. */
+    internal fun isLacking(lat: Double, lon: Double, heightM: Double, set: HorizonSet) =
+        set.baseLeftOut && set.carriesBase && find(lat, lon, heightM, set) == null && standIn(lat, lon, set) == null
 
     /**
      * Downloads the place's base for this height unless it is kept already. Blocking; never throws (the nearest vantage point's
      * candidates stand in while it can't be had).
+     * @param early see [early]
      * @return whether a new one was added
      */
-    fun load(lat: Double, lon: Double, heightM: Double, set: HorizonSet, notes: MutableList<String>? = null): Boolean {
-        if (RefractionRepository.storageDir() == null || !heightM.isFinite() || find(lat, lon, heightM, set) != null || !carriesBase(set)) return false
+    fun load(lat: Double, lon: Double, heightM: Double, set: HorizonSet, notes: MutableList<String>? = null, early: Future<HorizonClient.ServerHorizon?>? = null): Boolean {
+        if (RefractionRepository.storageDir() == null || !heightM.isFinite() || find(lat, lon, heightM, set) != null || !set.carriesBase) return false
+        // (only where the terrain has a base level at all: bare-earth terrain, a server that sends it)
         val key = "${name(lat, lon, heightM)}|${set.base}"
         if (DataEnvironment.now() < (notBefore[key] ?: 0L)) return false
         val task = FutureTask {
             try {
-                keep(fetch(lat, lon, heightM, set.base))
+                keep(download(lat, lon, heightM, set.base, early?.await()))
                 notBefore.remove(key)
                 retries.remove(key)
                 true
@@ -146,7 +176,11 @@ object OwnBases {
     @JvmStatic
     fun request(lat: Double, lon: Double, heightM: Double, set: HorizonSet) {
         if (RefractionRepository.storageDir() == null) return
-        background.execute { if (load(lat, lon, heightM, set)) RefractionRepository.notifyNewData(lat, lon) }
+        background.execute {
+            if (load(lat, lon, heightM, set)) RefractionRepository.notifyNewData(lat, lon)
+            // it can't be had, and nothing stands in for it: the loader gets a horizon that has candidates of its own (once per height)
+            else if (isLacking(lat, lon, heightM, set) && askedForHorizon.add(name(lat, lon, heightM))) RefractionRepository.loadAgain(lat, lon, heightM)
+        }
     }
 
     /** The place's own base for its elevation; asked for in the background when it isn't here yet (null meanwhile). */
@@ -154,17 +188,18 @@ object OwnBases {
     fun forCalendar(geo: GeoLocation, set: HorizonSet): OwnBase? =
         find(geo.latitude, geo.longitude, geo.elevation, set) ?: run { request(geo.latitude, geo.longitude, geo.elevation, set); null }
 
-    private fun fetch(lat: Double, lon: Double, heightM: Double, base: String?): OwnBase {
-        fun ask(h: Double) = HorizonClient.fetchBase(RefractionRepository.REFRACTION_SERVER, lat, lon, h, base)
-        var got = ask(heightM)
+    private fun ask(lat: Double, lon: Double, heightM: Double, base: String?) = HorizonClient.fetchBase(RefractionRepository.REFRACTION_SERVER, lat, lon, heightM, base)
+
+    private fun download(lat: Double, lon: Double, heightM: Double, base: String?, early: HorizonClient.ServerHorizon?): OwnBase {
+        var got = early?.takeIf { it.terrain.base == base } ?: ask(lat, lon, heightM, base)
         // land below sea level kept at 0 m (the app holds no negative heights, e.g. the Dead Sea's shore): the eye stands on that
         // land's ground, not hundreds of metres above it
-        got.set.points.firstOrNull()?.let { if (heightM <= 0 && it.ground < 0) got = ask(it.ground) }
+        got.set.points.firstOrNull()?.let { if (heightM <= 0 && it.ground < 0) got = ask(lat, lon, it.ground, base) }
         val point = got.set.points.firstOrNull() ?: throw java.io.IOException("no point in the answer")
         return OwnBase(lat, lon, heightM, got.terrain.base, point)
     }
 
     /** Tests: forget what failed and what was read. */
     @Synchronized
-    internal fun forgetForTests() { folder = null; read.clear(); files = emptyList(); notBefore.clear(); retries.clear() }
+    internal fun forgetForTests() { folder = null; read.clear(); files = emptyList(); notBefore.clear(); retries.clear(); askedForHorizon.clear() }
 }

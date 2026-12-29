@@ -98,6 +98,32 @@ fun interface AtmosphereProvider {
      * standard air does.
      */
     val monthly: AtmosphereProvider? get() = null
+    /**
+     * The air a date's visible sunrise (sunset) over a horizon set is seen through, along the path from the vantage point it is seen
+     * from that day, which can be kilometres from the person; null: none of its own, and it has the place's ([airFor]).
+     */
+    fun visibleAir(date: LocalDate, event: SolarEvent): AtmosphereSpec? = null
+}
+
+/**
+ * A place's air with the visible sunrise's and sunset's own beside it (netz-air.js withNetzAir): [tables] by "YYYY-MM-DD|netz" and
+ * "YYYY-MM-DD|shkiya"; the first that has the date is used.
+ */
+class VisibleAirProvider private constructor(private val place: AtmosphereProvider, private val tables: List<Map<String, AtmosphereSpec>>) : AtmosphereProvider {
+    override val monthly get() = place.monthly
+    override fun airFor(date: LocalDate, event: SolarEvent, geo: GeoLocation) = place.airFor(date, event, geo)
+    override fun visibleAir(date: LocalDate, event: SolarEvent): AtmosphereSpec? {
+        val key = key(date, event)
+        return tables.firstNotNullOfOrNull { it[key] }
+    }
+
+    companion object {
+        /** The name of an event's own air in the tables. */
+        fun name(event: SolarEvent) = if (event.isRising) "netz" else "shkiya"
+        fun key(date: LocalDate, event: SolarEvent) = "$date|${name(event)}"
+        /** [place] itself when there are no tables. */
+        fun with(place: AtmosphereProvider, tables: List<Map<String, AtmosphereSpec>>): AtmosphereProvider = if (tables.isEmpty()) place else VisibleAirProvider(place, tables)
+    }
 }
 
 /** A provider built from monthly normals (chainProviders checks the other sources' air against it). */
@@ -223,7 +249,7 @@ object Refraction {
     // ------------------------------------------------------------------------------------------------
     // General ray tracer (ChaiTables / van der Werf physics, without their curve fits)
     // ------------------------------------------------------------------------------------------------
-    private const val G0 = 9.80665
+    internal const val G0 = 9.80665
     const val R_DRY = 287.053
     private val P_EXP = G0 / (R_DRY * ISA_LAPSE)
     private const val RAY_TOP_M = 90000.0
@@ -235,7 +261,7 @@ object Refraction {
     val VAPOUR_BETA = 1 - REFR_KW / REFR_K
     private const val VAPOUR_LIGHT = 1 - 18.016 / 28.964
     const val VAPOUR_SCALE_M = 2000.0
-    private const val GEOPOTENTIAL_R = 6356766.0
+    internal const val GEOPOTENTIAL_R = 6356766.0
     private val US76_UPPER = arrayOf(
         doubleArrayOf(20000.0, 216.65), doubleArrayOf(32000.0, 228.65), doubleArrayOf(47000.0, 270.65),
         doubleArrayOf(51000.0, 270.65), doubleArrayOf(71000.0, 214.65), doubleArrayOf(84852.0, 186.946)
@@ -1673,6 +1699,7 @@ object Refraction {
         val climate = list.firstOrNull { it is ClimatologyProvider }
         return object : AtmosphereProvider {
             override val monthly: AtmosphereProvider? = climate ?: list.firstNotNullOfOrNull { it.monthly }
+            override fun visibleAir(date: LocalDate, event: SolarEvent) = list.firstNotNullOfOrNull { it.visibleAir(date, event) }
             override fun airFor(date: LocalDate, event: SolarEvent, geo: GeoLocation): AtmosphereSpec? {
               for (p in list) {
                 val spec = p.airFor(date, event, geo) ?: continue

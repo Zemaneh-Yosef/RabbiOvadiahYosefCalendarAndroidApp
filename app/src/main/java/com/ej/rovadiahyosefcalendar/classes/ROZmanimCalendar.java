@@ -563,21 +563,7 @@ public class ROZmanimCalendar extends ZmanimCalendar {
 
     /** Whether the place's terrain horizon carries base candidates (the base level may still be missing on a given day). */
     public boolean isBaseLevelAvailable() {
-        return refractionData != null && refractionData.getHorizon() != null && hasBaseCandidates(refractionData.getHorizon());
-    }
-
-    private static boolean hasBaseCandidates(com.ej.rovadiahyosefcalendar.classes.royzmanim.HorizonSet set) {
-        for (com.ej.rovadiahyosefcalendar.classes.royzmanim.HorizonSetPoint p : set.getPoints()) {
-            for (com.ej.rovadiahyosefcalendar.classes.royzmanim.HorizonProfile profile : new com.ej.rovadiahyosefcalendar.classes.royzmanim.HorizonProfile[]{p.getSunrise(), p.getSunset()}) {
-                if (profile == null) continue;
-                for (com.ej.rovadiahyosefcalendar.classes.royzmanim.HorizonPoint q : profile.getPoints()) {
-                    if (q instanceof com.ej.rovadiahyosefcalendar.classes.royzmanim.DemHorizonPoint d && d.getBaseCandidates() != null) {
-                        return true;
-                    }
-                }
-            }
-        }
-        return false;
+        return refractionData != null && refractionData.getHorizon() != null && refractionData.getHorizon().getCarriesBase();
     }
 
     /**
@@ -593,10 +579,12 @@ public class ROZmanimCalendar extends ZmanimCalendar {
         com.ej.rovadiahyosefcalendar.classes.royzmanim.HorizonSet set = refractionData.getHorizon();
         GeoLocation geo = getGeoLocation();
         LocalDate date = getLocalDate();
-        // the candidates for this very place and elevation; while they aren't here (they are asked for), the nearest vantage point's
-        com.ej.rovadiahyosefcalendar.classes.royzmanim.OwnBase own = hasBaseCandidates(set) ? com.ej.rovadiahyosefcalendar.classes.royzmanim.OwnBases.forCalendar(geo, set) : null;
-        ROYSPACalculator.SetBaseLevel rise = calc.baseLevel(date, geo, set, com.ej.rovadiahyosefcalendar.classes.royzmanim.SolarEvent.SUNRISE, getSeaLevelSunrise(), own);
-        ROYSPACalculator.SetBaseLevel set_ = calc.baseLevel(date, geo, set, com.ej.rovadiahyosefcalendar.classes.royzmanim.SolarEvent.SUNSET, getSeaLevelSunset(), own);
+        // the candidates for this very place and elevation; while they aren't here (they are asked for), those
+        // of another height or a place nearby, or the nearest vantage point's
+        com.ej.rovadiahyosefcalendar.classes.royzmanim.OwnBase own = set.getCarriesBase() ? com.ej.rovadiahyosefcalendar.classes.royzmanim.OwnBases.forCalendar(geo, set) : null;
+        com.ej.rovadiahyosefcalendar.classes.royzmanim.OwnBase standIn = own == null ? com.ej.rovadiahyosefcalendar.classes.royzmanim.OwnBases.standIn(geo.getLatitude(), geo.getLongitude(), set) : null;
+        ROYSPACalculator.SetBaseLevel rise = calc.baseLevel(date, geo, set, com.ej.rovadiahyosefcalendar.classes.royzmanim.SolarEvent.SUNRISE, getSeaLevelSunrise(), own, standIn);
+        ROYSPACalculator.SetBaseLevel set_ = calc.baseLevel(date, geo, set, com.ej.rovadiahyosefcalendar.classes.royzmanim.SolarEvent.SUNSET, getSeaLevelSunset(), own, standIn);
         if (rise == null || set_ == null) {
             return null;
         }

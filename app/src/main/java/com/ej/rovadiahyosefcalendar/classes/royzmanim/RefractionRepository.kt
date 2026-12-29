@@ -21,9 +21,11 @@ import java.util.concurrent.Executors
  * Everything the refraction-corrected zmanim need for one place, as the website's refraction-data.js /
  * refraction-snapshot.js / auto-atmosphere.js load it:
  *
- *  - provider:  the air per sunrise / sunset, best first: Open-Meteo path profiles (16 days; else a one-temperature forecast,
- *               NWS in the US or Open-Meteo), the refraction server's profiles (its forecast and climatology), the monthly
- *               normals at the spot (ERA5 via Open-Meteo, else NOAA's station normals), else the calculator's default model;
+ *  - provider:  the air per sunrise / sunset, best first: Open-Meteo path profiles (this week's and next week's days, ready made from our
+ *               server or put together here; else the refraction server's forecast, then a one-temperature forecast, NWS in the US or
+ *               Open-Meteo), the refraction server's profiles (its forecast and climatology), the monthly normals at the spot (ERA5 via
+ *               Open-Meteo, else NOAA's station normals), else the calculator's default model; beside it the visible sunrise's own air,
+ *               along the path from the point it is seen from ([NetzAir]);
  *  - horizon:   the terrain horizon set of the official area around the point, for the visible sunrise;
  *  - haze:      CAMS's haze (averages and forecast), light pollution and the AERONET calibration, for Tzet by the stars.
  *
@@ -46,6 +48,19 @@ object RefractionRepository {
     /** Bump when stored horizons must be fetched again everywhere (as the website's TERRAIN_VERSION). */
     const val TERRAIN_VERSION = "bare-earth-2"
     private const val TERRAIN_CHECK_MS = 24 * 60 * 60 * 1000L
+    /** An outdated horizon's place is asked for again after this (the server is computing it), as is the rest of one that didn't come. */
+    private const val OUTDATED_RETRY_S = 60
+    /** A GFS run is on the server about this long after its time. */
+    private const val GFS_PUBLISH_DELAY_MS = 5 * 60 * 60 * 1000L
+    /**
+     * Whether the visible sunset too has air of its own, along the path from the point it is seen from. Off: nothing is worked out,
+     * downloaded or stored for it, and it has the place's air.
+     */
+    const val VISIBLE_SUNSET_AIR = false
+    /** [VISIBLE_SUNSET_AIR] (tests try both). */
+    @Volatile internal var visibleSunsetAir = VISIBLE_SUNSET_AIR
+    /** The events whose visible time has air of its own. */
+    private val ownAir get() = if (visibleSunsetAir) listOf(SolarEvent.SUNRISE, SolarEvent.SUNSET) else listOf(SolarEvent.SUNRISE)
 
     /** What a calculator is built with for a place; every field may be missing (offline, first run). */
     class RefractionData(
@@ -60,7 +75,18 @@ object RefractionRepository {
         val horizonRetryS: Int? = null,
         /** the forecast was fetched with dew points / relative humidity (the humidity setting) */
         val forecastHasHumidity: Boolean = false,
-    )
+        /** when the visible sunrise's own air was downloaded; null: it has the place's */
+        val netzFetchedAt: Long? = null,
+        /** the forecast is whole path profiles for all the days there should be: not another source's, nor part of a download */
+        val forecastComplete: Boolean = false,
+        /** no forecast could be downloaded (a stored one may be in use) */
+        val forecastFailed: Boolean = false,
+        /** [horizon] is only the forecast days' directions: downloads the whole, stores it, and gives the data with it; null when it can't be had */
+        internal val loadRest: (() -> RefractionData?)? = null,
+    ) {
+        internal fun with(horizon: HorizonSet?, horizonAreaName: String?, horizonRetryS: Int?) = RefractionData(provider, horizon, horizonAreaName, normals, haze, forecastFetchedAt, fromCache, notes,
+            horizonRetryS, forecastHasHumidity, netzFetchedAt, forecastComplete, forecastFailed)
+    }
 
     @Volatile private var dir: File? = null
     private val memory = ConcurrentHashMap<String, RefractionData>()
@@ -187,9 +213,8 @@ object RefractionRepository {
     //               every location inside that area's outline (`outline=1`; just its box from a server without outlines - the
     //               smallest box where they overlap). A point in no known area gets a horizon for the point itself, which serves
     //               only within GPS noise.
-    //  - forecast:  the weather model's cell around the observer, as Open-Meteo reported it. Several models are on projected
-    //               grids (and Europe's mixes them), so a location must lie within half a cell of the reported centre: the
-    //               circle inside the cell ([forecastCellRadiusM]).
+    //  - forecast:  its path moves with the place, and is blended between the model's cells, so no cell's edge matters: it serves
+    //               [FORECAST_REUSE_M] around the place it was asked for.
     //  - normals:   the reanalysis cell Open-Meteo reported (ERA5-Land, 0.1 degrees; a coarser ERA5 cell holds that square too).
     //  - haze:      the CAMS cell Open-Meteo reported (0.4 degrees); a location within 0.125 degrees of its centre is surely in it.
     //  - sky:       the light-pollution atlas pixel the refraction server reads (30 arc-seconds from 85.0542 N, 180 W - as its
@@ -199,6 +224,7 @@ object RefractionRepository {
     // GPS noise.
 
     internal const val GPS_NOISE_M = 25.0
+    internal const val FORECAST_REUSE_M = 250.0
     private const val NORMALS_HALF_CELL_DEG = 0.05
     private const val HAZE_HALF_CELL_DEG = 0.125
     // the World Atlas grid as the refraction server reads it (zemaneh-shamayim light_pollution.py: TOP, LEFT, PX)
@@ -207,19 +233,11 @@ object RefractionRepository {
     private const val SKY_PX = 0.008333330000000002
     private fun skyPixel(lat: Double, lon: Double) = Pair(Math.floor((SKY_TOP - lat) / SKY_PX), Math.floor((lon - SKY_LEFT) / SKY_PX))
 
-    /** Half the cell of the finest model behind a place's forecast (see [OpenMeteoPath.chooseModel]): the circle inside it. */
-    private fun forecastCellRadiusM(lat: Double, lon: Double): Double {
-        val lonM = 111320.0 * kotlin.math.cos(Math.toRadians(lat))
-        return when (OpenMeteoPath.chooseModel(lat, lon)) {
-            "gem_seamless" -> 1_250.0                 // Canada: HRDPS 2.5 km
-            // Europe and Israel: ICON-D2 0.02 degrees in central Europe, else ICON-EU 0.0625 degrees
-            "icon_seamless" -> if (lat in 43.18..58.08 && lon in -3.94..20.34) 0.01 * lonM else 0.03125 * lonM
-            else -> if (lat in 24.0..50.0 && lon in -125.0..-66.0) 1_500.0 // contiguous US: HRRR 3 km
-                    else 0.055 * lonM                 // elsewhere: GFS 0.11 degrees
-        }
-    }
+    private enum class Kind(val file: String) { HORIZON("static"), FORECAST("forecast$AIR_VERSION"), NORMALS("normals"), HAZE("haze"), SKY("sky") }
 
-    private enum class Kind(val file: String) { HORIZON("static"), FORECAST("forecast"), NORMALS("normals"), HAZE("haze"), SKY("sky") }
+    /** The visible sunrise's own air ([NetzAir]), kept with the horizon it is of. Its name has the air's version, as the forecast's: another's is never read. */
+    private const val NETZ_FILE = "netz$AIR_VERSION"
+    private val AIR_OF_ANY_VERSION = Regex("\\.(forecast|netz)\\d*\\.json$")
 
     private class Spot(val lat: Double, val lon: Double) { val id = placeId(lat, lon) }
 
@@ -267,6 +285,8 @@ object RefractionRepository {
         if (knownLoaded) return
         val d = dir ?: return
         knownLoaded = true
+        // air worked out another way (an older version of the app's): of no use any more
+        d.listFiles { f -> AIR_OF_ANY_VERSION.containsMatchIn(f.name) && !f.name.endsWith(".${Kind.FORECAST.file}.json") && !f.name.endsWith(".$NETZ_FILE.json") }?.forEach { it.delete() }
         d.listFiles { f -> f.name.endsWith(".cells.json") }?.forEach { f ->
             val s = spotOf(f.name, ".cells.json") ?: return@forEach
             readJson(f)?.let { cells[s.id] = it }
@@ -346,8 +366,7 @@ object RefractionRepository {
                     && (h.optJSONArray("polygons")?.let { outlineContains(it, lat, lon) } ?: true)
                 else metres(s.lat, s.lon, lat, lon) <= GPS_NOISE_M
             }
-            Kind.FORECAST -> centre("forecast")?.let { metres(it[0], it[1], lat, lon) <= forecastCellRadiusM(lat, lon) }
-                ?: (metres(s.lat, s.lon, lat, lon) <= GPS_NOISE_M)
+            Kind.FORECAST -> metres(s.lat, s.lon, lat, lon) <= if (centre("forecast") != null) FORECAST_REUSE_M else GPS_NOISE_M
             Kind.NORMALS -> centre("normals")?.let { Math.abs(it[0] - lat) <= NORMALS_HALF_CELL_DEG && lonDiff(it[1], lon) <= NORMALS_HALF_CELL_DEG }
                 ?: (metres(s.lat, s.lon, lat, lon) <= GPS_NOISE_M)
             Kind.HAZE -> centre("haze")?.let { Math.abs(it[0] - lat) <= HAZE_HALF_CELL_DEG && lonDiff(it[1], lon) <= HAZE_HALF_CELL_DEG }
@@ -459,36 +478,6 @@ object RefractionRepository {
 
     // ------------------------------------------------------------------------------------- snapshot (stored forecast)
 
-    private fun specToJson(spec: AtmosphereSpec): JSONObject = when (spec) {
-        is SurfaceAir -> JSONObject().apply {
-            put("temperatureC", spec.temperatureC)
-            spec.pressureMb?.let { put("pressureMb", it) }; spec.heightM?.let { put("heightM", it) }
-            spec.dewPointC?.let { put("dewPointC", it) }; spec.relativeHumidity?.let { put("relativeHumidity", it) }
-            spec.source?.let { put("source", it) }; spec.key?.let { put("key", it) }
-        }
-        is PathAir -> JSONObject().apply {
-            put("key", spec.identityKey); spec.source?.let { put("source", it) }
-            put("path", JSONArray().also { a ->
-                for (p in spec.path) a.put(JSONObject().apply {
-                    put("distanceKm", p.distanceKm); if (p.water) put("water", true); p.skinC?.let { put("skinC", it) }
-                    put("levels", JSONArray().also { la ->
-                        for (l in p.levels) la.put(JSONObject().apply {
-                            put("h", l.h); put("t", l.t); put("p", l.p); l.td?.let { put("td", it) }; l.rh?.let { put("rh", it) }
-                        })
-                    })
-                })
-            })
-        }
-    }
-
-    private fun specFromJson(j: JSONObject): AtmosphereSpec? {
-        val path = j.optJSONArray("path")
-        if (path != null) return PathAir(ServerPathAtmosphere.parseProfiles(path), j.optString("key").ifEmpty { null }, j.optString("source").ifEmpty { null })
-        if (!j.has("temperatureC")) return null
-        return SurfaceAir(j.getDouble("temperatureC"), WeatherHttp.numOrNull(j, "pressureMb"), WeatherHttp.numOrNull(j, "heightM"),
-            WeatherHttp.numOrNull(j, "dewPointC"), WeatherHttp.numOrNull(j, "relativeHumidity"), j.optString("source").ifEmpty { null }, j.optString("key").ifEmpty { null })
-    }
-
     /** The provider's answers for every sunrise / sunset in a range (what is stored of a forecast). */
     private fun snapshotProvider(provider: AtmosphereProvider, geo: GeoLocation, from: LocalDate, days: Int): JSONObject {
         val table = JSONObject()
@@ -496,7 +485,7 @@ object RefractionRepository {
             val date = from.plusDays(i.toLong())
             for (ev in SolarEvent.entries) {
                 val spec = try { provider.airFor(date, ev, geo) } catch (e: Exception) { null } ?: continue
-                table.put("$date|${ev.name.lowercase()}", specToJson(spec))
+                table.put(AirTable.key(date, ev), AirTable.specToJson(spec))
             }
         }
         return table
@@ -505,27 +494,57 @@ object RefractionRepository {
     private fun providerFromSnapshot(table: JSONObject): AtmosphereProvider {
         val parsed = HashMap<String, AtmosphereSpec?>()
         return AtmosphereProvider { date, event, _ ->
-            val k = "$date|${event.name.lowercase()}"
+            val k = AirTable.key(date, event)
             synchronized(parsed) {
-                if (!parsed.containsKey(k)) parsed[k] = table.optJSONObject(k)?.let { specFromJson(it) }
+                if (!parsed.containsKey(k)) parsed[k] = table.optJSONObject(k)?.let { AirTable.specFromJson(it) }
                 parsed[k]
             }
         }
     }
 
-    /**
-     * Yesterday's air from the forecast stored before (null: none): a new forecast begins with today ([OpenMeteoPath.pastDays]), and
-     * yesterday's times (last night's, a day swiped back, the watch's) keep the forecast they had.
-     */
-    private fun yesterdayFrom(stored: JSONObject?, lon: Double, humidity: Boolean): AtmosphereProvider? {
-        if (stored == null || stored.optBoolean("humidity") != humidity) return null
-        val old = stored.optJSONObject("table") ?: return null
-        val kept = JSONObject()
-        for (ev in SolarEvent.entries) {
-            val k = "${yesterdayAt(lon)}|${ev.name.lowercase()}"
-            old.optJSONObject(k)?.takeIf { it.optString("source") == "forecast" }?.let { kept.put(k, it) }
-        }
-        return if (kept.length() == 0) null else providerFromSnapshot(kept)
+    /** Whether a stored forecast is Open-Meteo's profiles along the line of sight (one stored without its kind: only those report a cell). */
+    private fun isPath(forecast: JSONObject) = if (forecast.has("kind")) forecast.optString("kind") == "path" else forecast.has("cell")
+
+    /** Whether a stored forecast is whole path profiles, up to the last day there should be. */
+    private fun isComplete(forecast: JSONObject, lon: Double) =
+        isPath(forecast) && !forecast.optBoolean("partial") && forecast.optString("through") >= lastForecastDay(lon).toString()
+
+    private fun ageMs(forecast: JSONObject) = DataEnvironment.now() - forecast.optLong("fetchedAt")
+
+    /** Only the events a provider has forecast path profiles for. */
+    private fun pathEventsOnly(p: AtmosphereProvider) =
+        AtmosphereProvider { date, event, geo -> (p.airFor(date, event, geo) as? PathAir)?.takeIf { it.key?.startsWith("srv|climatology") != true } }
+
+    /** Stores a place's forecast, unless it is only part of one and a whole one (stored meanwhile, perhaps) is there. */
+    @Synchronized
+    private fun storeForecast(p: Spot, forecast: JSONObject, cell: DoubleArray?) {
+        val file = fileFor(p.id, Kind.FORECAST.file)
+        if (forecast.optBoolean("partial") && readJson(file)?.let { isPath(it) && !it.optBoolean("partial") && ageMs(it) <= FORECAST_MAX_AGE_MS } == true) return
+        writeJson(p.id, file, forecast)
+        cell?.let { setCell(p.id, "forecast", cellOf(it[0], it[1])) }
+        remember(Kind.FORECAST, p)
+    }
+
+    /** The visible sunrise's own air as stored with a horizon; null: none of use. */
+    private fun readNetz(horizonId: String): NetzAir? = try {
+        readJson(fileFor(horizonId, NETZ_FILE))?.let { NetzAir.fromJson(it) }
+            ?.takeIf { DataEnvironment.now() - it.fetchedAt <= FORECAST_MAX_AGE_MS && it.has(ownAir) }?.only(ownAir)
+    } catch (e: Exception) {
+        null
+    }
+
+    /** [place] with the visible sunrise's own air beside it. */
+    private fun withNetz(place: AtmosphereProvider?, netz: List<NetzAir>): AtmosphereProvider? =
+        if (netz.isEmpty()) place else VisibleAirProvider.with(place ?: AtmosphereProvider { _, _, _ -> null }, netz.map { it.table })
+
+    /** The last day of the forecast downloaded at this longitude. */
+    private fun lastForecastDay(lon: Double): LocalDate = yesterdayAt(lon).plusDays(1).let { it.plusDays(OpenMeteoPath.forecastDays(it.dayOfWeek.value) - 1L) }
+
+    /** When a server's run (its cycle, "yyyymmddhh") was out, epoch ms; 0: not known. */
+    private fun serverRunAvailableAt(cycle: String?): Long = try {
+        java.time.LocalDateTime.parse(cycle!!, java.time.format.DateTimeFormatter.ofPattern("uuuuMMddHH")).toInstant(ZoneOffset.UTC).toEpochMilli() + GFS_PUBLISH_DELAY_MS
+    } catch (e: Exception) {
+        0L
     }
 
     private fun yesterdayAt(lon: Double): LocalDate =
@@ -728,16 +747,17 @@ object RefractionRepository {
         }
         val jsonSize = horizonFile(p.horizon.id, JSON_HORIZON)?.length() ?: 0L
         val stat = readHorizon(p.horizon.id)
-        val fc = readJson(fileFor(p.forecast.id, Kind.FORECAST.file))?.takeIf { DataEnvironment.now() - it.optLong("fetchedAt") <= FORECAST_MAX_AGE_MS }
+        val fc = readJson(fileFor(p.forecast.id, Kind.FORECAST.file))?.takeIf { ageMs(it) <= FORECAST_MAX_AGE_MS }
+        val netz = listOfNotNull(readNetz(p.horizon.id))
         val haze = hazeFromStored(readJson(fileFor(p.haze.id, Kind.HAZE.file)), readSky(p.sky.id))
         val normals = readNormals(p.normals.id)
-        if (stat == null && fc == null && haze == null && normals == null) return null
+        if (stat == null && fc == null && haze == null && normals == null && netz.isEmpty()) return null
         readClimateEnvelope(rawLat, rawLon)// for the guardrails, before the provider is used
         // a damaged stored horizon, or another place's (AtmosphereGuard), is not used: downloaded again
         val horizon = guardHorizon(stat?.first, rawLat, rawLon, "stored horizon")?.let { try { HorizonClient.ServerHorizon(it) } catch (e: Exception) { null } }
         val provider = Refraction.chainProviders(fc?.optJSONObject("table")?.let { providerFromSnapshot(it) }, normals?.provider())
-        val data = RefractionData(provider, horizon?.set, horizon?.areaName, normals, haze, fc?.optLong("fetchedAt"), true, emptyList(),
-            forecastHasHumidity = fc?.optBoolean("humidity") == true)
+        val data = RefractionData(withNetz(provider, netz), horizon?.set, horizon?.areaName, normals, haze, fc?.optLong("fetchedAt"), true, emptyList(),
+            forecastHasHumidity = fc?.optBoolean("humidity") == true, netzFetchedAt = netz.firstOrNull()?.fetchedAt, forecastComplete = fc != null && isComplete(fc, p.forecast.lon))
         memory[p.key] = data
         if (horizon != null) fetchers.execute { packStored(p.horizon.id, horizon, stat?.second, jsonSize) }
         return data
@@ -751,6 +771,9 @@ object RefractionRepository {
     fun loadAsync(lat: Double, lon: Double, force: Boolean = false, onDone: ((RefractionData) -> Unit)? = null) {
         loadInBackground(lat, lon, force, null) { data -> if (data != null) onDone?.invoke(data) }
     }
+
+    /** Loads a place again whose horizon lacks what stands in for its own base level ([OwnBases]). */
+    internal fun loadAgain(lat: Double, lon: Double, heightM: Double) = loadInBackground(lat, lon, false, heightM, null)
 
     /** How many times a place asks the server again for a horizon it is still building. */
     private const val HORIZON_RETRIES = 4
@@ -769,18 +792,25 @@ object RefractionRepository {
         RefractionStatus.downloadStarted(lat, lon)
         executor.execute {
             var data: RefractionData? = null
+            var restMissing = false
             try {
                 val before = if (dir == null) null else memory[places(lat, lon).key]
                 // the screens are redrawn with the times as soon as they are in, without waiting for the haze
-                data = load(lat, lon, force, heightM) { notifyListeners(lat, lon) }
+                data = load(lat, lon, force, heightM, quick = true) { notifyListeners(lat, lon) }
                 if (data !== before) notifyNewData(lat, lon)
+                // a new place's next days are shown by now: the rest of its horizon
+                data.loadRest?.let { rest ->
+                    val whole = rest()
+                    if (whole != null) { data = whole; notifyNewData(lat, lon) } else restMissing = true
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "refraction data failed", e)
             } finally {
-                val failed = data == null || if (RefractionSupport.weather) data.forecastFetchedAt == null || data.notes.any { it.startsWith("forecast download failed") }
-                    else if (RefractionSupport.terrain) data.horizon == null && data.horizonRetryS == null
-                    else data.haze == null
-                val retryS = data?.takeIf { it.horizon == null }?.horizonRetryS
+                val failed = data == null || if (RefractionSupport.weather) data!!.forecastFetchedAt == null || data!!.forecastFailed
+                    else if (RefractionSupport.terrain) data!!.horizon == null && data!!.horizonRetryS == null
+                    else data!!.haze == null
+                // (one still being computed, computed again after a change of the server's method, or of which only the first days are here)
+                val retryS = if (restMissing) OUTDATED_RETRY_S else data?.horizonRetryS
                 val key = String.format(Locale.ROOT, "%.5f,%.5f", lat, lon)
                 val retries = if (retryS == null) 0 else horizonRetries.merge(key, 1, Int::plus) ?: 1
                 val retry = retryS != null && retries <= HORIZON_RETRIES
@@ -805,18 +835,19 @@ object RefractionRepository {
      * when they are still loading once the rest is in, `onEarly` gets the data with the stored haze (the screens are redrawn with
      * it), and the call returns once the haze is in too.
      * @param heightM the elevation the calendar uses there: with it, the place's own base level is loaded too ([OwnBases])
+     * @param quick on a place's first visit, only the forecast days' directions of the horizon ([RefractionData.loadRest] gives the whole)
      * @param onEarly runs on the calling thread with the data without the new haze, only when the haze is still loading
      */
     @JvmStatic
     @JvmOverloads
-    fun load(rawLat: Double, rawLon: Double, force: Boolean = false, heightM: Double? = null, onEarly: ((RefractionData) -> Unit)? = null): RefractionData {
+    fun load(rawLat: Double, rawLon: Double, force: Boolean = false, heightM: Double? = null, quick: Boolean = false, onEarly: ((RefractionData) -> Unit)? = null): RefractionData {
         val times = LoadTimes()
         val p = places(rawLat, rawLon)
         inUse = p.ids
         val now = DataEnvironment.now()
         // reading a place counts as using it, for the pruning by age
         for (s in p.ids) {
-            for (k in Kind.entries) fileFor(s, k.file)?.takeIf { it.isFile }?.setLastModified(now)
+            for (k in Kind.entries.map { it.file } + NETZ_FILE) fileFor(s, k)?.takeIf { it.isFile }?.setLastModified(now)
             horizonFile(s, PACKED_HORIZON)?.takeIf { it.isFile }?.setLastModified(now)
         }
 
@@ -826,10 +857,14 @@ object RefractionRepository {
         val useHaze = RefractionSupport.hazeTzet
         val useHumidity = RefractionSupport.humidity
         val stat = readHorizon(p.horizon.id)
-        val storedForecast = readJson(fileFor(p.forecast.id, Kind.FORECAST.file))
+        val storedForecast = readJson(fileFor(p.forecast.id, Kind.FORECAST.file))?.takeIf { ageMs(it) <= FORECAST_MAX_AGE_MS }
+        val storedNetz = readNetz(p.horizon.id)
         val fcLat = p.forecast.lat
         val fcLon = p.forecast.lon
         val geo = GeoLocation(p.forecast.id, fcLat, fcLon, 0.0, java.time.ZoneOffset.UTC)
+        val lastDay = lastForecastDay(fcLon)
+        // a forced reload asks Open-Meteo again even while a 429's wait runs
+        if (force) WeatherHttp.unblockOpenMeteo()
 
         // each part keeps its own notes: they are put together in one order whichever finishes first
         val climateNotes = ArrayList<String>()
@@ -837,6 +872,7 @@ object RefractionRepository {
         val horizonNotes = ArrayList<String>()
         val normalsNotes = ArrayList<String>()
         val forecastNotes = ArrayList<String>()
+        val netzNotes = ArrayList<String>()
 
         // in place before the provider is used (the guardrails read it then): waited for before the forecast is stored
         val climate = fetch { if (useWeather) times.time("climate envelope") { loadClimateEnvelope(rawLat, rawLon) }?.let { climateNotes.add(it) } }
@@ -844,10 +880,23 @@ object RefractionRepository {
         val hazeTask = fetch { if (useHaze) times.time("haze") { loadHaze(p.haze.lat, p.haze.lon, p.sky, hazeNotes, force, reference = false, times) } else null }
 
         // the stored horizon, checked about once a day against the server's terrain, downloaded again only where that changed
-        val horizonTask = fetch { times.time("horizon") { loadHorizon(p, stat, rawLat, rawLon, now, force, useTerrain, horizonNotes) }.also { (h, _) ->
-            // with the horizon, so that the first times shown are already the person's own
-            if (h != null && useTerrain && heightM != null) times.time("own base level") { OwnBases.load(rawLat, rawLon, heightM, h.set, horizonNotes) }
-        } }
+        val area = AreaHorizon(p, stat, rawLat, rawLon, now, horizonNotes)
+        val areaTask = fetch { times.time("horizon") { area.load(force, useTerrain, quick) } }
+        // the person's own base level, with the horizon, so that the first times shown are already theirs
+        val baseHeightM = heightM?.takeIf { useTerrain && it.isFinite() }
+        val earlyBase = if (area.stored == null && baseHeightM != null && dir != null) OwnBases.early(rawLat, rawLon, baseHeightM) else null
+        val horizonTask = fetch {
+            var outcome = areaTask.await()
+            val set = outcome.horizon?.set
+            if (set != null && baseHeightM != null) times.time("own base level") {
+                OwnBases.load(rawLat, rawLon, baseHeightM, set, horizonNotes, earlyBase)
+                // without it what stands in is one kept nearby, else the vantage points' candidates: so the horizon that has those
+                if (dir != null && OwnBases.isLacking(rawLat, rawLon, baseHeightM, set))
+                    try { outcome = area.download(TERRAIN_VERSION, base = true) } catch (e: Exception) { horizonNotes.add("horizon with base levels: ${e.message}") }
+            }
+            area.store(outcome)
+            outcome
+        }
 
         val normalsTask = fetch {
             val storedNormals = readNormals(p.normals.id)
@@ -869,13 +918,24 @@ object RefractionRepository {
         }
 
         // ── the forecast: path profiles (else one temperature), and the server's profiles, side by side ──
+        // current: no model behind it has published a newer run since it was fetched (ModelRuns), and it is whole. A stored fallback is never
+        // current: Open-Meteo is asked again (unless a 429's wait still runs); nor is one without humidity when humidity is wanted
+        val freshTask = fetch {
+            useWeather && !force && storedForecast != null && (!useHumidity || storedForecast.optBoolean("humidity"))
+                && storedForecast.optString("through") >= lastDay.toString()
+                && (isComplete(storedForecast, fcLon) || WeatherHttp.openMeteoBlockedUntil() > 0)
+                && times.time("forecast run check") { forecastState(fcLat, fcLon, storedForecast.optLong("fetchedAt"), network = true).current }
+        }
+        /** cells the place's air and the visible sunrise's share */
+        val shared = WeatherCells()
+        val serverAir = fetch { if (!useWeather || freshTask.await()) null else times.time("server air") { ServerAir.request(fcLat, fcLon, useHumidity, false, lastDay) } }
+        val netzTask = fetch {
+            // from the area's vantage points: it needs no base level of this location's own
+            if (!useWeather) emptyList() else times.time("netz air") { loadNetzAir(areaTask.await().horizon, p.horizon, storedNetz, force, useHumidity, shared, netzNotes, serverAir) }
+        }
         val forecastTask = fetch {
             if (!useWeather) return@fetch null
-            // current: no model behind it has published a newer run since it was fetched (ModelRuns)
-            // a forecast stored without humidity is fetched again when humidity is wanted
-            val fresh = !force && storedForecast != null && (!useHumidity || storedForecast.optBoolean("humidity"))
-                && times.time("forecast run check") { forecastState(fcLat, fcLon, storedForecast.optLong("fetchedAt"), network = true).current }
-            if (fresh) return@fetch FetchedForecast(true, null, null)
+            if (freshTask.await()) return@fetch FetchedForecast(true, null, null, null)
             val serverNotes = ArrayList<String>()
             val server = fetch {
                 times.time("server profiles") {
@@ -886,9 +946,11 @@ object RefractionRepository {
                     } catch (e: Exception) { serverNotes.add("refraction server: ${e.message}"); null }
                 }
             }
-            val path = times.time("Open-Meteo path") {
+            val path = serverAir.await()?.let { PathForecast(it.place, it.cell, null) } ?: times.time("Open-Meteo path") {
                 try {
-                    OpenMeteoPath.create(fcLat, fcLon, humidity = useHumidity).also { o -> o.lastError?.let { forecastNotes.add("Open-Meteo path profiles (partly): ${it.message}") } }
+                    val o = OpenMeteoPathAtmosphere.create(fcLat, fcLon, OpenMeteoPathAtmosphere.Options(humidity = useHumidity, shared = shared))
+                    o.lastError?.let { forecastNotes.add("Open-Meteo path profiles (partly): ${it.message}") }
+                    PathForecast(o, o.cell, o.lastError)
                 } catch (e: Exception) { forecastNotes.add("Open-Meteo path profiles: ${e.message}"); null }
             }
             val single: FetchedProvider? = if (path != null) null else times.time("one-temperature forecast") {
@@ -899,10 +961,11 @@ object RefractionRepository {
             }
             val serverPaths = server.await()
             forecastNotes.addAll(serverNotes)
-            FetchedForecast(false, path ?: single, serverPaths, path?.cell)
+            FetchedForecast(false, path, single, serverPaths)
         }
 
-        val (horizon, horizonRetryS) = horizonTask.await()
+        val outcome = horizonTask.await()
+        val horizon = outcome.horizon
         val normals = normalsTask.await()
         val fetched = forecastTask.await()
         climate.await()
@@ -911,134 +974,217 @@ object RefractionRepository {
         var fetchedAt: Long? = null
         var fromCache = false
         var hasHumidity = false
+        var complete = false
+        var failed = false
+        val monthly = normals?.provider()
+        fun ageText(forecast: JSONObject) = "${Math.round((now - forecast.optLong("fetchedAt")) / 60000.0)} min old"
+        /** a stored forecast in use, whose download time the times rest on */
+        fun useStored(stored: JSONObject, air: AtmosphereProvider?) {
+            provider = air
+            fetchedAt = stored.optLong("fetchedAt")
+            fromCache = true
+            hasHumidity = stored.optBoolean("humidity")
+            complete = isComplete(stored, fcLon)
+        }
         if (!useWeather) {
             // ── the weather is off: the terrain and the haze only, with the default refraction ──
         } else if (fetched!!.fresh) {
             // ── fresh forecast in storage: no Open-Meteo request ──
-            forecastNotes.add("forecast from storage (${(now - storedForecast!!.optLong("fetchedAt")) / 60000} min old)")
-            provider = Refraction.chainProviders(providerFromSnapshot(storedForecast.getJSONObject("table")), normals?.provider())
-            fetchedAt = storedForecast.optLong("fetchedAt")
-            fromCache = true
-            hasHumidity = storedForecast.optBoolean("humidity")
+            forecastNotes.add("forecast from storage (${ageText(storedForecast!!)})")
+            useStored(storedForecast, Refraction.chainProviders(providerFromSnapshot(storedForecast.getJSONObject("table")), monthly))
         } else {
-            val forecast = fetched.forecast
+            val path = fetched.path
             val serverPaths = fetched.serverPaths
-            val gotForecast = forecast != null || (serverPaths?.eventCount ?: 0) > 0
-            if (gotForecast) {
-                provider = Refraction.chainProviders(forecast, yesterdayFrom(storedForecast, fcLon, useHumidity), serverPaths, normals?.provider())
+            // without the path profiles: the server's forecast along the path (GFS, about 7 days), then the single temperature for the dates it
+            // doesn't reach
+            val download = if (path != null) Refraction.chainProviders(path.air, serverPaths, monthly)
+                else Refraction.chainProviders(serverPaths?.forecastProvider, fetched.single, serverPaths, monthly)
+            val gotForecast = path != null || fetched.single != null || (serverPaths?.eventCount ?: 0) > 0
+            // incomplete: the path profiles came back, but a model failed
+            val partial = path?.problem != null
+            failed = !gotForecast
+            if ((path == null || partial) && storedForecast != null && isPath(storedForecast)) {
+                // a stored path forecast and a download that is not a complete one: the stored one is used with it, and kept rather than overwritten
+                val fromStore = pathEventsOnly(providerFromSnapshot(storedForecast.getJSONObject("table")))
+                val serverNewer = !partial && serverRunAvailableAt(serverPaths?.cycle) > storedForecast.optLong("fetchedAt")
+                val age = ageText(storedForecast)
+                forecastNotes.add(
+                    if (partial) "path forecast incomplete; the stored one ($age) fills in and is kept"
+                    else if (serverNewer) "path forecast download failed; the server's newer run along the path first, then the stored one ($age)"
+                    else "path forecast download failed; using the stored one ($age)")
+                useStored(storedForecast, Refraction.chainProviders(if (partial) path!!.air else if (serverNewer) serverPaths?.forecastProvider else null, fromStore, download))
+                complete = false
+                // what the times rest on: the new download when it is in use, else the stored one
+                if (partial || serverNewer) { fetchedAt = now; fromCache = false; hasHumidity = hasHumidity && useHumidity }
+            } else if (gotForecast) {
+                provider = download
+                val new = JSONObject().put("fetchedAt", now).put("kind", if (path != null) "path" else "fallback").put("through", lastDay.toString())
+                if (partial) new.put("partial", true)
+                if (useHumidity) new.put("humidity", true)
+                path?.cell?.let { new.put("cell", cellOf(it[0], it[1])) }
                 times.time("snapshot") {
-                    writeJson(p.forecast.id, fileFor(p.forecast.id, Kind.FORECAST.file), JSONObject().apply {
-                        put("fetchedAt", now)
-                        if (useHumidity) put("humidity", true)
-                        put("table", snapshotProvider(provider!!, geo, yesterdayAt(fcLon), FORECAST_DAYS))
-                    })
+                    new.put("table", snapshotProvider(download, geo, yesterdayAt(fcLon), FORECAST_DAYS))
+                    storeForecast(p.forecast, new, path?.cell)
                 }
-                fetched.cell?.let { setCell(p.forecast.id, "forecast", cellOf(it[0], it[1])) }
-                remember(Kind.FORECAST, p.forecast)
                 fetchedAt = now
                 hasHumidity = useHumidity
-            } else if (storedForecast != null && now - storedForecast.optLong("fetchedAt") <= FORECAST_MAX_AGE_MS) {
+                complete = path != null && !partial
+            } else if (storedForecast != null) {
                 // offline / every source failed: a stored forecast (even past its TTL) beats the normals
                 forecastNotes.add("forecast download failed; using the stored one")
-                provider = Refraction.chainProviders(providerFromSnapshot(storedForecast.getJSONObject("table")), normals?.provider())
-                fetchedAt = storedForecast.optLong("fetchedAt")
-                fromCache = true
-                hasHumidity = storedForecast.optBoolean("humidity")
+                useStored(storedForecast, Refraction.chainProviders(providerFromSnapshot(storedForecast.getJSONObject("table")), monthly))
             } else {
-                provider = normals?.provider()
+                provider = monthly
             }
         }
-        fun dataWith(haze: HazeData?, hazeNotes: List<String>) = RefractionData(
-            provider, horizon?.set, horizon?.areaName, if (useWeather) normals else null, haze, fetchedAt, fromCache,
-            climateNotes + hazeNotes + horizonNotes + normalsNotes + forecastNotes, horizonRetryS, hasHumidity,
-        )
+        val netz = netzTask.await()
+        if (provider != null) provider = withNetz(provider, netz)
+
         // what was just stored may now serve this spot from other places: key the data both ways
-        fun keep(d: RefractionData) {
+        fun keep(d: RefractionData): RefractionData {
             memory[p.key] = d
             memory[places(rawLat, rawLon).key] = d
+            return d
+        }
+        fun dataWith(haze: HazeData?, hazeNotes: List<String>): RefractionData {
+            val d = RefractionData(
+                provider, horizon?.set, horizon?.areaName, if (useWeather) normals else null, haze, fetchedAt, fromCache,
+                climateNotes + hazeNotes + horizonNotes + normalsNotes + forecastNotes + netzNotes, outcome.retryS, hasHumidity,
+                netz.firstOrNull()?.fetchedAt, complete, failed,
+                loadRest = if (horizon?.set?.window == null) null else fun(): RefractionData? {
+                    val whole = try { area.download(TERRAIN_VERSION) } catch (e: Exception) { Log.w(TAG, "the rest of the horizon: ${e.message}"); return null }
+                    area.store(whole)
+                    // (with the newest haze: `memory` has the data as last kept)
+                    return memory[p.key]?.let { keep(it.with(whole.horizon?.set, whole.horizon?.areaName, whole.retryS)) }
+                },
+            )
+            return keep(d)
         }
 
         val readyMs = times.elapsedMs()
         val early = onEarly != null && useHaze && !hazeTask.isDone
         if (early) {
             val d = dataWith(if (useHaze) hazeFromStored(readJson(fileFor(p.haze.id, Kind.HAZE.file)), readSky(p.sky.id)) else null, emptyList())
-            keep(d)
             try { onEarly!!(d) } catch (e: Exception) { Log.e(TAG, "onEarly failed", e) }
         }
         val result = dataWith(hazeTask.await(), hazeNotes)
-        keep(result)
         Log.i(TAG, "Weather data: ${times.summary(readyMs, early)}")
         if (result.notes.isNotEmpty()) Log.i(TAG, "refraction data for ${p.key}: ${result.notes}")
         return result
     }
 
-    /** The forecast part of a load: whether the stored one is still current, else what was fetched (each may be null). */
-    private class FetchedForecast(val fresh: Boolean, val forecast: AtmosphereProvider?, val serverPaths: ServerPathAtmosphere?, val cell: DoubleArray? = null)
+    /** The path profiles, from our server ready made or worked out here; [problem]: what is missing from them. */
+    private class PathForecast(val air: AtmosphereProvider, val cell: DoubleArray?, val problem: Exception?)
 
-    /** The stored horizon, checked about once a day against the server's terrain, downloaded again only where that changed. */
-    private fun loadHorizon(p: Places, stat: Pair<HorizonClient.RawHorizon?, Long?>?, rawLat: Double, rawLon: Double, now: Long, force: Boolean, useTerrain: Boolean,
-                            notes: MutableList<String>): Pair<HorizonClient.ServerHorizon?, Int?> {
-        val hLat = p.horizon.lat
-        val hLon = p.horizon.lon
-        // a damaged stored horizon, or another place's (AtmosphereGuard), is not used: downloaded again
-        val storedHorizon = guardHorizon(stat?.first, rawLat, rawLon, "stored horizon")
-        /** a horizon that can't be this place's terrain: refused (the stored one is kept, else none) */
-        fun guarded(h: HorizonClient.RawHorizon): HorizonClient.RawHorizon = guardHorizon(h, rawLat, rawLon, "server horizon") ?: throw HorizonRefusedException()
-        // kept in the place's cells since the check is daily (rewriting the horizon for it was a ~10 MB file a day); older files carry it
-        val storedCheckedAt = maxOf(stat?.second ?: 0L, cells[p.horizon.id]?.optLong("terrainCheckedAt", 0L) ?: 0L).takeIf { it > 0 }
-        var terrainCheckedAt = storedCheckedAt
-        var horizonRetryS: Int? = null
-        val horizonJson: HorizonClient.RawHorizon? = if (!useTerrain) storedHorizon else try {
-            when {
-                storedHorizon == null -> guarded(HorizonClient.fetchHorizonForArea(REFRACTION_SERVER, hLat, hLon, version = TERRAIN_VERSION)).also { terrainCheckedAt = now }
-                !force && terrainCheckedAt != null && now - terrainCheckedAt!! < TERRAIN_CHECK_MS -> storedHorizon
-                else -> {
-                    val current = HorizonClient.fetchTerrainVersion(REFRACTION_SERVER, hLat, hLon)
-                    if (HorizonClient.sameTerrain(current, HorizonClient.terrainOf(storedHorizon.meta))) { terrainCheckedAt = now; storedHorizon }
-                    else {
-                        notes.add("terrain changed here: horizon downloaded again")
-                        // a new URL, so a cached copy of the old one isn't used
-                        guarded(HorizonClient.fetchHorizonForArea(REFRACTION_SERVER, hLat, hLon, version = "$TERRAIN_VERSION.${current.layers ?: "-"}.${current.fine ?: "-"}.${current.algo}.${current.base ?: "-"}")).also { terrainCheckedAt = now }
-                    }
-                }
-            }.also { if (it !== storedHorizon || terrainCheckedAt == now) ElevationSetting.reportServerReachable(true) }
-        } catch (e: Exception) {
-            notes.add("horizon: ${e.message}")
-            if (e is HorizonClient.HorizonPendingException) horizonRetryS = e.retryAfterS
-            // the elevation setting's default falls back to the old one (on in Israel only) while the server can't be reached:
-            // no connection, or no answer from it (a server error). An answer that something is missing or still building is one.
-            if (e is java.io.IOException) ElevationSetting.reportServerReachable(serverAnswered(e))
-            storedHorizon
-        }
-        val horizon = horizonJson?.let { try { HorizonClient.ServerHorizon(it) } catch (e: Exception) { notes.add("horizon: ${e.message}"); null } }
-        val downloaded = horizonJson?.text
-        if (horizonJson != null && horizonJson !== storedHorizon && downloaded != null) {
-            if (horizon == null || !storePacked(p.horizon.id, horizon)) {
-                // the answer's text as it came, around it the stored file's object: no JSON tree of the set is built to store it
-                val stored = writeFile(p.horizon.id, horizonFile(p.horizon.id, JSON_HORIZON)) { tmp ->
-                    tmp.bufferedWriter().use { w ->
-                        w.write("{\"horizon\":")
-                        w.write(downloaded)
-                        terrainCheckedAt?.let { w.write(",\"terrainCheckedAt\":$it") }
-                        w.write("}")
-                    }
-                }
-                if (stored) horizonFile(p.horizon.id, PACKED_HORIZON)?.delete()// the older one
+    /** The forecast part of a load: whether the stored one is still current, else what was fetched (each may be null). */
+    private class FetchedForecast(val fresh: Boolean, val path: PathForecast?, val single: AtmosphereProvider?, val serverPaths: ServerPathAtmosphere?)
+
+    /**
+     * The visible sunrise's own air, stored with the horizon of [place]: what is stored while it is current, else our server's or
+     * downloaded. The first that has a date is used.
+     */
+    private fun loadNetzAir(horizon: HorizonClient.ServerHorizon?, place: Spot, stored: NetzAir?, force: Boolean, humidity: Boolean, shared: WeatherCells,
+                            notes: MutableList<String>, serverAir: java.util.concurrent.Future<ServerAir?>): List<NetzAir> {
+        if (horizon == null || horizon.set.points.isEmpty()) return listOfNotNull(stored)
+        val stamp = NetzAir.stamp(horizon)
+        val known = stored?.takeIf { it.horizon == stamp }
+        val kept = listOfNotNull(known)
+        val last = lastForecastDay(place.lon)
+        if (!force && known != null && known.through >= last.toString() && (!humidity || AirTable.hasHumidity(known.table))
+            && forecastState(place.lat, place.lon, known.fetchedAt, network = true).current) return kept
+        fun keep(air: NetzAir) = writeJson(place.id, fileFor(place.id, NETZ_FILE), air.toJson())
+        // from the same points: the server's horizon of this area is the one here
+        serverAir.await()?.netz?.takeIf { it.horizon == stamp && it.through >= last.toString() }?.let { sent -> return listOf(sent.only(ownAir).also(::keep)) }
+        // Open-Meteo said to wait: no use finding the points
+        if (WeatherHttp.openMeteoBlockedUntil() > 0) return kept
+        val dates = generateSequence(yesterdayAt(place.lon)) { it.plusDays(1) }.takeWhile { it <= last }.toList()
+        try {
+            val points = NetzAir.findPoints(horizon, place.lat, place.lon, dates, known, ownAir)
+            val (air, problem) = NetzAir.fetch(points, ownAir, OpenMeteoPathAtmosphere.Options(humidity = humidity, shared = shared)) ?: return kept
+            if (air.table.isEmpty()) return kept
+            if (problem != null) {
+                notes.add("netz's own air (partly): ${problem.message}")
+                return listOf(air) + kept
             }
-            setCell(p.horizon.id, "horizon", areaJson(horizonJson.meta))
-            remember(Kind.HORIZON, p.horizon)
+            keep(air)
+            return listOf(air)
+        } catch (e: Exception) {
+            notes.add("netz's own air: ${e.message}${if (known != null) "; using the stored one" else ""}")
+            return kept
         }
-        if (horizonJson != null && terrainCheckedAt != null && terrainCheckedAt != storedCheckedAt) setCell(p.horizon.id, "terrainCheckedAt", terrainCheckedAt!!)
-        return Pair(horizon, horizonRetryS)
     }
 
-    /** Runs the parts of a load side by side; they mostly wait on the network. */
-    private val fetchers = Executors.newCachedThreadPool { r -> Thread(r, "refraction-fetch").apply { isDaemon = true } }
+    /**
+     * The horizon to use, the server's answer when it was downloaded, when its terrain was checked (null: it has to be, the next time) and
+     * when to ask again.
+     */
+    private class HorizonOutcome(val horizon: HorizonClient.ServerHorizon?, val answer: HorizonClient.RawHorizon? = null, val checkedAt: Long? = null, val retryS: Int? = null)
 
-    private fun <T> fetch(body: () -> T): java.util.concurrent.Future<T> = fetchers.submit(java.util.concurrent.Callable { body() })
+    /** A load's horizon: the stored one, checked about once a day against the server's terrain, downloaded again only where that changed. */
+    private class AreaHorizon(private val p: Places, stat: Pair<HorizonClient.RawHorizon?, Long?>?, private val rawLat: Double, private val rawLon: Double, private val now: Long,
+                              private val notes: MutableList<String>) {
+        /** a damaged stored horizon, or another place's (AtmosphereGuard), is not used: downloaded again */
+        val stored = guardHorizon(stat?.first, rawLat, rawLon, "stored horizon")
+            ?.let { try { HorizonClient.ServerHorizon(it) } catch (e: Exception) { notes.add("horizon: ${e.message}"); null } }
+        /** kept in the place's cells since the check is daily (rewriting the horizon for it was a ~10 MB file a day); older files carry it */
+        private val checkedBefore = maxOf(stat?.second ?: 0L, cells[p.horizon.id]?.optLong("terrainCheckedAt", 0L) ?: 0L).takeIf { it > 0 }
 
-    private fun <T> java.util.concurrent.Future<T>.await(): T =
-        try { get() } catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
+        /** [base]: with the vantage points' candidates; the base level comes from the person's own ([OwnBases]), so mostly not asked for. */
+        fun download(version: String, days: HorizonWindow? = null, base: Boolean = false): HorizonOutcome {
+            // with nothing stored, one from before the server's last change is better than none meanwhile
+            val raw = HorizonClient.fetchHorizonForArea(REFRACTION_SERVER, p.horizon.lat, p.horizon.lon, HorizonClient.AreaOptions(version, base = base, stale = stored == null, days = days))
+            // a horizon that can't be this place's terrain: refused (the stored one is kept, else none)
+            val horizon = HorizonClient.ServerHorizon(guardHorizon(raw, rawLat, rawLon, "server horizon") ?: throw HorizonRefusedException())
+            // (an outdated one is compared with the server's terrain the next time, and replaced once the new one is there)
+            val outdated = horizon.set.outdated
+            return HorizonOutcome(horizon, raw, if (outdated) null else DataEnvironment.now(), if (outdated) OUTDATED_RETRY_S else null)
+        }
+
+        fun load(force: Boolean, useTerrain: Boolean, quick: Boolean): HorizonOutcome {
+            if (!useTerrain) return HorizonOutcome(stored, checkedAt = checkedBefore)
+            try {
+                val lon = p.horizon.lon
+                if (stored == null) return download(TERRAIN_VERSION, if (quick) HorizonWindow(yesterdayAt(lon), lastForecastDay(lon)) else null).also { ElevationSetting.reportServerReachable(true) }
+                if (!force && checkedBefore != null && now - checkedBefore < TERRAIN_CHECK_MS) return HorizonOutcome(stored, checkedAt = checkedBefore)
+                val current = HorizonClient.fetchTerrainVersion(REFRACTION_SERVER, p.horizon.lat, lon)
+                ElevationSetting.reportServerReachable(true)
+                if (HorizonClient.sameTerrain(current, stored.terrain)) return HorizonOutcome(stored, checkedAt = now)
+                notes.add("terrain changed here: horizon downloaded again")
+                // a new URL, so a cached copy of the old one isn't used
+                return download("$TERRAIN_VERSION.${current.layers ?: "-"}.${current.fine ?: "-"}.${current.algo}.${current.base ?: "-"}.${current.boundary ?: "-"}")
+            } catch (e: Exception) {
+                notes.add("horizon: ${e.message}")
+                // the elevation setting's default falls back to the old one (on in Israel only) while the server can't be reached:
+                // no connection, or no answer from it (a server error). An answer that something is missing or still building is one.
+                if (e is java.io.IOException) ElevationSetting.reportServerReachable(serverAnswered(e))
+                return HorizonOutcome(stored, checkedAt = checkedBefore, retryS = (e as? HorizonClient.HorizonPendingException)?.retryAfterS)
+            }
+        }
+
+        /** Stores what was downloaded (a first part is not kept: the whole is, after it) and when the terrain was checked. */
+        fun store(o: HorizonOutcome) {
+            val id = p.horizon.id
+            val horizon = o.horizon ?: return
+            val text = o.answer?.text
+            if (text != null) {
+                if (horizon.set.window != null) return
+                if (!storePacked(id, horizon)) {
+                    // the answer's text as it came, around it the stored file's object: no JSON tree of the set is built to store it
+                    val stored = writeFile(id, horizonFile(id, JSON_HORIZON)) { tmp ->
+                        tmp.bufferedWriter().use { w ->
+                            w.write("{\"horizon\":")
+                            w.write(text)
+                            w.write("}")
+                        }
+                    }
+                    if (stored) horizonFile(id, PACKED_HORIZON)?.delete()// the older one
+                }
+                setCell(id, "horizon", areaJson(horizon.meta))
+                remember(Kind.HORIZON, p.horizon)
+                setCell(id, "terrainCheckedAt", o.checkedAt ?: 0L)
+            } else if (o.checkedAt != null && o.checkedAt != checkedBefore) setCell(id, "terrainCheckedAt", o.checkedAt)
+        }
+    }
 
     /** How long each part of a load took (wall clock), for the log; only the parts that ran are listed. */
     private class LoadTimes {
@@ -1054,7 +1200,7 @@ object RefractionRepository {
 
         /** "2840 ms, times ready at 2100 ms; Open-Meteo path 1980 ms, ...": the parts in a fixed order. */
         fun summary(readyMs: Long, early: Boolean): String {
-            val parts = listOf("forecast run check", "Open-Meteo path", "one-temperature forecast", "server profiles", "snapshot", "horizon", "own base level",
+            val parts = listOf("forecast run check", "server air", "Open-Meteo path", "one-temperature forecast", "server profiles", "snapshot", "horizon", "own base level", "netz air",
                 "normals", "climate envelope", "haze", "haze run check", "haze normals", "haze forecast", "haze calibration", "light pollution")
                 .mapNotNull { n -> ms[n]?.let { "$n $it ms" } }
             val total = elapsedMs()
@@ -1102,17 +1248,28 @@ object RefractionRepository {
         if (RefractionSupport.weather) {
             // a fresh forecast is enough, unless the haze was just turned on and isn't loaded yet
             val hazeOk = !RefractionSupport.hazeTzet || cached(rawLat, rawLon)?.haze != null
+            // unless what is stored isn't whole: then it is asked for once in every run of the app
+            if (lastAttempt[key] == null && cached(rawLat, rawLon).let { it != null && !(it.forecastComplete && (it.netzFetchedAt != null || !RefractionSupport.terrain)) })
+                return startRefresh(key, rawLat, rawLon, heightM, onDone)
             // and unless humidity was just turned on and the forecast was fetched without it
             val humidityOk = !RefractionSupport.humidity || cached(rawLat, rawLon)?.forecastHasHumidity == true
             if (memory[key]?.fromCache == false && forecastStaleIn(rawLat, rawLon) > 0 && hazeOk && humidityOk) return false
-            if (cached(rawLat, rawLon) != null && forecastStaleIn(rawLat, rawLon) > 0 && hazeOk && humidityOk && (memory[key]?.horizon != null || !RefractionSupport.terrain)) return false
+            if (cached(rawLat, rawLon) != null && forecastStaleIn(rawLat, rawLon) > 0 && hazeOk && humidityOk && (isWhole(memory[key]) || !RefractionSupport.terrain)) return false
         } else {
             // no weather: the stored horizon is enough, and the haze forecast while fresh
             val stored = cached(rawLat, rawLon)
-            val terrainOk = !RefractionSupport.terrain || stored?.horizon != null
+            val terrainOk = !RefractionSupport.terrain || isWhole(stored)
             val hazeOk = !RefractionSupport.hazeTzet || hazeStaleIn(stored, rawLat, rawLon) > 0
             if (stored != null && terrainOk && hazeOk) return false
         }
+        return startRefresh(key, rawLat, rawLon, heightM, onDone)
+    }
+
+    /** Whether a place's horizon is here, all of it. */
+    private fun isWhole(data: RefractionData?) = data?.horizon?.let { it.window == null } == true
+
+    /** Loads a place unless it was tried in the last [RETRY_MS]. */
+    private fun startRefresh(key: String, rawLat: Double, rawLon: Double, heightM: Double?, onDone: Runnable?): Boolean {
         val now = DataEnvironment.now()
         val last = lastAttempt[key]
         if (last != null && now - last < RETRY_MS) return false
@@ -1173,9 +1330,13 @@ object RefractionRepository {
      */
     @JvmStatic
     fun forecastStaleIn(rawLat: Double, rawLon: Double): Long {
-        val at = cached(rawLat, rawLon)?.forecastFetchedAt ?: return 0
+        val data = cached(rawLat, rawLon)
+        val at = data?.forecastFetchedAt ?: return 0
         val fc = places(rawLat, rawLon).forecast
-        val s = forecastState(fc.lat, fc.lon, at, network = !isMainThread())
-        return if (s.current) maxOf(0, s.nextCheckAt - DataEnvironment.now()) else 0
+        // the visible sunrise's own air too, which may be from another download
+        return listOfNotNull(at, data.netzFetchedAt).minOf {
+            val s = forecastState(fc.lat, fc.lon, it, network = !isMainThread())
+            if (s.current) maxOf(0, s.nextCheckAt - DataEnvironment.now()) else 0
+        }
     }
 }

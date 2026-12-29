@@ -24,6 +24,7 @@ object ModelRuns {
     private const val LATE_RECHECK_MS = 10 * 60 * 1000L
     /** A record whose last run is this many update intervals old (plus a day) has stopped being updated. */
     private const val STALE_INTERVALS = 3
+    private const val HRRR = "ncep_hrrr_conus"
 
     data class Domain(val host: String, val domain: String)
     private class Run(val availableAt: Long, val intervalMs: Long)
@@ -34,13 +35,9 @@ object ModelRuns {
 
     private fun inBox(lat: Double, lon: Double, s: Double, n: Double, w: Double, e: Double) = lat in s..n && lon in w..e
 
-    /** The model domains a place's path forecast comes from: the chosen model's, and GFS's where that model ends. */
-    @JvmStatic
-    fun forecastDomains(lat: Double, lon: Double): List<Domain> {
-        val model = OpenMeteoPath.chooseModel(lat, lon)
-        val names = LinkedHashSet<String>()
-        // HRRR only where gfs_seamless is the chosen model: as the fallback, GFS serves only days past HRRR's 48 h
-        if (model == "gfs_seamless" && inBox(lat, lon, 21.0, 53.0, -135.0, -60.0)) names.add("ncep_hrrr_conus")
+    /** What a combined ("seamless") model is made of at a place, by the names of Open-Meteo's records and of our own copy's. */
+    internal fun modelDomains(model: String, lat: Double, lon: Double): List<String> {
+        val names = ArrayList<String>()
         if (model == "icon_seamless") {
             names.add("dwd_icon")
             if (inBox(lat, lon, 29.5, 70.5, -23.5, 62.5)) names.add("dwd_icon_eu")
@@ -48,9 +45,22 @@ object ModelRuns {
         } else if (model == "gem_seamless") {
             names.add("cmc_gem_gdps"); names.add("cmc_gem_rdps")
             if (inBox(lat, lon, 39.6, 75.0, -152.0, -40.7)) names.add("cmc_gem_hrdps")
+        } else {
+            if (inBox(lat, lon, 21.0, 53.0, -135.0, -60.0)) names.add(HRRR)
+            names.add("ncep_gfs013"); names.add("ncep_gfs025")
         }
-        // GFS: the chosen model, or the fallback where the chosen one ends
-        names.add("ncep_gfs013"); names.add("ncep_gfs025")
+        return names
+    }
+
+    /**
+     * The model domains a place's path forecast comes from: the chosen model's, and GFS's where that model ends (only days past HRRR's
+     * hours then).
+     */
+    @JvmStatic
+    fun forecastDomains(lat: Double, lon: Double): List<Domain> {
+        val model = OpenMeteoPath.chooseModel(lat, lon)
+        val names = LinkedHashSet(modelDomains(model, lat, lon))
+        if (model != OpenMeteoPath.FALLBACK_MODEL) names.addAll(modelDomains(OpenMeteoPath.FALLBACK_MODEL, lat, lon) - HRRR)
         return names.map { Domain(FORECAST_DATA, it) }
     }
 
@@ -74,7 +84,10 @@ object ModelRuns {
         val hit = records[url]
         if (hit != null && (!network || now - hit.at < RECORD_REUSE_MS)) return hit.run
         if (!network) return null
-        val run = try {
+        // our own copy answers this model's forecasts: its run is out when it has reached that copy (one it has fallen behind with is
+        // asked of Open-Meteo: that service's runs count then)
+        val ours = if (d.host == FORECAST_DATA) OpenMeteoServer.status()?.takeIf { it.isCurrent(listOf(d.domain), now) }?.runs?.get(d.domain) else null
+        val run = if (ours != null) Run(ours.availableAt, ours.intervalMs) else try {
             val j = WeatherHttp.getJson(url, timeoutMs = 5000, what = "model run record")
             val availableAt = (j.optDouble("last_run_availability_time", Double.NaN) * 1000).toLong()
             val intervalMs = (j.optDouble("update_interval_seconds", Double.NaN) * 1000).toLong()

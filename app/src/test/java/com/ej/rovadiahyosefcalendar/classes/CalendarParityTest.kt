@@ -100,7 +100,7 @@ class CalendarParityTest {
         data.transport(replay)
         // the place's data as the app loads it: the loader over the recordings at the website run's clock
         data.setSwitches()
-        val loaded = RefractionRepository.load(place.lat, place.lon)
+        val loaded = data.load(place)
         assertEquals("${place.slug}: URLs not in the recordings", emptyList<String>(), replay.unknown)
         assertNotNull(loaded.provider); assertNotNull(loaded.horizon); assertNotNull(loaded.haze)
 
@@ -115,7 +115,7 @@ class CalendarParityTest {
         // the calendars read the data as stored (RefractionSupport.dataFor), as the app builds them
         data.clearStorage()
         data.setSwitches()
-        RefractionRepository.load(place.lat, place.lon)
+        data.load(place)
         val stats = Stats()
         val soft = Soft()
         for (v in g["variants"].array) {

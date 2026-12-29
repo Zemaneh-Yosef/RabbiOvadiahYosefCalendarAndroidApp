@@ -298,7 +298,7 @@ class NetzActivity : AppCompatActivity() {
             StarNightfall.hazeOn(data.haze, date, StarNightfall.HazeMoment(SUNRISE_DEPRESSION_DEG, true))?.aod
         } catch (e: Exception) { Log.e("NetzActivity", "Haze at sunrise failed", e); null }
         val spec = try {
-            cal.geoLocation?.let { data.provider?.airFor(date, SolarEvent.SUNRISE, it) }
+            data.provider?.visibleAir(date, SolarEvent.SUNRISE) ?: geo?.let { data.provider?.airFor(date, SolarEvent.SUNRISE, it) }
         } catch (e: Exception) { Log.e("NetzActivity", "Weather at sunrise failed", e); null }
         val haze = if (data.haze == null || geo == null || rise == null) null else try {
             SkyAirClient.at(geo.latitude, geo.longitude, rise)

@@ -13,7 +13,6 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -37,7 +36,7 @@ interface FetchedProvider : AtmosphereProvider {
     fun refresh()
 }
 
-private fun f4(x: Double) = String.format(Locale.ROOT, "%.4f", x)
+private fun f4(x: Double) = jsFixed(x, 4)
 
 // =============================================================================================== sunset air (MOS)
 
@@ -66,11 +65,16 @@ object SunsetAir {
         return Double.NaN
     }
 
-    /** One column corrected; unchanged when the model has no coefficients, it is over water, or it is shorter than 200 m. */
+    /**
+     * One column corrected; unchanged when the model has no coefficients, it is over water, or it is shorter than 200 m. [waterShare]: how
+     * much of the column the model has as water, 0 to 1 (default: all or none, as its `water` says); only the share of land is corrected.
+     */
     @JvmStatic
-    fun correctColumn(prof: PathProfile, model: String): PathProfile {
+    @JvmOverloads
+    fun correctColumn(prof: PathProfile, model: String, waterShare: Double? = null): PathProfile {
         val coef = COEFFICIENTS[model] ?: return prof
-        if (prof.water) return prof
+        val share = waterShare ?: if (prof.water) 1.0 else 0.0
+        if (share >= 1) return prof
         val levels = prof.levels.sortedBy { it.h }
         if (levels.size < 2) return prof
         val l0 = levels[0]
@@ -79,12 +83,18 @@ object SunsetAir {
         val ts = DoubleArray(levels.size) { levels[it].t }
         val top = HEIGHTS_M[HEIGHTS_M.size - 1]
         if (zs[zs.size - 1] < top + 2) return prof
+        // the corrected air: heights above the ground, and temperatures
+        val landZ = DoubleArray(HEIGHTS_M.size + 1) { if (it == 0) 2.0 else 2 + HEIGHTS_M[it - 1] }
+        val landT = DoubleArray(landZ.size) { if (it == 0) l0.t else l0.t + coef[it - 1][0] + coef[it - 1][1] * (interp(zs, ts, HEIGHTS_M[it - 1] + 2) - l0.t) }
+        var heights = landZ.drop(1)
+        // the model's own levels in between bend its share of the column
+        if (share > 0) heights = (heights + zs.filter { it > 2 && it < top + 2 && it !in heights }).sorted()
         val out = ArrayList<ProfileLevel>()
         out.add(l0)
-        HEIGHTS_M.forEachIndexed { k, h ->
-            val rise = interp(zs, ts, h + 2) - l0.t
-            val t = l0.t + coef[k][0] + coef[k][1] * rise
-            val z = ground + 2 + h
+        for (above in heights) {
+            val land = interp(landZ, landT, above)
+            val t = if (share > 0) land + share * (interp(zs, ts, above) - land) else landT[landZ.indexOfFirst { it == above }]
+            val z = ground + above
             val prev = out[out.size - 1]
             val p = prev.p * exp(-G0 * (z - prev.h) / (R_DRY * ((t + prev.t) / 2 + 273.15)))
             out.add(ProfileLevel(z, t, p))
@@ -96,8 +106,10 @@ object SunsetAir {
         return prof.copy(levels = out)
     }
 
+    /** A sunset path corrected column by column. [waterShares]: each column's. */
     @JvmStatic
-    fun correctPath(path: List<PathProfile>, model: String) = path.map { correctColumn(it, model) }
+    @JvmOverloads
+    fun correctPath(path: List<PathProfile>, model: String, waterShares: List<Double>? = null) = path.mapIndexed { i, p -> correctColumn(p, model, waterShares?.get(i)) }
 }
 
 // =============================================================================================== Open-Meteo, one temperature
@@ -350,13 +362,8 @@ object Nws {
 
 // =============================================================================================== Open-Meteo path profiles
 
-/**
- * The air along the whole line of sight: for each sunrise and sunset in the next 16 days, model temperature profiles (2 m
- * plus pressure levels up to 700 mb) at 0-400 km along the Sun's direction, with the sea-surface temperature where the path
- * crosses the sea. Every profile of an event from one model (chosen by place; the fallback GFS where it ends).
- */
+/** Which Open-Meteo model serves a place, and the rough sun geometry the path forecast ([OpenMeteoPathAtmosphere]) is laid out with. */
 object OpenMeteoPath {
-    val DEFAULT_DISTANCES_KM = doubleArrayOf(0.0, 10.0, 25.0, 50.0, 100.0, 150.0, 200.0, 300.0, 400.0)
     val DEFAULT_LEVELS_MB = intArrayOf(1000, 975, 950, 925, 900, 850, 800, 700)
     val GEM_LEVELS_MB = intArrayOf(1015, 1000, 985, 970, 950, 925, 900, 875, 850, 800, 700)
     const val FALLBACK_MODEL = "gfs_seamless"
@@ -373,7 +380,7 @@ object OpenMeteoPath {
      * run is out): the fallback model is asked only for the days from a day before this on. A model not listed gets the
      * fallback's whole range.
      */
-    private val REACH_HOURS = mapOf("icon_seamless" to 160, "gem_seamless" to 216)
+    internal val REACH_HOURS = mapOf("icon_seamless" to 160, "gem_seamless" to 216)
     private const val DEG = PI / 180
     private const val R_EARTH = 6371008.8
 
@@ -426,7 +433,7 @@ object OpenMeteoPath {
         }
     }
 
-    private fun destination(lat: Double, lon: Double, azDeg: Double, dM: Double): DoubleArray {
+    internal fun destination(lat: Double, lon: Double, azDeg: Double, dM: Double): DoubleArray {
         val d = dM / R_EARTH; val p1 = lat * DEG; val l1 = lon * DEG; val a = azDeg * DEG
         val p2 = asin(sin(p1) * cos(d) + cos(p1) * sin(d) * cos(a))
         val l2 = l1 + atan2(sin(a) * sin(d) * cos(p1), cos(d) - sin(p1) * sin(p2))
@@ -449,10 +456,14 @@ object OpenMeteoPath {
         return Pair(asin(sin(23.439 * DEG) * sin(L)) / DEG, ((q - ra) % 360 + 540) % 360 - 180)
     }
 
-    /** Azimuth of sunrise / sunset (deg east of north), to ~0.5 deg. */
+    /** The Sun's centre at sunrise and sunset over a flat horizon: 34' of refraction and 16' of its radius, rounded. */
+    private const val EVENT_ALTITUDE_RAD = -0.833 * DEG
+
+    /** Azimuth of sunrise / sunset (deg east of north), to ~0.5 deg; where the Sun doesn't rise or set, due north or south. */
     @JvmStatic
     fun eventAzimuth(lat: Double, ms: Double, event: SolarEvent): Double {
-        val c = max(-1.0, min(1.0, sin(sunAt(ms).first * DEG) / cos(lat * DEG)))
+        val phi = lat * DEG
+        val c = max(-1.0, min(1.0, (sin(sunAt(ms).first * DEG) - sin(phi) * sin(EVENT_ALTITUDE_RAD)) / (cos(phi) * cos(EVENT_ALTITUDE_RAD))))
         val a = acos(c) / DEG
         return if (event == SolarEvent.SUNRISE) a else 360 - a
     }
@@ -468,7 +479,7 @@ object OpenMeteoPath {
         repeat(EVENT_PASSES) {
             val (dec, ahead) = sunAt(t)
             val d = dec * DEG
-            val cosH = (sin(-0.833 * DEG) - sin(lat * DEG) * sin(d)) / (cos(lat * DEG) * cos(d))
+            val cosH = (sin(EVENT_ALTITUDE_RAD) - sin(lat * DEG) * sin(d)) / (cos(lat * DEG) * cos(d))
             if (cosH < -1 || cosH > 1) return Double.NaN
             val H = acos(cosH) / DEG
             t = noon + ((if (event == SolarEvent.SUNRISE) -H else H) - ahead) / 15 * 3600000
@@ -476,238 +487,33 @@ object OpenMeteoPath {
         return t
     }
 
+    private const val KM_PER_DEG = R_EARTH * DEG / 1000
+
     /**
-     * How many whole UTC days before now's (0 or 1) a request needs, for its days to begin with the place's own today: today's sunrise
-     * is on the UTC day before in the east (Australia's mornings), and in the west once UTC's midnight has passed (America's
-     * evenings). Yesterday is not asked for: every point of the paths counts against Open-Meteo's limit, more so past two weeks of days.
-     * Today is the earlier of the day by the Sun at the place and by the phone's clock, which part around midnight.
+     * Days of forecast to download, the day itself included: through this week's Saturday, and from Wednesday on through next week's, so
+     * that whole weeks (Sunday to Saturday) can be seen. dayOfWeek: ISO, 1 = Monday ... 7 = Sunday.
      */
     @JvmStatic
-    fun pastDays(lat: Double, lon: Double, nowMs: Long): Int {
-        val solar = java.time.Instant.ofEpochMilli(nowMs + (lon / 15 * 3600000).toLong()).atZone(ZoneOffset.UTC).toLocalDate()
-        val today = minOf(solar, DataEnvironment.today())
-        val sunrise = eventTime(today, lat, lon, SolarEvent.SUNRISE)
-        // no sunrise that day: from the day's start by the Sun
-        val from = if (sunrise.isFinite()) sunrise.toLong() else today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() - (lon / 15 * 3600000).toLong()
-        return if (Math.floorDiv(from, 86400000L) < Math.floorDiv(nowMs, 86400000L)) 1 else 0
+    fun forecastDays(dayOfWeek: Int): Int {
+        val sinceSunday = dayOfWeek % 7
+        return 7 - sinceSunday + (if (sinceSunday >= 3) 7 else 0)
     }
 
-    private class Series(val times: LongArray, val cols: JSONObject, val elevation: Double, val levels: List<Int>, val cell: DoubleArray? = null) {
-        fun at(name: String, t: Double): Double {
-            val col = cols.optJSONArray(name) ?: return Double.NaN
-            if (times.isEmpty()) return Double.NaN
-            val x = (t / 1000 - times[0]) / 3600
-            if (x < 0 || x > times.size - 1) return Double.NaN
-            val i = min(floor(x).toInt(), times.size - 2)
-            val f = x - i
-            val a = num(col, i)
-            val b = num(col, i + 1)
-            if (a.isNaN() || b.isNaN()) return if (f < 0.5) a else b
-            return a + (b - a) * f
-        }
-    }
-
-    private fun toSeries(json: Any, levels: IntArray = IntArray(0)): List<Series> {
-        val arr = if (json is JSONArray) (0 until json.length()).map { json.getJSONObject(it) } else listOf(json as JSONObject)
-        return arr.map { j ->
-            val cols = j.optJSONObject("hourly") ?: JSONObject()
-            fun has(k: String): Boolean { val a = cols.optJSONArray(k) ?: return false; return (0 until a.length()).any { !a.isNull(it) } }
-            val time = cols.optJSONArray("time")
-            Series(LongArray(time?.length() ?: 0) { time!!.getLong(it) }, cols, j.optDouble("elevation", Double.NaN),
-                levels.filter { p -> has("temperature_${p}hPa") && has("geopotential_height_${p}hPa") }, WeatherHttp.reportedCell(j))
-        }
-    }
-
-    /** What the path provider holds; refresh() fetches it again. */
-    class PathAtmosphere internal constructor(
-        private val latitude: Double, private val longitude: Double, private val days: Int, private val humidity: Boolean,
-        val model: String, val fallbackModel: String?, private val sunsetAirCorrection: Boolean, private val timeoutMs: Int,
-        /** Also fetch the sea-surface temperature of the points on open water (for the calculator's sea surface layer). */
-        private val seaSurfaceTemperature: Boolean = false,
-    ) : FetchedProvider {
-        private class Fan(val event: SolarEvent, val az: Double, val idx: IntArray)
-        @Volatile private var fans: List<Fan> = emptyList()
-        @Volatile private var fc: List<Series> = emptyList()
-        @Volatile private var fb: List<Series> = emptyList()
-        @Volatile private var marine: Map<Int, Series> = emptyMap()
-        /** Indices of the points on open water. */
-        @Volatile private var water: Set<Int> = emptySet()
-        /** The paths cross ground above HIGH_GROUND_M: HIGH_LEVELS_MB are asked for too. */
-        @Volatile private var high = false
-        private val built = HashMap<String, PathAir?>()
-        private var stamp = ""
-        private var fetchedAt = 0L
-        @Volatile var coverage: LongArray? = null
-        @Volatile var lastError: Exception? = null
-        /** The centre of the model's grid cell around the observer (lat, lon), as Open-Meteo reported it. */
-        @Volatile var cell: DoubleArray? = null
-        private val dists = DEFAULT_DISTANCES_KM
-
-        private fun levelsFor(m: String) = (if (Regex("^(cmc_)?gem").containsMatchIn(m)) GEM_LEVELS_MB else DEFAULT_LEVELS_MB) + (if (high) HIGH_LEVELS_MB else IntArray(0))
-
-        override fun refresh() {
-            val now = DataEnvironment.now()
-            val span = (days + 1) * 86400000.0
-            val t0 = now - 86400000.0
-            val pts = ArrayList<DoubleArray>()
-            pts.add(doubleArrayOf(latitude, longitude))
-            val newFans = ArrayList<Fan>()
-            for (event in SolarEvent.entries) for (frac in doubleArrayOf(0.25, 0.75)) {
-                val az = eventAzimuth(latitude, t0 + span * frac, event)
-                val idx = IntArray(dists.size) { k ->
-                    if (dists[k] == 0.0) 0 else { pts.add(destination(latitude, longitude, az, dists[k] * 1000)); pts.size - 1 }
-                }
-                newFans.add(Fan(event, az, idx))
-            }
-            val lats = pts.joinToString(",") { f4(it[0]) }
-            val lons = pts.joinToString(",") { f4(it[1]) }
-            val past = pastDays(latitude, longitude, now)
-            /** range: dates (epoch ms) to ask for; null = the whole window */
-            fun fetchModel(m: String, range: LongArray? = null): List<Series> {
-                val lv = levelsFor(m)
-                val hourly = listOf("temperature_2m", "surface_pressure") + lv.map { "temperature_${it}hPa" } + lv.map { "geopotential_height_${it}hPa" } +
-                    (if (humidity) listOf("dew_point_2m") + lv.map { "relative_humidity_${it}hPa" } else emptyList())
-                val `when` = if (range != null) "&start_date=${utcDate(range[0])}&end_date=${utcDate(range[1])}" else "&past_days=$past&forecast_days=$days"
-                val url = "${OpenMeteo.FORECAST_URL}?latitude=$lats&longitude=$lons&hourly=${hourly.joinToString(",")}${`when`}" +
-                    "&timeformat=unixtime&timezone=GMT&cell_selection=nearest" + (if (m == "best_match") "" else "&models=$m")
-                val s = toSeries(WeatherHttp.getOpenMeteo(url, timeoutMs = timeoutMs), lv)
-                if (s.size != pts.size) throw WeatherHttpException("Open-Meteo returned ${s.size} locations, expected ${pts.size}")
-                if (s[0].times.isEmpty()) throw WeatherHttpException("Open-Meteo returned no hourly data for $m")
-                return s
-            }
-            // the fallback only where the chosen model may have ended: from a day before its least reach on
-            val reach = REACH_HOURS[model]
-            val fbRange = if (fallbackModel != null && reach != null) longArrayOf(now + (reach - 24) * 3600000L, (t0 + span - 86400000).toLong()) else null
-            /** both at once; either alone is still usable */
-            fun fetchBoth(): Triple<List<Series>, List<Series>, Exception?> {
-                var errA: Exception? = null
-                var errB: Exception? = null
-                val fbThread = fallbackModel?.let { fbm ->
-                    val holder = arrayOfNulls<List<Series>>(1)
-                    val th = Thread { try { holder[0] = fetchModel(fbm, fbRange) } catch (e: Exception) { errB = e } }
-                    th.start()
-                    Pair(th, holder)
-                }
-                val a = try { fetchModel(model) } catch (e: Exception) { errA = e; emptyList() }
-                fbThread?.first?.join()
-                val b = fbThread?.second?.get(0) ?: emptyList()
-                if (errA != null && (errB != null || fallbackModel == null)) throw errA!!
-                return Triple(a, b, errA ?: errB)
-            }
-            var (newFc, newFb, err) = fetchBoth()
-            var fbWhole = false
-            // the chosen model failed, or ended before the fallback's days begin: the fallback's whole range after all
-            if (fallbackModel != null && fbRange != null && (newFc.isEmpty() || newFc[0].times.last() * 1000 < fbRange[0])) {
-                try {
-                    newFb = fetchModel(fallbackModel)
-                    fbWhole = true
-                } catch (e: Exception) {
-                    err = e
-                    if (newFc.isEmpty()) throw e
-                }
-            }
-            // high ground: the same requests again with the levels above 700 mb (once; later refreshes ask for them at once).
-            // Should that fail, the columns without them stay: the events on that ground are refused as before.
-            if (!high && (newFc + newFb).any { it.elevation > HIGH_GROUND_M }) {
-                high = true
-                if (newFc.isNotEmpty()) try { newFc = fetchModel(model) } catch (e: Exception) { err = e }
-                if (newFb.isNotEmpty() && fallbackModel != null) try { newFb = fetchModel(fallbackModel, if (fbWhole) null else fbRange) } catch (e: Exception) { err = e }
-            }
-            val any = newFc.ifEmpty { newFb }
-            // open water: where the 90 m terrain model puts the point at sea level
-            val newWater = pts.indices.filter { any[it].elevation == 0.0 }.toSet()
-            val newMarine = HashMap<Int, Series>()
-            if (seaSurfaceTemperature && newWater.isNotEmpty()) {
-                val sea = newWater.toList()
-                try {
-                    val murl = "${OpenMeteo.MARINE_URL}?latitude=${sea.joinToString(",") { f4(pts[it][0]) }}&longitude=${sea.joinToString(",") { f4(pts[it][1]) }}" +
-                        "&hourly=sea_surface_temperature&past_days=1&forecast_days=${min(days, 8)}&timeformat=unixtime&timezone=GMT"
-                    val ms = toSeries(WeatherHttp.getOpenMeteo(murl, timeoutMs = timeoutMs))
-                    sea.forEachIndexed { k, i -> if (k < ms.size && ms[k].times.isNotEmpty()) newMarine[i] = ms[k] }
-                } catch (e: Exception) { err = e }// keep going without water temperatures
-            }
-            val ends = listOf(newFc, newFb).filter { it.isNotEmpty() }.map { it[0].times }
-            synchronized(built) {
-                fans = newFans; fc = newFc; fb = newFb; marine = newMarine; water = newWater; built.clear()
-                cell = any[0].cell
-                fetchedAt = now
-                coverage = longArrayOf(ends.minOf { it[0] } * 1000, ends.maxOf { it[it.size - 1] } * 1000)
-                stamp = ends.joinToString(".") { it[0].toString() }
-                lastError = err
-            }
-        }
-
-        private fun sstAt(s: Series, t: Double): Double {
-            val v = s.at("sea_surface_temperature", t)
-            if (v.isFinite()) return v
-            val col = s.cols.optJSONArray("sea_surface_temperature") ?: return Double.NaN
-            for (i in col.length() - 1 downTo 0) if (!col.isNull(i) && t > s.times[i] * 1000) return col.getDouble(i)
-            return Double.NaN
-        }
-
-        private fun profileFrom(s: Series?, i: Int, t: Double, distanceKm: Double): PathProfile? {
-            if (s == null) return null
-            val t2 = s.at("temperature_2m", t)
-            val ps = s.at("surface_pressure", t)
-            if (!t2.isFinite() || !ps.isFinite() || !s.elevation.isFinite()) return null
-            val h0 = s.elevation + 2
-            val lv = ArrayList<ProfileLevel>()
-            lv.add(ProfileLevel(h0, t2, ps, td = if (humidity) s.at("dew_point_2m", t).takeIf { it.isFinite() } else null))
-            for (p in s.levels) {
-                if (p >= ps) continue
-                val z = s.at("geopotential_height_${p}hPa", t)
-                val tp = s.at("temperature_${p}hPa", t)
-                if (!z.isFinite() || !tp.isFinite()) return null
-                if (z > h0 + 1) lv.add(ProfileLevel(z, tp, p.toDouble(), rh = if (humidity) s.at("relative_humidity_${p}hPa", t).takeIf { it.isFinite() } else null))
-            }
-            if (i in water) {
-                val sst = marine[i]?.let { sstAt(it, t) } ?: Double.NaN
-                return PathProfile(distanceKm, true, if (sst.isFinite()) sst else null, lv)
-            }
-            return PathProfile(distanceKm, levels = lv)
-        }
-
-        override fun airFor(date: LocalDate, event: SolarEvent, geo: com.kosherjava.zmanim.util.GeoLocation): AtmosphereSpec? {
-            val k = "$date|$event"
-            synchronized(built) { if (built.containsKey(k)) return built[k] }
-            var res: PathAir? = null
-            val t = eventTime(date, geo.latitude, geo.longitude, event)
-            val cov = coverage
-            if (cov != null && t.isFinite() && t >= cov[0] && t <= cov[1]) {
-                val az = eventAzimuth(latitude, t, event)
-                val fan = fans.filter { it.event == event }.minByOrNull { abs(it.az - az) }!!
-                // the whole path from one model: the chosen one if it is complete and real air (AtmosphereGuard), else the fallback's
-                for ((series, name) in listOf(Pair(fc, model), Pair(fb, fallbackModel ?: ""))) {
-                    if (series.isEmpty()) continue
-                    val path = fan.idx.mapIndexed { n, i -> profileFrom(series[i], i, t, dists[n]) }
-                    if (path.all { it != null }) {
-                        val air = if (sunsetAirCorrection) sunsetAirModel(name, event, latitude, longitude, t, fetchedAt) else null
-                        @Suppress("UNCHECKED_CAST") val p = path as List<PathProfile>
-                        val final = if (air != null) SunsetAir.correctPath(p, air) else p
-                        if (AtmosphereGuard.checkPath(final) != null) continue// as the calculator would refuse it: the next model's
-                        res = PathAir(final, "om|$name|$stamp|$k${if (humidity) "|h" else ""}${if (air != null) "|air-${air}1" else ""}", "forecast")
-                        break
-                    }
-                }
-            }
-            synchronized(built) { built[k] = res }
-            return res
-        }
-    }
-
-    /** Path profiles for the place, fetched now (blocking; Open-Meteo can take 30-50 s for a model not asked for in a while). */
+    /** Today at a longitude, by the mean Sun (as [eventTime] counts its days). */
     @JvmStatic
-    @JvmOverloads
-    fun create(latitude: Double, longitude: Double, days: Int = 16, models: String = "auto", humidity: Boolean = false,
-               sunsetAirCorrection: Boolean = true, timeoutMs: Int = 60000, seaSurfaceTemperature: Boolean = false): PathAtmosphere {
-        val d = max(1, min(days, 16))
-        // 'best_match' still goes through when asked for, but mixes models between the 2 m air and the levels: not recommended
-        val model = if (models == "auto") chooseModel(latitude, longitude) else models
-        val fb = if (FALLBACK_MODEL != model) FALLBACK_MODEL else null
-        return PathAtmosphere(latitude, longitude, d, humidity, model, fb, sunsetAirCorrection, timeoutMs, seaSurfaceTemperature).also { it.refresh() }
-    }
+    fun dayAt(lon: Double, nowMs: Long): LocalDate = LocalDate.ofEpochDay(floor((nowMs + lon / 15 * 3600000) / 86400000).toLong())
 
-    private fun utcDate(ms: Long) = java.time.Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate().toString()
+    /**
+     * The size of a model's finest cells at a place, degrees of latitude: GEM's HRDPS 2.5 km; ICON-D2 0.02 degrees in central Europe,
+     * ICON-EU 0.0625 elsewhere; HRRR 3 km in the contiguous US, GFS 0.11 degrees elsewhere, and everywhere as the fallback (which begins
+     * after HRRR's hours).
+     */
+    internal fun modelCellDeg(model: String, lat: Double, lon: Double, asFallback: Boolean = false): Double = when {
+        model == "gem_seamless" -> 2.5 / KM_PER_DEG
+        model == "icon_seamless" -> if (lat in 43.18..58.08 && lon in -3.94..20.34) 0.02 else 0.0625
+        !asFallback && lat in 24.0..50.0 && lon in -125.0..-66.0 -> 3 / KM_PER_DEG
+        else -> 0.11
+    }
 }
 
 // =============================================================================================== the refraction server's profiles
@@ -720,7 +526,7 @@ class ServerPathAtmosphere(
     baseUrl: String, private val latitude: Double, private val longitude: Double, days: Int = 31,
     typical: Boolean = false, private val sunsetAirCorrection: Boolean = true, private val timeoutMs: Int = 20000,
 ) : FetchedProvider {
-    private val root = "${baseUrl.trimEnd('/')}/v1/path-profiles?lat=${f4(latitude)}&lon=${f4(longitude)}" + (if (typical) "&typical=1" else "")
+    private val root = "${baseUrl.trimEnd('/')}/v1/path-profiles?airVersion=$AIR_VERSION&lat=${jsFixed(latitude, 4)}&lon=${jsFixed(longitude, 4)}" + (if (typical) "&typical=1" else "")
     private val byKey = HashMap<String, Pair<PathAir, String>>()
     private val ranges = ArrayList<Pair<LocalDate, Int>>()
     @Volatile var cycle: String? = null
@@ -739,9 +545,11 @@ class ServerPathAtmosphere(
         return (h.toLong() and 0xffffffffL).toString(36)
     }
 
-    private fun load(from: LocalDate, days: Int) {
+    /** Why it failed, or null. */
+    private fun load(from: LocalDate, days: Int): Exception? {
         try {
             val json = WeatherHttp.getJson("$root&from=${from.format(DateTimeFormatter.ISO_LOCAL_DATE)}&days=$days", timeoutMs, "refraction server")
+            if (json.optInt("airVersion") != AIR_VERSION) throw WeatherHttpException("incompatible terrain air version")
             val events = json.optJSONArray("events") ?: JSONArray()
             val jCycle = json.optString("cycle").takeIf { it.isNotEmpty() }
             for (i in 0 until events.length()) {
@@ -755,7 +563,7 @@ class ServerPathAtmosphere(
                 val m = if (sunsetAirCorrection && event == SolarEvent.SUNSET && (source == "forecast" || source == "climatology-gfs")) "gfs" else null
                 val raw = parseProfiles(profiles)
                 val path = if (m != null) SunsetAir.correctPath(raw, m) else raw
-                val air = PathAir(path, "srv|$tag|$latitude,$longitude|$date|${event.name.lowercase()}${if (m != null) "|air-${m}1" else ""}", source)
+                val air = PathAir(path, "srv|$tag|v$AIR_VERSION|$latitude,$longitude|$date|${event.name.lowercase()}${if (m != null) "|air-${m}1" else ""}", source)
                 val problem = AtmosphereGuard.pathProblem(air)
                 synchronized(byKey) {
                     if (problem != null) {
@@ -765,19 +573,24 @@ class ServerPathAtmosphere(
                 }
             }
             if (jCycle != null) cycle = jCycle
-            lastError = null
+            return null
         } catch (err: Exception) {
-            lastError = err
+            return err
         }
     }
 
-    private fun loadRange(from: LocalDate, days: Int) {
-        var k = 0
-        while (k < days) { load(from.plusDays(k.toLong()), min(120, days - k)); k += 120 }
+    /**
+     * Loads a range in parts; those that failed are asked for once more, after the others. [lastError] is then what still failed.
+     * @return whether every part was answered
+     */
+    private fun loadRange(from: LocalDate, days: Int): Boolean {
+        val parts = (0 until days step PART_DAYS).map { Pair(from.plusDays(it.toLong()), min(PART_DAYS, days - it)) }
+        lastError = parts.filter { load(it.first, it.second) != null }.mapNotNull { load(it.first, it.second) }.lastOrNull()
+        return lastError == null
     }
 
-    /** Load a date range (e.g. a whole year before printing). */
-    fun prefetch(from: LocalDate, days: Int) { synchronized(ranges) { ranges.add(Pair(from, days)) }; loadRange(from, days) }
+    /** Load a date range (e.g. a whole year before printing). @return whether all of it was answered */
+    fun prefetch(from: LocalDate, days: Int): Boolean { synchronized(ranges) { ranges.add(Pair(from, days)) }; return loadRange(from, days) }
 
     override fun refresh() { for (r in synchronized(ranges) { ranges.toList() }) loadRange(r.first, r.second) }
 
@@ -786,7 +599,13 @@ class ServerPathAtmosphere(
     override fun airFor(date: LocalDate, event: SolarEvent, geo: com.kosherjava.zmanim.util.GeoLocation): AtmosphereSpec? =
         synchronized(byKey) { byKey["$date|$event"]?.first }
 
+    /** The events the server has a forecast for (not its climatology). */
+    val forecastProvider = AtmosphereProvider { date, event, _ -> synchronized(byKey) { byKey["$date|$event"]?.takeIf { it.second == "forecast" }?.first } }
+
     companion object {
+        /** Most days in one request. */
+        private const val PART_DAYS = 120
+
         @JvmStatic
         fun parseProfiles(a: JSONArray): List<PathProfile> = (0 until a.length()).map { i ->
             val p = a.getJSONObject(i)

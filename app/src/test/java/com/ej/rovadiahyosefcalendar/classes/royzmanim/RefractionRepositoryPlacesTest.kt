@@ -34,23 +34,32 @@ class RefractionRepositoryPlacesTest {
     private fun write(lat: Double, lon: Double, kind: String, j: JSONObject) = File(dir, name(lat, lon, kind)).writeText(j.toString())
 
     private fun storeForecast(lat: Double, lon: Double, cellLat: Double, cellLon: Double) {
-        write(lat, lon, "forecast", JSONObject().put("fetchedAt", System.currentTimeMillis()).put("table", JSONObject()))
+        write(lat, lon, "forecast5", JSONObject().put("fetchedAt", System.currentTimeMillis()).put("table", JSONObject()))
         write(lat, lon, "cells", JSONObject().put("forecast", JSONArray().put(cellLat).put(cellLon)))
     }
 
     @Test
-    fun forecastServesInsideItsModelCellOnly() {
-        // Jerusalem: ICON-EU, 0.0625 degree cells; the circle inside one is about 2.95 km (the stored fix is 2 km from the centre)
+    fun forecastServesNearItsPlaceOnly() {
+        // its cell's centre is 2 km away: that says nothing of where its path is from
         storeForecast(31.7780, 35.2354, 31.7650, 35.2500)
         val stored = RefractionRepository.cached(31.7780, 35.2354)
         assertNotNull(stored)
-        assertEquals(stored!!.forecastFetchedAt, RefractionRepository.cached(31.7600, 35.2400)?.forecastFetchedAt) // 1.1 km from the centre
-        assertNull(RefractionRepository.cached(31.7950, 35.2500)) // 3.3 km from the centre: maybe the next cell
+        assertEquals(stored!!.forecastFetchedAt, RefractionRepository.cached(31.7800, 35.2354)?.forecastFetchedAt) // 222 m
+        assertNull(RefractionRepository.cached(31.7805, 35.2354)) // 278 m
+        assertNull(RefractionRepository.cached(31.7650, 35.2500)) // the cell's centre
+    }
+
+    /** Air worked out another way, by an older version of the app: not read, and removed. */
+    @Test
+    fun forecastOfAnotherVersionIsRemoved() {
+        write(31.7780, 35.2354, "forecast", JSONObject().put("fetchedAt", System.currentTimeMillis()).put("table", JSONObject()))
+        assertNull(RefractionRepository.cached(31.7780, 35.2354))
+        assertEquals(false, File(dir, name(31.7780, 35.2354, "forecast")).exists())
     }
 
     @Test
     fun forecastWhoseSourceReportedNoCellServesWithinGpsNoise() {
-        write(31.7780, 35.2354, "forecast", JSONObject().put("fetchedAt", System.currentTimeMillis()).put("table", JSONObject()))
+        write(31.7780, 35.2354, "forecast5", JSONObject().put("fetchedAt", System.currentTimeMillis()).put("table", JSONObject()))
         assertNotNull(RefractionRepository.cached(31.77815, 35.2354)) // 17 m
         assertNull(RefractionRepository.cached(31.7785, 35.2354)) // 56 m
     }

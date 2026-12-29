@@ -21,7 +21,28 @@ object HorizonClient {
     class HorizonPendingException(message: String, val retryAfterS: Int, val etaS: Int?) : java.io.IOException(message)
 
     /** A horizon's terrain, as /v1/terrain-version gives it (base: the version of the server's base levels). */
-    data class TerrainVersion(val fine: String?, val layers: String?, val algo: Int, val base: String? = null)
+    data class TerrainVersion(
+        val fine: String?, val layers: String?, val algo: Int, val base: String? = null,
+        /** Which outline an official area's spots were looked for inside. */
+        val boundary: String? = null,
+    )
+
+    /** What a request for an area's horizon asks for beside the place. */
+    class AreaOptions(
+        val version: String? = null, val moon: Boolean = false,
+        /**
+         * False: without the base level's candidates, for a caller that has the person's own ([fetchBase]): the set then says so
+         * ([HorizonSet.baseLeftOut]).
+         */
+        val base: Boolean = true,
+        /**
+         * Where the server is computing this place again after a change of its method: the horizon from before it, at once, which then says
+         * so ([HorizonSet.outdated]).
+         */
+        val stale: Boolean = false,
+        /** Only the directions the Sun passes on these dates, for a place's first visit ([HorizonSet.window]). */
+        val days: HorizonWindow? = null,
+    )
 
     /**
      * A horizon set as read ([read]), not yet checked or turned into a [HorizonSet]: [meta] holds every member but the points (a few KB:
@@ -37,6 +58,7 @@ object HorizonClient {
     class RawPoint internal constructor(
         val lat: Double, val lon: Double, val ground: Double, val height: Double,
         val sunrise: RawProfile?, val sunset: RawProfile?, val wins: Map<SolarEvent, List<DoubleArray?>>?,
+        val lowest: Map<SolarEvent, LowestTerrain>? = null,
     )
 
     /** A profile as read; entries null: the member was there but not an array. */
@@ -64,7 +86,7 @@ object HorizonClient {
         if (area) q.add("area=auto")
         if (area && outline) q.add("outline=1")
         if (radiusKm != null && radiusKm != 0.0) q.add("radius_km=$radiusKm")
-        if (heightM != null) q.add("height=$heightM")
+        if (heightM != null) q.add("height=${jsNumber(heightM)}")
         if (moon) q.add("moon=1")
         if (version != null) q.add("v=" + URLEncoder.encode(version, "UTF-8"))
         return q.joinToString("&")
@@ -105,12 +127,19 @@ object HorizonClient {
 
     /**
      * Vantage search over the official area (neighbourhood, village, city) containing the point; the server picks the area. The
-     * answer's `area` carries its outline (`polygons`), so a stored horizon can be reused exactly inside it.
+     * answer's `area` carries its outline (`polygons`), so a stored horizon can be reused exactly inside it. A spot has a profile only
+     * for the event it is kept for ([HorizonSet.eventSpots]).
      */
     @JvmStatic
     @JvmOverloads
-    fun fetchHorizonForArea(baseUrl: String, lat: Double, lon: Double, moon: Boolean = false, version: String? = null): RawHorizon =
-        getHorizon("${baseUrl.trimEnd('/')}/v1/horizon?${query(lat, lon, true, null, null, moon, version, outline = true)}")
+    fun fetchHorizonForArea(baseUrl: String, lat: Double, lon: Double, options: AreaOptions = AreaOptions()): RawHorizon {
+        val q = arrayListOf(query(lat, lon, true, null, null, options.moon, options.version, outline = true), "packed=1")
+        if (!options.base) q.add("base=0")
+        q.add("needed=1")
+        if (options.stale) q.add("stale=1")
+        options.days?.let { q.add("from=${it.from}&to=${it.to}") }
+        return getHorizon("${baseUrl.trimEnd('/')}/v1/horizon?${q.joinToString("&")}")
+    }
 
     /**
      * The base level's candidates for one place and one eye heightM above sea level (/v1/base), with no horizon: a set with one point
@@ -138,11 +167,11 @@ object HorizonClient {
             else -> null
         }
         return TerrainVersion(fine, t.optString("layers").takeIf { it.isNotEmpty() && !t.isNull("layers") }, t.optInt("algo", 1),
-            t.optString("base").takeIf { it.isNotEmpty() && !t.isNull("base") })
+            t.optString("base").takeIf { it.isNotEmpty() && !t.isNull("base") }, t.optString("boundary").takeIf { it.isNotEmpty() && !t.isNull("boundary") })
     }
 
     @JvmStatic
-    fun sameTerrain(a: TerrainVersion, b: TerrainVersion) = a.fine == b.fine && a.layers == b.layers && a.algo == b.algo && a.base == b.base
+    fun sameTerrain(a: TerrainVersion, b: TerrainVersion) = a == b
 
     // ------------------------------------------------------------------------------------- reading a set in one pass
 
@@ -176,15 +205,100 @@ object HorizonClient {
     private fun readSet(r: JsonReader, text: String?): RawHorizon {
         val meta = JSONObject()
         var points: List<RawPoint?>? = null
+        var packed = false
+        var columns: Map<String, IntArray>? = null
+        r.beginObject()
+        while (r.hasNext()) when (val name = r.nextName()) {
+            "points" -> if (r.peek() == JsonToken.BEGIN_ARRAY) points = r.list { readPoint(it) } else { r.skipValue(); points = null }
+            "packed" -> { if (r.num() != 1.0) throw IllegalArgumentException("horizon: packed in another form"); packed = true }
+            "columns" -> columns = readColumns(r)
+            else -> meta.put(name, r.tree())
+        }
+        r.endObject()
+        if (packed) {
+            points = unpackColumns(points ?: emptyList(), columns ?: throw IllegalArgumentException("horizon: no columns"))
+            if (meta.optBoolean("hasBase") && "sunrise.baseCandidates.count" !in columns) meta.put(BASE_LEFT_OUT, true)
+        }
+        return RawHorizon(meta, points, text)
+    }
+
+    // The server's packed form (`packed: 1`, its horizon_pack.py) has the profiles as `columns`: each holds one field as whole numbers, each
+    // the difference from the one before in its profile. It is read into the same points.
+
+    /** In [RawHorizon.meta]: the set has a base level whose candidates weren't asked for. */
+    private const val BASE_LEFT_OUT = "baseLeftOut"
+    private const val AZIMUTH_STEPS = 100.0
+    private const val DISTANCE_STEPS = 1000.0
+    private const val HEIGHT_STEPS = 10.0
+
+    private fun readColumns(r: JsonReader): Map<String, IntArray> {
+        val out = HashMap<String, IntArray>()
         r.beginObject()
         while (r.hasNext()) {
             val name = r.nextName()
-            if (name == "points") {
-                if (r.peek() == JsonToken.BEGIN_ARRAY) points = r.list { readPoint(it) } else { r.skipValue(); points = null }
-            } else meta.put(name, r.tree())
+            var a = IntArray(64)
+            var n = 0
+            r.beginArray()
+            while (r.hasNext()) { if (n == a.size) a = a.copyOf(2 * n); a[n++] = r.nextInt() }
+            r.endArray()
+            out[name] = a.copyOf(n)
         }
         r.endObject()
-        return RawHorizon(meta, points, text)
+        return out
+    }
+
+    /** The points with their profiles from the columns: all the points' sunrises, then all their sunsets. Throws when they don't fit together. */
+    private fun unpackColumns(points: List<RawPoint?>, columns: Map<String, IntArray>): List<RawPoint?> {
+        fun check(ok: Boolean) { if (!ok) throw IllegalArgumentException("horizon: its columns don't fit together") }
+        fun need(name: String) = columns[name] ?: throw IllegalArgumentException("horizon: no $name")
+        val counts = need("count")
+        check(counts.size == 2 * points.size)
+        val profiles = Array(2) { arrayOfNulls<RawProfile>(points.size) }
+        SolarEvent.entries.forEachIndexed { e, event ->
+            val prefix = event.name.lowercase()
+            val az = need("$prefix.azimuth"); val km = need("$prefix.distance"); val m = need("$prefix.height")
+            val has = need("$prefix.hasFloor"); val floors = need("$prefix.floor")
+            check(km.size == az.size && m.size == az.size && has.size == az.size)
+            /** Lists of pairs by direction (0: it has none; else the number of pairs + 1), read in order. */
+            class Lists(key: String) {
+                val count = columns["$prefix.$key.count"]
+                val distances = if (count == null) IntArray(0) else need("$prefix.$key.distance")
+                val heights = if (count == null) IntArray(0) else need("$prefix.$key.height")
+                var at = 0
+                init { check(count == null || count.size == az.size) }
+                /** equal lists, which neighbouring directions often share, are kept once */
+                val kept = HashMap<List<Int>, List<DoubleArray>>()
+                fun next(i: Int): List<DoubleArray>? {
+                    val n = (count ?: return null)[i] - 1
+                    if (n < 0) { check(n == -1); return null }
+                    check(at + n <= distances.size && at + n <= heights.size)
+                    var x = 0; var y = 0
+                    val steps = ArrayList<Int>(2 * n)
+                    for (g in at until at + n) { x += distances[g]; y += heights[g]; steps.add(x); steps.add(y) }
+                    at += n
+                    return kept.getOrPut(steps) { List(n) { doubleArrayOf(steps[2 * it] / DISTANCE_STEPS, steps[2 * it + 1] / HEIGHT_STEPS) } }
+                }
+            }
+            val alternates = Lists("alternates")
+            val base = Lists("baseCandidates")
+            var i = 0
+            var f = 0
+            for (k in points.indices) {
+                val n = counts[e * points.size + k]
+                check(n >= 0 && i + n <= az.size)
+                var a = 0; var d = 0; var h = 0; var floor = 0
+                profiles[e][k] = RawProfile(List(n) {
+                    a += az[i]; d += km[i]; h += m[i]
+                    var floorM = Double.NaN
+                    if (has[i] != 0) { check(f < floors.size); floor += floors[f++]; floorM = floor / HEIGHT_STEPS }
+                    val entry = RawEntry(a / AZIMUTH_STEPS, false, Double.NaN, true, d / DISTANCE_STEPS, h / HEIGHT_STEPS, floorM, alternates.next(i), base.next(i))
+                    i++
+                    entry
+                })
+            }
+            check(i == az.size)
+        }
+        return points.mapIndexed { k, p -> p?.let { RawPoint(it.lat, it.lon, it.ground, it.height, profiles[0][k], profiles[1][k], it.wins, it.lowest) } }
     }
 
     private fun readPoint(r: JsonReader): RawPoint? {
@@ -192,6 +306,7 @@ object HorizonClient {
         var lat = Double.NaN; var lon = Double.NaN; var ground = Double.NaN; var height = Double.NaN
         var sunrise: RawProfile? = null; var sunset: RawProfile? = null
         var wins: Map<SolarEvent, List<DoubleArray?>>? = null
+        var lowest: Map<SolarEvent, LowestTerrain>? = null
         r.beginObject()
         while (r.hasNext()) when (r.nextName()) {
             "lat" -> lat = r.num()
@@ -201,10 +316,11 @@ object HorizonClient {
             "sunrise" -> sunrise = readProfile(r)
             "sunset" -> sunset = readProfile(r)
             "wins" -> wins = readWins(r)
+            "lowest" -> lowest = readLowest(r)
             else -> r.skipValue()
         }
         r.endObject()
-        return RawPoint(lat, lon, ground, height, sunrise, sunset, wins)
+        return RawPoint(lat, lon, ground, height, sunrise, sunset, wins, lowest)
     }
 
     /** Null when missing or null; entries null when not an array. */
@@ -245,6 +361,21 @@ object HorizonClient {
         }
         r.endObject()
         return wins
+    }
+
+    /** {event: [lowest floor or null, lowest terrain or null]} */
+    private fun readLowest(r: JsonReader): Map<SolarEvent, LowestTerrain>? {
+        if (r.peek() != JsonToken.BEGIN_OBJECT) { r.skipValue(); return null }
+        val lowest = HashMap<SolarEvent, LowestTerrain>()
+        r.beginObject()
+        while (r.hasNext()) {
+            val ev = r.nextName().let { n -> SolarEvent.entries.firstOrNull { it.name.lowercase() == n } }
+            if (ev == null || r.peek() != JsonToken.BEGIN_ARRAY) { r.skipValue(); continue }
+            val v = r.list { it.num() }
+            lowest[ev] = LowestTerrain(v.getOrNull(0)?.takeIf { it.isFinite() }, v.getOrNull(1)?.takeIf { it.isFinite() })
+        }
+        r.endObject()
+        return lowest
     }
 
     /** A number (NaN: null or not a number). */
@@ -320,14 +451,20 @@ object HorizonClient {
             val wins = HashMap<SolarEvent, List<DoubleArray>>()
             p.wins?.forEach { (ev, w) -> wins[ev] = pairs(w, "wins") }
             HorizonSetPoint(need(p.lat, "lat"), need(p.lon, "lon"), p.ground.takeIf { !it.isNaN() } ?: 0.0, p.height.takeIf { !it.isNaN() } ?: 0.0,
-                buildProfile(p.sunrise, baseOnly), buildProfile(p.sunset, baseOnly), wins)
+                buildProfile(p.sunrise, baseOnly), buildProfile(p.sunset, baseOnly), wins, p.lowest)
         })
     }
 
     /** A set from its other members ([RawHorizon.meta]) and its points. hash: its [HorizonSet.contentHash], when known. */
     internal fun setOf(j: JSONObject, points: List<HorizonSetPoint>, hash: Long? = null) =
         HorizonSet(j.optString("mode", "point"), points, j.optJSONObject("terrain")?.optInt("algo", 1), terrainKeyOf(j),
-            j.optJSONObject("params")?.let { WeatherHttp.numOrNull(it, "minKm") }, j.optBoolean("fullHorizons"), hash, terrainOf(j).base)
+            j.optJSONObject("params")?.let { WeatherHttp.numOrNull(it, "minKm") }, j.optBoolean("fullHorizons"), hash, terrainOf(j).base,
+            id = if (j.isNull("id")) null else j.optString("id").ifEmpty { null }, hasBase = if (j.isNull("hasBase")) null else j.optBoolean("hasBase"),
+            baseLeftOut = j.optBoolean(BASE_LEFT_OUT), window = windowOf(j), needed = j.optBoolean("needed"), outdated = j.optBoolean("outdated"),
+            bbox = j.optJSONObject("area")?.optJSONArray("bbox")?.takeIf { it.length() == 4 }?.let { b -> DoubleArray(4) { WeatherHttp.num(b, it) } })
+
+    private fun windowOf(j: JSONObject): HorizonWindow? =
+        j.optJSONObject("window")?.let { HorizonWindow(java.time.LocalDate.parse(it.getString("from")), java.time.LocalDate.parse(it.getString("to"))) }
 
     /** A HorizonSet from the server's JSON. */
     @JvmStatic

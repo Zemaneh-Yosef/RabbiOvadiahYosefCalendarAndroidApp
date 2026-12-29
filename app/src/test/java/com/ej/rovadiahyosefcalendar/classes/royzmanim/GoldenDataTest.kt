@@ -4,6 +4,7 @@ import com.ej.rovadiahyosefcalendar.classes.royzmanim.RefractionRepository.Refra
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.StarNightfall.HazeSeries
 import com.ej.rovadiahyosefcalendar.classes.testsupport.AirSnapshot
 import com.ej.rovadiahyosefcalendar.classes.testsupport.DataHarness
+import com.ej.rovadiahyosefcalendar.classes.testsupport.FakeTransport
 import com.ej.rovadiahyosefcalendar.classes.testsupport.J
 import com.ej.rovadiahyosefcalendar.classes.testsupport.RefractionPlace
 import com.ej.rovadiahyosefcalendar.classes.testsupport.Replay
@@ -17,7 +18,6 @@ import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
-import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.Locale
@@ -87,15 +87,13 @@ class GoldenDataTest {
 
     /**
      * A spec's `key` is an identity for the calculators' caches: the app writes the date padded and the event's name in capitals
-     * ("2026-12-01|SUNRISE") where the website writes "2026-12-1|sunrise". and the content hash of a server path's key ("#1ati0r7", a string hash of the profiles) dropped. Compared with the date padded and the event in lower case.
+     * ("2026-12-01|SUNRISE") where the website writes "2026-12-1|sunrise", and the content hash of a server path's key ("#1ati0r7", a string hash of the profiles) dropped. Compared with the date padded and the event in lower case.
      */
     private fun normalizeKeys(j: Any?) {
         when (j) {
             is JSONObject -> {
                 (j.opt("key") as? String)?.let { k ->
-                    j.put("key", Regex("(\\d{4})-(\\d{1,2})-(\\d{1,2})").replace(k) { m -> "%s-%02d-%02d".format(m.groupValues[1], m.groupValues[2].toInt(), m.groupValues[3].toInt()) }.lowercase().replace(Regex("#[0-9a-z]+"), "#")
-                        // the hours the forecast begins with: the app's request begins a day later than the website's
-                        .replace(Regex("^om\\|([^|]+)\\|[0-9.]+\\|"), "om|$1|"))
+                    j.put("key", Regex("(\\d{4})-(\\d{1,2})-(\\d{1,2})").replace(k) { m -> "%s-%02d-%02d".format(m.groupValues[1], m.groupValues[2].toInt(), m.groupValues[3].toInt()) }.lowercase().replace(Regex("#[0-9a-z]+"), "#"))
                 }
                 for (k in j.keys()) normalizeKeys(j.opt(k))
             }
@@ -136,26 +134,67 @@ class GoldenDataTest {
     private fun storedHorizon(): JSONObject? =
         data.dir.listFiles { f -> f.name.endsWith(".static.bin") }?.firstOrNull()?.let { PackedHorizon.unpack(it.readBytes())?.meta }
 
-    private fun check(place: RefractionPlace, scenario: String, run: Run, d: RefractionData) {
+    /** The generator's profileSummary. */
+    private fun summary(p: HorizonProfile?): Any {
+        val e = p?.points?.map { it as DemHorizonPoint }
+        if (e.isNullOrEmpty()) return JSONObject.NULL
+        fun sum(f: (DemHorizonPoint) -> Double) = String.format(Locale.ROOT, "%.6f", e.fold(0.0) { a, q -> a + f(q) }).toDouble()
+        fun pairs(f: (DemHorizonPoint) -> List<DoubleArray>?) = sum { q -> (f(q) ?: emptyList()).fold(0.0) { a, x -> a + 1000 + x[0] + x[1] } }
+        return JSONArray(listOf(e.size, sum { it.azimuthDeg }, sum { it.distanceKm }, sum { it.heightM }, sum { it.floorM.let { f -> if (f == null || f.isNaN()) 1e5 else f } },
+            pairs { it.alternates }, pairs { it.baseCandidates }))
+    }
+
+    private fun checkHorizon(g: J, h: HorizonSet?, what: String, out: MutableList<String>) {
+        if (g.isNull) { if (h != null) out.add("$what: app has one, js none"); return }
+        if (h == null) { out.add("$what: js has one, app none"); return }
+        diff(g["mode"].v, h.mode, "$what.mode", emptySet(), out)
+        diff(g["points"].v, h.points.size, "$what.points", emptySet(), out)
+        diff(g["id"].v, h.id, "$what.id", emptySet(), out)
+        diff(g["window"]["from"].v, h.window?.from?.toString(), "$what.window.from", emptySet(), out)
+        diff(g["window"]["to"].v, h.window?.to?.toString(), "$what.window.to", emptySet(), out)
+        for ((k, v) in listOf("needed" to h.needed, "hasBase" to (h.hasBase == true), "baseLeftOut" to h.baseLeftOut)) if (g[k].b != v) out.add("$what.$k: js ${g[k]} app $v")
+        diff(g["first"]["ground"].v, h.points[0].ground, "$what.first.ground", emptySet(), out)
+        diff(g["first"]["height"].v, h.points[0].height, "$what.first.height", emptySet(), out)
+        if (!g["profiles"].isNull) diff(g["profiles"].v, JSONArray(h.points.map { JSONArray(listOf(summary(it.sunrise), summary(it.sunset))) }), "$what.profiles", emptySet(), out)
+        if (!g["lowest"].isNull) diff(g["lowest"].v, JSONArray(h.points.map { p ->
+            p.lowest?.let { l -> JSONObject().also { j -> for ((ev, x) in l) j.put(ev.name.lowercase(), JSONArray(listOf(num(x.floorM), num(x.terrainM)))) } } ?: JSONObject.NULL
+        }), "$what.lowest", emptySet(), out)
+        if (!g["wins"].isNull) diff(g["wins"].v, JSONArray(h.points.map { p ->
+            JSONObject().also { j -> for ((ev, w) in p.wins) j.put(ev.name.lowercase(), JSONArray(w.map { JSONArray(it.toList()) })) }
+        }), "$what.wins", emptySet(), out)
+    }
+
+    /** Every sunrise / sunset of the 33 days, and the visible ones' own air. */
+    private fun table(p: AtmosphereProvider?, from: LocalDate, geo: GeoLocation): Map<String, AtmosphereSpec> {
+        val t = HashMap<String, AtmosphereSpec>(AirSnapshot.table(p, from, 33, geo))
+        if (p != null) for (i in 0L until 33) for (ev in SolarEvent.entries) p.visibleAir(from.plusDays(i), ev)?.let { t[VisibleAirProvider.key(from.plusDays(i), ev)] = it }
+        return t
+    }
+
+    /** [whole]: with all of the horizon, where [d] has only its first part. */
+    private fun check(place: RefractionPlace, scenario: String, run: Run, d: RefractionData, whole: RefractionData) {
         val g = place.golden(scenario)
         val diffs = ArrayList<String>()
         val tag = "${place.slug}.$scenario"
 
         // the requests: the same URLs, and none outside the recordings
         assertEquals("$tag: URLs not in the recordings", emptyList<String>(), run.replay.unknown)
-        val asked = run.replay.asked.map { Replay.websiteUrl(it) }.toSet()
-        val want = g["urls"].array.mapNotNull { it.sOpt }.toSet()
+        val asked = run.replay.asked.flatMap { Replay.points(it) }.toSet()
+        val want = g["urls"].array.mapNotNull { it.sOpt }.flatMap { Replay.points(it) }.toSet()
         // The website also reads every model's run record (…/static/meta.json) while loading, to know when to look again; the app
         // reads them only when it checks whether a stored forecast is still the newest (forecastStaleIn / the next load), so a
         // first load doesn't ask for them. Every other URL of the website is asked.
-        for (u in want - asked) if (!u.endsWith("/static/meta.json")) diffs.add("not asked: ${u.take(160)}")
-        for (u in asked - want) diffs.add("asked beyond the site: ${u.take(160)}")
+        // With our Open-Meteo server down, its ready-made air is asked for only if that isn't known yet: another part of the load, on
+        // another thread, may have found out first.
+        val serverDown = run.replay.failing.any { it.containsMatchIn(OpenMeteoServer.URL + "/runs.json") }
+        for (u in want - asked) if (!u.endsWith("/static/meta.json") && !(serverDown && u.startsWith(OpenMeteoServer.URL + "/v1/air?"))) diffs.add("not asked: ${u.take(400)}")
+        for (u in asked - want) diffs.add("asked beyond the site: ${u.take(400)}")
 
         // the provider: every sunrise / sunset of the 33 days
         val from = LocalDate.parse(g["from"].s)
         assertEquals("$tag: yesterday", from, yesterdayAt(place.lon))
         val geo = GeoLocation(place.name, place.lat, place.lon, 0.0, ZoneOffset.UTC)
-        val table = AirSnapshot.table(d.provider, from, 33, geo)
+        val table = table(d.provider, from, geo)
         val gs = g["specs"].v as? JSONObject ?: JSONObject()
         assertTrue("$tag: golden has no specs", !(gs.length() == 0 && d.provider != null))
         assertEquals("$tag: specs", gs.length(), table.size)
@@ -166,8 +205,6 @@ class GoldenDataTest {
             val a = gs.opt(k); val b = table[k]?.let { specJson(it) }
             dropWaterFalse(a); dropWaterFalse(b)
             normalizeKeys(a); normalizeKeys(b)
-            // the website asks for yesterday's forecast, the app doesn't: the server's profiles or the normals, when it has none stored
-            if (k.startsWith("$from|") && !(table[k] as? PathAir)?.key.orEmpty().startsWith("om|") && sourceOf(table[k]) != "standard") continue
             diff(a, b, "specs[$k]", setOf("lat", "lon"), diffs)
             val src = sourceOf(table[k])
             g["sources"][k].sOpt?.let { if (it != src) diffs.add("source $k: js $it app $src") }
@@ -176,6 +213,7 @@ class GoldenDataTest {
         // the rest of the result
         diff(g["normals"].v, d.normals?.let { normalsJson(it) }, "normals", emptySet(), diffs)
         diff(g["forecastFetchedAt"].v, d.forecastFetchedAt, "forecastFetchedAt", emptySet(), diffs)
+        diff(g["netzFetchedAt"].v, d.netzFetchedAt, "netzFetchedAt", emptySet(), diffs)
         if (g["fromCache"].bOpt != d.fromCache) diffs.add("fromCache: js ${g["fromCache"]} app ${d.fromCache}")
         diff(g["horizonRetryS"].v, d.horizonRetryS, "horizonRetryS", emptySet(), diffs)
         // nextCheckAt, retryAt, recheckMs: iOS RefractionData fields with no Android counterpart (Android has forecastStaleIn /
@@ -185,22 +223,27 @@ class GoldenDataTest {
         if (jsNotes != appNotes) diffs.add("notes: js $jsNotes app $appNotes (${d.notes})")
 
         // horizon
+        checkHorizon(g["part"], d.horizon.takeIf { d.loadRest != null }, "part", diffs)
         val gh = g["horizon"]
+        checkHorizon(gh, whole.horizon, "horizon", diffs)
         if (!gh.isNull) {
-            val h = d.horizon
+            val h = whole.horizon
             val hj = storedHorizon()
-            if (h == null || hj == null) diffs.add("horizon: js has one, app none") else {
-                if (gh["mode"].sOpt != h.mode) diffs.add("horizon.mode: js ${gh["mode"]} app ${h.mode}")
-                if (gh["points"].d != h.points.size.toDouble()) diffs.add("horizon.points: js ${gh["points"]} app ${h.points.size}")
+            if (h == null || hj == null) diffs.add("horizon: not stored") else {
                 val area = hj.optJSONObject("area")
                 if (gh["area"]["id"].sOpt != area?.optString("id")) diffs.add("horizon.area: js ${gh["area"]["id"]} app ${area?.optString("id")}")
-                if (gh["area"]["name"].sOpt != d.horizonAreaName) diffs.add("horizon.area.name: js ${gh["area"]["name"]} app ${d.horizonAreaName}")
+                if (gh["area"]["name"].sOpt != whole.horizonAreaName) diffs.add("horizon.area.name: js ${gh["area"]["name"]} app ${whole.horizonAreaName}")
                 if ((gh["area"]["polygons"].dOpt ?: 0.0) != (area?.optJSONArray("polygons")?.length() ?: 0).toDouble()) diffs.add("horizon.area.polygons")
                 diff(gh["terrain"].v, hj.opt("terrain"), "horizon.terrain", emptySet(), diffs)
-                diff(gh["first"]["ground"].v, h.points[0].ground, "horizon.first.ground", emptySet(), diffs)
-                diff(gh["first"]["height"].v, h.points[0].height, "horizon.first.height", emptySet(), diffs)
+                val own = OwnBases.find(place.lat, place.lon, place.elevation, h)
+                val go = g["own"]
+                if (go.isNull != (own == null)) diffs.add("own: js ${if (go.isNull) "none" else "has one"}, app ${if (own == null) "none" else "has one"}")
+                else if (own != null) {
+                    for ((k, v) in listOf("lat" to own.point.lat, "lon" to own.point.lon, "height" to own.point.height, "ground" to own.point.ground, "base" to own.base,
+                        "sunrise" to summary(own.point.sunrise), "sunset" to summary(own.point.sunset))) diff(go[k].v, v, "own.$k", emptySet(), diffs)
+                }
             }
-        } else if (d.horizon != null) diffs.add("horizon: app has one, js none")
+        }
 
         // haze
         val gz = g["haze"]
@@ -224,34 +267,123 @@ class GoldenDataTest {
 
     private fun applyOptions(o: J) = data.setSwitches(humidity = o["humidity"].b, haze = o["haze"].bOpt ?: true)
 
+    /** As the website's run: a first visit's load, then the rest of the horizon. With the visible sunset's own air, as there. */
+    private fun loadAndCheck(place: RefractionPlace, scenario: String?, run: Run, force: Boolean = false) {
+        RefractionRepository.visibleSunsetAir = true
+        val d = data.load(place, force, quick = true)
+        val rest = d.loadRest
+        val whole = if (rest == null) d else rest() ?: d
+        if (scenario != null) check(place, scenario, run, d, whole)
+    }
+
     /** First: empty storage. */
     private fun first(place: RefractionPlace) {
         data.clock.set(place.clock)
         val run = makeRun(place)
-        check(place, "first", run, data.load(place))
+        loadAndCheck(place, "first", run)
     }
 
-    /** Second: a new launch with what the first stored, 30 minutes later (the stored forecast is current). */
-    private fun second(place: RefractionPlace) {
+    /** An ordinary load, then 30 minutes; a new launch, or the same one (the ground heights are remembered, as in the website's run). */
+    private fun loadedBefore(place: RefractionPlace, newLaunch: Boolean = true) {
         data.clock.set(place.clock)
-        makeRun(place)
-        data.load(place)
-        data.relaunch()
+        loadAndCheck(place, null, makeRun(place))
+        if (newLaunch) data.relaunch()
         data.clock.set(place.clock + 30 * 60 * 1000)
-        val run = makeRun(place)
-        check(place, "second", run, data.load(place))
     }
 
-    /** The other scenarios, each from empty storage. */
+    /** Second: a new launch with what the first stored (the stored forecast is current). */
+    private fun second(place: RefractionPlace) {
+        loadedBefore(place)
+        loadAndCheck(place, "second", makeRun(place))
+    }
+
+    private fun failing(spec: J) = spec["fail"].array.mapNotNull { it.sOpt }.map { Regex(it) }
+
+    /** The other scenarios, each from empty storage, or half an hour after an ordinary load. */
     private fun scenarios(place: RefractionPlace, only: (String, J) -> Boolean = { _, _ -> true }) {
         for ((name, spec) in place.scenarios) {
             if (!only(name, spec)) continue
             data.clearStorage()
             data.clock.set(place.clock)
+            if (!spec["after"].isNull) loadedBefore(place, newLaunch = false)
             applyOptions(spec)
-            val run = makeRun(place, spec["fail"].array.mapNotNull { it.sOpt }.map { Regex(it) })
-            check(place, name, run, data.load(place))
+            loadAndCheck(place, name, makeRun(place, failing(spec)), spec["force"].b)
             data.setSwitches()
+        }
+    }
+
+    private fun storedForecastAt() = JSONObject(data.dir.listFiles { f -> f.name.endsWith(".forecast5.json") }!!.single().readText()).getLong("fetchedAt")
+
+    /** Open-Meteo's 429 in the middle of a load: the stored forecast is used and kept, and nothing more is asked until the wait is over. */
+    @Test fun aRateLimitKeepsTheStoredForecast() {
+        val p = place("lakewood")
+        val geo = GeoLocation(p.name, p.lat, p.lon, 0.0, ZoneOffset.UTC)
+        data.clock.set(p.clock)
+        makeRun(p)
+        val before = data.load(p)
+        data.relaunch()
+        data.clock.set(p.clock + 30 * 60 * 1000)
+        val replay = p.replay()
+        val api = "https://api.open-meteo.com/v1/"
+        val net = FakeTransport { url ->
+            if (url.startsWith(api)) FakeTransport.response(429, """{"error":true,"reason":"Too many requests"}""", mapOf("Retry-After" to "3600"))
+            else if (url.startsWith(OpenMeteoServer.URL)) FakeTransport.response(503, "")
+            else replay.get(url, emptyMap(), 0, 0)
+        }
+        data.transport(net)
+        val after = data.load(p, force = true)
+        assertTrue("${after.notes}", after.notes.any { it.startsWith("path forecast download failed; using the stored one") })
+        assertEquals(p.clock, after.forecastFetchedAt)
+        assertTrue(after.fromCache)
+        assertEquals("not overwritten", p.clock, storedForecastAt())
+        val from = yesterdayAt(p.lon)
+        fun paths(d: RefractionData) = table(d.provider, from, geo).filterValues { (it as? PathAir)?.key?.startsWith("om|") == true }.mapValues { (it.value as PathAir).key }
+        assertTrue(paths(before).size >= 12)
+        assertEquals(paths(before), paths(after))
+        val asked = net.count(api)
+        data.load(p)
+        assertEquals("the wait isn't over", asked, net.count(api))
+    }
+
+    /** A download with something missing (the lakes' ground): used with the stored forecast, which is kept. */
+    @Test fun aPartialDownloadDoesNotReplaceTheStoredForecast() {
+        val p = place("dead-sea")
+        data.clock.set(p.clock)
+        makeRun(p)
+        data.load(p)
+        data.relaunch()
+        data.clock.set(p.clock + 30 * 60 * 1000)
+        makeRun(p, listOf(Regex("open-meteo/v1/air"), Regex("/v1/elevation\\?.*31\\.1152")))
+        val after = data.load(p, force = true)
+        assertTrue("${after.notes}", after.notes.any { it.startsWith("path forecast incomplete; the stored one (30 min old) fills in and is kept") })
+        assertEquals("the new one is in use", data.clock.get(), after.forecastFetchedAt)
+        assertEquals("the stored one is kept", p.clock, storedForecastAt())
+    }
+
+    /** The visible sunset's own air is off in the app: nothing is asked or stored for it, and the rest is the same. */
+    @Test fun visibleSunsetAirIsOff() {
+        assertEquals(false, RefractionRepository.VISIBLE_SUNSET_AIR)
+        val p = place("jerusalem")
+        for (scenario in listOf("first", "hosted")) {
+            data.clearStorage()
+            data.clock.set(p.clock)
+            data.setSwitches()
+            makeRun(p, p.scenarios[scenario]?.let { failing(it) } ?: emptyList())
+            val g = p.golden(scenario)
+            val got = table(data.load(p).provider, LocalDate.parse(g["from"].s), GeoLocation(p.name, p.lat, p.lon, 0.0, ZoneOffset.UTC))
+            val gs = g["specs"].v as JSONObject
+            val want = gs.keys().asSequence().filter { !it.endsWith("|shkiya") }.toSet()
+            assertEquals(scenario, want, got.keys)
+            assertTrue(scenario, want.any { it.endsWith("|netz") })
+            val diffs = ArrayList<String>()
+            for (k in want) {
+                val a = gs.opt(k); val b = specJson(got[k]!!)
+                dropWaterFalse(a); dropWaterFalse(b); normalizeKeys(a); normalizeKeys(b)
+                diff(a, b, "specs[$k]", setOf("lat", "lon"), diffs)
+            }
+            assertEquals(scenario, emptyList<String>(), diffs.take(25))
+            val stored = data.dir.listFiles { f -> f.name.endsWith(".netz5.json") }!!.single().readText()
+            assertTrue(scenario, "|netz" in stored && "|shkiya" !in stored)
         }
     }
 
@@ -268,56 +400,12 @@ class GoldenDataTest {
     @Test fun moscow() { val p = place("moscow"); first(p); scenarios(p) { n, _ -> n != "humid" } }
 
     // the humid scenario (humidity and the sea surface layer): the website also loads the sea's surface temperature
-    @Ignore(SEA_SURFACE_GAP + " Jerusalem: marine request not asked (1 of 17 URLs) and skinC missing on 18 sunset water profiles")
+    @Ignore(SEA_SURFACE_GAP)
     @Test fun jerusalemHumid() = humid(place("jerusalem"))
-    @Ignore(SEA_SURFACE_GAP + " Bnei Brak: marine request not asked (1 of 17 URLs) and skinC missing on 102 sunset water profiles")
+    @Ignore(SEA_SURFACE_GAP)
     @Test fun bneiBrakHumid() = humid(place("bnei-brak"))
-    @Ignore(SEA_SURFACE_GAP + " Moscow: marine request not asked (1 URL); the specs match (no water on its paths)")
+    @Ignore(SEA_SURFACE_GAP)
     @Test fun moscowHumid() = humid(place("moscow"))
-
-    /** The next day's forecast begins with that day: the day before keeps the air of the forecast stored before. */
-    @Test fun yesterdayKeepsItsForecast() {
-        val p = place("lakewood")
-        val geo = GeoLocation(p.name, p.lat, p.lon, 0.0, ZoneOffset.UTC)
-        data.clock.set(p.clock)
-        makeRun(p)
-        val day = yesterdayAt(p.lon).plusDays(1)
-        val before = SolarEvent.entries.map { data.load(p).provider!!.airFor(day, it, geo) as PathAir }
-        data.relaunch()
-        data.clock.set(p.clock + 86400000)
-        val run = makeRun(p)
-        run.replay.anyPoints = true
-        val after = data.load(p, force = true)
-        assertTrue("asked again, from today", run.replay.asked.any { it.contains("&past_days=0&forecast_days=16&") })
-        for ((ev, was) in SolarEvent.entries.zip(before)) {
-            assertTrue(was.key!!.startsWith("om|"))
-            assertEquals("$ev", was.key, (after.provider!!.airFor(day, ev, geo) as PathAir).key)
-            assertTrue("$ev today", (after.provider!!.airFor(day.plusDays(1), ev, geo) as PathAir).key!!.startsWith("om|"))
-        }
-        // and once more from storage
-        data.relaunch()
-        makeRun(p)
-        val stored = data.load(p)
-        for ((ev, was) in SolarEvent.entries.zip(before)) assertEquals("$ev stored", was.key, (stored.provider!!.airFor(day, ev, geo) as PathAir).key)
-    }
-
-    /** A request goes a UTC day back only where the place's own day began in it. */
-    @Test fun requestsBeginWithThePlacesToday() {
-        fun past(lat: Double, lon: Double, at: String) = OpenMeteoPath.pastDays(lat, lon, Instant.parse(at).toEpochMilli())
-        val zone = java.util.TimeZone.getDefault()
-        fun inZone(id: String, body: () -> Unit) { java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(id)); try { body() } finally { java.util.TimeZone.setDefault(zone) } }
-        fun check(want: Int, id: String, lat: Double, lon: Double, at: String) = inZone(id) {
-            data.clock.set(Instant.parse(at).toEpochMilli())
-            assertEquals("$id at $at", want, past(lat, lon, at))
-        }
-        check(0, "America/New_York", 40.80, -73.73, "2026-12-23T17:00:00Z")
-        check(1, "America/New_York", 40.80, -73.73, "2026-12-24T01:00:00Z")// the evening: UTC's next day
-        check(1, "America/New_York", 40.80, -73.73, "2026-12-24T04:58:00Z")// 11:58 PM, past midnight by the Sun: today is still the 23rd
-        check(0, "America/New_York", 40.80, -73.73, "2026-12-24T05:30:00Z")
-        check(0, "Asia/Jerusalem", 31.78, 35.22, "2026-12-23T10:00:00Z")
-        check(0, "Australia/Sydney", -33.87, 151.21, "2026-12-23T22:00:00Z")// the morning: its sunrise is on this UTC day
-        check(1, "Australia/Sydney", -33.87, 151.21, "2026-12-24T03:00:00Z")// the afternoon: on the UTC day before
-    }
 
     // the second launch, 30 minutes later
     @Test fun jerusalemSecondLaunch() = second(place("jerusalem"))
@@ -330,11 +418,7 @@ class GoldenDataTest {
     companion object {
         const val SEA_SURFACE_GAP = "Option not offered in the app: these scenarios also turn on the website's sea-surface layer " +
             "(Open-Meteo's marine sea temperatures as skinC on the sunset paths' water profiles), a switch the website hides and the iOS " +
-            "app leaves off; RefractionRepository.load has no such option (OpenMeteoPath supports it: seaSurfaceTemperature). Expected: " +
+            "app leaves off; RefractionRepository.load has no such option (OpenMeteoPathAtmosphere supports it: seaSurfaceTemperature). Expected: " +
             "the marine request and the skinC values; actual: neither."
-
-        const val SECOND_LAUNCH_GAP = "Needs a production change: ModelRuns.runState / lastRun read System.currentTimeMillis() instead of " +
-            "DataEnvironment.now(), so with the clock pinned at the recording time (2026-12-02) the stored forecast looks a week old " +
-            "(expected: current, no forecast request 30 min later; actual: the forecast is downloaded again)"
     }
 }

@@ -59,11 +59,11 @@ class ProviderTest {
     fun loadThenStoredServesALaterLaunchWithoutNetwork() {
         val replay = start()
         val v = variant("ohr")
-        val day = v["days"]["2026-12-03"]
+        val day = v["days"]["2026-12-30"]
 
-        RefractionRepository.load(place.lat, place.lon)
+        data.load(place)
         assertEquals(emptyList<String>(), replay.unknown)
-        val cal = calendar("2026-12-03")
+        val cal = calendar("2026-12-30")
         assertTrue(cal.isBaseLevelAvailable)
         // resolvedUseElevation (iOS): the Android switch is ElevationSetting, a preference needing a Context: not resolved here
         assertEquals(day["getNetz"].d, ms(cal.getHaNetz(true) ?: cal.haNetzFallback), 1.0)
@@ -72,7 +72,7 @@ class ProviderTest {
         // a later launch (a widget): only what was stored, no network at all
         data.relaunch()
         val replay2 = place.replay().also { data.transport(it) }
-        val cached = calendar("2026-12-03")
+        val cached = calendar("2026-12-30")
         assertEquals(emptyList<String>(), replay2.asked)
         assertTrue(cached.isBaseLevelAvailable)
         assertEquals(day["getNetz"].d, ms(cached.getHaNetz(true) ?: cached.haNetzFallback), 1.0)
@@ -95,7 +95,7 @@ class ProviderTest {
     // before deciding the stored forecast is current) read the system clock in ModelRuns instead of DataEnvironment.now.
     private companion object {
         const val VISIBLE_STORE_GAP = "Needs a production change: RefractionSupport.VisibleSunriseStore.save() prunes entries before " +
-            "LocalDate.now().minusDays(1) (the system clock, not DataEnvironment.now), so the 2026-12-03 entry is dropped from the store " +
+            "LocalDate.now().minusDays(1) (the system clock, not DataEnvironment.now), so the 2026-12-30 entry is dropped from the store " +
             "(memory and file) as soon as the real date is later; the store's in-memory map has no reset for tests either. "
         const val modelRunsClock = "Needs a production change: ModelRuns.runState / lastRun read System.currentTimeMillis() instead of " +
         "DataEnvironment.now(), so with the clock pinned at the recording time (2026-12-02) the stored forecast looks a week old " }
@@ -103,36 +103,72 @@ class ProviderTest {
     @Test
     fun nextRefreshIsKnownAfterTheLoad() {
         start()
-        RefractionRepository.load(place.lat, place.lon)
+        data.load(place)
         assertTrue(RefractionRepository.forecastStaleIn(place.lat, place.lon) > 0)
     }
 
     @Test
     fun aSecondLoadWhileCurrentDownloadsNothing() {
         val replay = start()
-        RefractionRepository.load(place.lat, place.lon)
+        data.load(place)
         replay.reset()
-        RefractionRepository.load(place.lat, place.lon)
+        data.load(place)
         // the models' run records are read to see that the data are current (Android design); nothing else is asked
         assertEquals(emptyList<String>(), replay.asked.filter { !it.endsWith("/static/meta.json") })
+    }
+
+    /**
+     * A first visit: the forecast days' visible sunrise from the first part of the horizon, the later days' when the rest is in, and the
+     * same time for the days both have.
+     */
+    @Test
+    fun firstVisitShowsTheNextDaysThenTheRest() {
+        val replay = start()
+        val days = variant("ohr")["days"]
+        val part = data.load(place, quick = true)
+        assertNotNull(part.horizon!!.window)
+        val near = calendar("2026-12-30")
+        val netz = near.getHaNetz(true)
+        assertEquals(days["2026-12-30"]["getNetz"].d, ms(netz), 1.0)
+        assertNull(calendar("2027-03-20").getHaNetz(true))
+        val whole = part.loadRest!!()!!
+        assertNull(whole.horizon!!.window)
+        assertEquals(days["2027-03-20"]["getNetz"].d, ms(calendar("2027-03-20").getHaNetz(true)), 1.0)
+        val again = calendar("2026-12-30")
+        assertTrue("worked out already, from the part", again.isHaNetzKnown)
+        assertEquals(netz, again.getHaNetz(false))
+        assertEquals(emptyList<String>(), replay.unknown)
+    }
+
+    /** As the screens load it: they are told of the first days, then of the rest. */
+    @Test
+    fun inTheBackgroundTheRestFollows() {
+        start()
+        val done = java.util.concurrent.CountDownLatch(1)
+        RefractionRepository.loadAsync(place.lat, place.lon) { done.countDown() }
+        assertTrue(done.await(120, java.util.concurrent.TimeUnit.SECONDS))
+        val end = System.nanoTime() + 60_000_000_000L
+        while (RefractionRepository.cached(place.lat, place.lon)?.horizon?.window != null && System.nanoTime() < end) Thread.sleep(20)
+        val set = RefractionRepository.cached(place.lat, place.lon)!!.horizon!!
+        assertNull(set.window)
     }
 
     /** The user's explicit "off": sea-level times, also in Israel where the place has a base level. */
     @Test
     fun elevationOffIsSeaLevel() {
         start()
-        RefractionRepository.load(place.lat, place.lon)
-        val off = calendar("2026-12-05", elevation = false)
+        data.load(place)
+        val off = calendar("2027-01-01", elevation = false)
         assertTrue(off.isBaseLevelAvailable)
         assertNull(off.baseLevelDay)
         assertEquals(off.seaLevelSunset, off.sunsetBasedOnElevationSetting)
         assertEquals(off.seaLevelSunset, off.listedSunset)
-        val web = variant("ohr-off")["days"]["2026-12-05"]
+        val web = variant("ohr-off")["days"]["2027-01-01"]
         assertEquals(web["getShkiya"].d, ms(off.listedSunset), 1.0)
         assertEquals(web["getTzet"].d, ms(off.tzeit), 1.0)
 
         // on (the iOS "unset in Israel" and "explicitly on"): the base level is used
-        val on = calendar("2026-12-05", elevation = true)
+        val on = calendar("2027-01-01", elevation = true)
         assertNotNull(on.baseLevelDay)
         // The iOS test also resolves an explicit off / unset / on choice and "unset abroad: off" with ROYZmanimContext. The Android
         // switch is ElevationSetting (needs a Context and the preferences): not ported.
@@ -142,8 +178,8 @@ class ProviderTest {
     @Test
     fun copyKeepsTheData() {
         start()
-        RefractionRepository.load(place.lat, place.lon)
-        val cal = calendar("2026-12-03")
+        data.load(place)
+        val cal = calendar("2026-12-30")
         cal.candleLightingOffset = 40.0
         val copy = cal.copy
         assertNotNull(cal.refractionData)
@@ -159,8 +195,8 @@ class ProviderTest {
     @Test
     fun visibleSunriseIsKnownOnceComputedForTheSameDataOnly() {
         start()
-        RefractionRepository.load(place.lat, place.lon)
-        val cal = calendar("2026-12-03")
+        data.load(place)
+        val cal = calendar("2026-12-30")
         val netz = cal.getHaNetz(true)
         assertNotNull(netz)
         assertTrue(cal.isHaNetzKnown)
@@ -171,7 +207,7 @@ class ProviderTest {
         val other = RefractionRepository.RefractionData(d.provider, d.horizon, d.horizonAreaName,
             d.normals, d.haze, (d.forecastFetchedAt ?: 0L) + 1, d.fromCache, d.notes, d.horizonRetryS, d.forecastHasHumidity)
         val c = ROZmanimCalendar(geo, other)
-        c.localDate = date("2026-12-03")
+        c.localDate = date("2026-12-30")
         assertFalse(c.isHaNetzKnown)
     }
 
@@ -179,12 +215,12 @@ class ProviderTest {
     @Test
     fun visibleSunriseSurvivesALaterLaunch() {
         start()
-        RefractionRepository.load(place.lat, place.lon)
-        val cal = calendar("2026-12-03")
+        data.load(place)
+        val cal = calendar("2026-12-30")
         val netz = cal.getHaNetz(true)
         assertNotNull(netz)
         data.relaunch()
-        val again = calendar("2026-12-03")
+        val again = calendar("2026-12-30")
         assertTrue(again.isHaNetzKnown)
         assertEquals(netz, again.getHaNetz(false))
     }
@@ -193,7 +229,7 @@ class ProviderTest {
     @Test
     fun failedVisibleSunriseIsTriedOnceMoreAndNotStored() {
         start()
-        RefractionRepository.load(place.lat, place.lon)
+        data.load(place)
         val good = ROZmanimCalendar(geo).refractionData
         var failures = 0
         var left = 0
@@ -212,7 +248,7 @@ class ProviderTest {
                 knownHash = set.contentHash, base = set.base)
             val d = RefractionRepository.RefractionData(good.provider, horizon, good.horizonAreaName, good.normals, good.haze,
                 good.forecastFetchedAt, good.fromCache, good.notes, good.horizonRetryS, good.forecastHasHumidity)
-            return ROZmanimCalendar(geo, d).also { it.localDate = date("2026-12-04") }
+            return ROZmanimCalendar(geo, d).also { it.localDate = date("2026-12-31") }
         }
         val failing = broken(Int.MAX_VALUE)
         assertNull(failing.getHaNetz(true))
@@ -233,12 +269,12 @@ class ProviderTest {
     @Test
     fun visibleSunriseIsStoredInAFile() {
         start()
-        RefractionRepository.load(place.lat, place.lon)
-        val cal = calendar("2026-12-03")
+        data.load(place)
+        val cal = calendar("2026-12-30")
         assertNotNull(cal.getHaNetz(true))
         val file = File(data.dir, "visible-sunrises.json")
         val end = System.nanoTime() + 5_000_000_000L
-        while (!(file.isFile && file.readText().contains("2026-12-03")) && System.nanoTime() < end) Thread.sleep(20)
-        assertTrue(file.isFile && file.readText().contains("2026-12-03"))
+        while (!(file.isFile && file.readText().contains("2026-12-30")) && System.nanoTime() < end) Thread.sleep(20)
+        assertTrue(file.isFile && file.readText().contains("2026-12-30"))
     }
 }
