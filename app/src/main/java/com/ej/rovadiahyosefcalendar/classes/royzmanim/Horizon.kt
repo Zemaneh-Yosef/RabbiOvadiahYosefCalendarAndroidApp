@@ -92,6 +92,9 @@ enum class Limb {
  * stepSeconds: scan step; maxGapDeg: azimuth gaps wider than this count as
  * unknown (default 10, 0.5 for a HorizonSet); inversionCorrection: Keller & Hall's (2022) dawn inversion correction;
  * observerHeightM: the eye's height above sea level when the GeoLocation can't hold it (below sea level).
+ * eyeAboveGroundM: the eye's height above its ground for a plain profile's forecast sunrise (SunriseRule); left out, on the ground.
+ * averageIfHeld: a sunrise in a forecast's air by the three-second rule, or in average air where that air gives none. False: the one
+ * time the air gives as it is.
  */
 data class VisibleOptions @JvmOverloads constructor(
     val stepSeconds: Double = 10.0,
@@ -99,6 +102,8 @@ data class VisibleOptions @JvmOverloads constructor(
     val inversionCorrection: Boolean = false,
     val limb: Limb = Limb.ANY,
     val observerHeightM: Double? = null,
+    val eyeAboveGroundM: Double? = null,
+    val averageIfHeld: Boolean = true,
 )
 
 /** A visible event from a vantage point. */

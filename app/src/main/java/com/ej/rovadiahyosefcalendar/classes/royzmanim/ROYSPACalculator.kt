@@ -167,6 +167,13 @@ class ROYSPACalculator @JvmOverloads constructor(
     /** Use the actual air at sunrise / sunset instead of the 34.48' average; null to remove. */
     fun setAtmosphereProvider(provider: AtmosphereProvider?) { atmosphereProvider = provider; clearResultCache() }
     fun getAtmosphereProvider() = atmosphereProvider
+    /**
+     * The air a reading of the three-second rule is computed in ([readSunrise]), on the threads that compute it only: others may be
+     * reading this calculator's times meanwhile.
+     */
+    private class ReadingAir(val provider: AtmosphereProvider?)
+    private val readingAir = ThreadLocal<ReadingAir?>()
+    private fun airNow(): AtmosphereProvider? { val own = readingAir.get(); return if (own != null) own.provider else atmosphereProvider }
 
     /** A solar radius other than the table's 696,000 km basis (e.g. 695,700); null = table. */
     fun setSolarRadiusKm(km: Double?) { solarRadiusScale = if (km == null) 1.0 else km / 696000; clearResultCache() }
@@ -182,7 +189,7 @@ class ROYSPACalculator @JvmOverloads constructor(
         cachedRiseSet(localDate, geoLocation, zenith, adjustForElevation, SolarEvent.SUNSET, true)
 
     private fun cachedRiseSet(date: LocalDate, geo: GeoLocation, zenith: Double, adjust: Boolean, event: SolarEvent, useProvider: Boolean): Double {
-        val provider = if (useProvider) atmosphereProvider else null
+        val provider = if (useProvider) airNow() else null
         // the observer's height above this event's horizon (KosherJava: the elevation less the horizon elevation set for it)
         val elevation = if (!adjust) 0.0 else if (event == SolarEvent.SUNRISE) geo.sunriseElevation else geo.sunsetElevation
         var key = "$date|${geo.latitude}|${geo.longitude}|${geo.elevation}|$elevation|$zenith|$adjust|$event|${earthRadius}|${refraction}|$solarRadiusScale|$applyDeltaT|$deltaTOverride|$humidity|$seaSurfaceLayer|$realHeights"
@@ -206,11 +213,11 @@ class ROYSPACalculator @JvmOverloads constructor(
     }
 
     /** The atmosphere for an event, or null when the default (34.48' + Sweer) model applies. */
-    private fun atmosphereFor(date: LocalDate?, event: SolarEvent?, geo: GeoLocation?, heightM: Double, provider: AtmosphereProvider? = atmosphereProvider): Medium? =
+    private fun atmosphereFor(date: LocalDate?, event: SolarEvent?, geo: GeoLocation?, heightM: Double, provider: AtmosphereProvider? = airNow()): Medium? =
         checkedAir(date, event, geo, provider)?.let { Refraction.atmosphereFromSpec(heightM, it, seaSurfaceLayer, humidity, geo!!.latitude) }
 
     /** The provider's air for the event, if it passes the checks; null: the default model. */
-    private fun checkedAir(date: LocalDate?, event: SolarEvent?, geo: GeoLocation?, provider: AtmosphereProvider? = atmosphereProvider): AtmosphereSpec? {
+    private fun checkedAir(date: LocalDate?, event: SolarEvent?, geo: GeoLocation?, provider: AtmosphereProvider? = airNow()): AtmosphereSpec? {
         if (provider == null || date == null || event == null || geo == null) return null
         val spec = safeAir(provider, date, event, geo) ?: return null
         // a provider set without chainProviders gets the climate check too (never tighter than the normal's)
@@ -224,9 +231,14 @@ class ROYSPACalculator @JvmOverloads constructor(
         val R = earthRadius * 1000
         val key = atm.key + "|" + heightM + "|" + floorM + "|" + R
         synchronized(horizonCache) { horizonCache[key] }?.let { return it }
-        val dip = -atm.seaHorizon(heightM, R, floorM)
-        // nudge just above the grazing ray so the tracer does not register it as reaching the surface
-        val v = doubleArrayOf(dip, atm.refraction(heightM, -dip + (if (heightM > floorM) 1e-7 else 0.0), R, floorM))
+        val v = try {
+            val dip = -atm.seaHorizon(heightM, R, floorM)
+            // nudge just above the grazing ray so the tracer does not register it as reaching the surface
+            doubleArrayOf(dip, atm.refraction(heightM, -dip + (if (heightM > floorM) 1e-7 else 0.0), R, floorM))
+        } catch (e: RayWorkException) {
+            AtmosphereGuard.report("horizon from $heightM m: ${e.message}")
+            doubleArrayOf(Double.NaN, Double.NaN)// the standard horizon instead, as for other air that gives none
+        }
         synchronized(horizonCache) { horizonCache[key] = v }
         return v
     }
@@ -509,19 +521,59 @@ class ROYSPACalculator @JvmOverloads constructor(
 
     /**
      * Visible sunrise: the first moment the chosen part of the Sun's limb clears the horizon. With a HorizonSet in 'vantage'
-     * mode, the earliest among its points. Epoch milliseconds (UTC), or NaN if the Sun is not seen to rise that day.
+     * mode, the earliest among its points. Epoch milliseconds (UTC), or NaN if the Sun is not seen to rise that day. In a forecast's
+     * air by the three-second rule ([SunriseRule]), or in the place's average air where that gives none (VisibleOptions.averageIfHeld).
+     * Throws [RayWorkException] when it couldn't be worked out, which is not "not seen": such a time is not to be kept.
      */
     @JvmOverloads
-    fun getVisibleSunrise(date: LocalDate, geoLocation: GeoLocation, horizon: Horizon, options: VisibleOptions = VisibleOptions()) = visible(date, geoLocation, horizon, SolarEvent.SUNRISE, options)
+    fun getVisibleSunrise(date: LocalDate, geoLocation: GeoLocation, horizon: Horizon, options: VisibleOptions = VisibleOptions()): Double = timed(date, SolarEvent.SUNRISE) {
+        val air = if (options.averageIfHeld) checkedAir(date, SolarEvent.SUNRISE, geoLocation) as? PathAir else null
+        if (air != null && airIsPath(date, SolarEvent.SUNRISE, geoLocation)) {
+            val high = when (horizon) {
+                is HorizonSet -> horizon.points.any { it.height - it.ground > SunriseRule.GROUND_LIMIT }
+                is HorizonProfile -> (options.eyeAboveGroundM ?: 0.0) > SunriseRule.GROUND_LIMIT
+            }
+            return@timed SunriseRule.time(air, high) { readSunrise(date, geoLocation, horizon, options, it) }
+        }
+        val one = readSunrise(date, geoLocation, horizon, options, SunriseRule.Request.Forecast)
+        if (one.held && options.averageIfHeld) readSunrise(date, geoLocation, horizon, options, SunriseRule.Request.Average).ms else one.ms
+    }
+
+    /** The earliest time in the whole place, in the air asked for. */
+    private fun readSunrise(date: LocalDate, geo: GeoLocation, horizon: Horizon, options: VisibleOptions, request: SunriseRule.Request): SunriseRule.Reading {
+        val outer = readingAir.get()
+        when (request) {
+            is SunriseRule.Request.Forecast -> {}
+            is SunriseRule.Request.Version -> readingAir.set(ReadingAir { _, _, _ -> request.air })
+            is SunriseRule.Request.Average -> readingAir.set(ReadingAir(airNow()?.monthly))
+        }
+        try {
+            timing.get()?.let { it.airs++ }
+            return when (horizon) {
+                is HorizonProfile -> {
+                    val eye = options.eyeAboveGroundM ?: 0.0
+                    val found = visibleEvent(date, geo, horizon, SolarEvent.SUNRISE, options, options.observerHeightM, null)
+                    if (found.ms.isFinite()) reading(found, geo, eye) else SunriseRule.Reading(Double.NaN, found.held, eye)
+                }
+                is HorizonSet -> fromSet(date, geo, horizon, SolarEvent.SUNRISE, options).second
+            }
+        } finally {
+            readingAir.set(outer)
+            // (each reading lets go of its air: a dozen of them held together would be tens of megabytes)
+            timing.get()?.held?.clear()
+        }
+    }
+
+    /** A found time with what the three-second rule needs to know of the spot it is seen from. */
+    private fun reading(found: Found, geo: GeoLocation, eye: Double) =
+        SunriseRule.Reading(found.ms, false, eye, if (eye > SunriseRule.GROUND_LIMIT) horizonAtSun(geo, found.th!!, found.jd) else 0.0)
 
     /** Visible sunset: the last moment the chosen part of the limb is above the horizon; with a vantage set, the latest. */
     @JvmOverloads
-    fun getVisibleSunset(date: LocalDate, geoLocation: GeoLocation, horizon: Horizon, options: VisibleOptions = VisibleOptions()) = visible(date, geoLocation, horizon, SolarEvent.SUNSET, options)
-
-    private fun visible(date: LocalDate, geo: GeoLocation, horizon: Horizon, event: SolarEvent, options: VisibleOptions): Double = timed(date, event) {
+    fun getVisibleSunset(date: LocalDate, geoLocation: GeoLocation, horizon: Horizon, options: VisibleOptions = VisibleOptions()): Double = timed(date, SolarEvent.SUNSET) {
         when (horizon) {
-            is HorizonProfile -> visibleEvent(date, geo, horizon, event, options, options.observerHeightM, null)
-            is HorizonSet -> fromSet(date, geo, horizon, event, options).firstOrNull()?.epochMs ?: Double.NaN
+            is HorizonProfile -> visibleEvent(date, geoLocation, horizon, SolarEvent.SUNSET, options, options.observerHeightM, null).ms
+            is HorizonSet -> fromSet(date, geoLocation, horizon, SolarEvent.SUNSET, options).first.firstOrNull()?.epochMs ?: Double.NaN
         }
     }
 
@@ -543,6 +595,8 @@ class ROYSPACalculator @JvmOverloads constructor(
             tracing = next
             since = now
         }
+        /** how many airs it was read in ([SunriseRule]) */
+        var airs = 0
         var rays = 0// rays traced through the air: ridges, sea horizons and the refraction table
         var cores = 1
         /** CPU time the tracing took on all its cores together (ns); negative where the platform can't tell. */
@@ -585,12 +639,13 @@ class ROYSPACalculator @JvmOverloads constructor(
                 (if (t.cores == 1) "core" else "cores") + (if (t.cpuNs.get() >= 0) ", ${t.cpuNs.get() / 1_000_000} ms CPU" else "") +
                 "; " + Rays.entries.joinToString { "${it.name.lowercase()} ${t.raysNs[it.ordinal] / 1_000_000}" } + ")" +
                 (if (t.cached > 0) ", ${t.cached} cached" else "")
-            Log.i(TAG, "Visible $what $date: $ms ms, $pts; $th")
+            val airs = if (t.airs > 1) ", ${t.airs} airs" else ""
+            Log.i(TAG, "Visible $what $date: $ms ms, $pts$airs; $th")
         }
     }
 
-    /** Visible sunrise or sunset from every relevant point of a HorizonSet, best first. */
-    fun getVisibleEvents(date: LocalDate, geo: GeoLocation, set: HorizonSet, event: SolarEvent, options: VisibleOptions = VisibleOptions()) = timed(date, event) { fromSet(date, geo, set, event, options) }
+    /** Visible sunrise or sunset from every relevant point of a HorizonSet, best first, in the day's air as it is. */
+    fun getVisibleEvents(date: LocalDate, geo: GeoLocation, set: HorizonSet, event: SolarEvent, options: VisibleOptions = VisibleOptions()) = timed(date, event) { fromSet(date, geo, set, event, options).first }
 
     /** Sea-level and elevated sunrise for a date (epoch ms, NaN where none), from the same refraction model and air. */
     fun getSunrises(date: LocalDate, geo: GeoLocation): DoubleArray {
@@ -618,7 +673,7 @@ class ROYSPACalculator @JvmOverloads constructor(
         return (jd - JD_UNIX_EPOCH) * 86400000
     }
 
-    private fun fromSet(date: LocalDate, geo: GeoLocation, set: HorizonSet, event: SolarEvent, options: VisibleOptions): List<VisibleEvent> {
+    private fun fromSet(date: LocalDate, geo: GeoLocation, set: HorizonSet, event: SolarEvent, options: VisibleOptions): Pair<List<VisibleEvent>, SunriseRule.Reading> {
         require(set.points.isNotEmpty()) { "Not a horizon profile or HorizonSet" }
         val opts = options.copy(maxGapDeg = options.maxGapDeg ?: 0.5)
         var pts = set.points.filter { it.profile(event)?.points?.isNotEmpty() == true }
@@ -662,12 +717,19 @@ class ROYSPACalculator @JvmOverloads constructor(
         }
         val nearM = (set.minKm ?: 1.0) * 1000
         val sign = if (sunrise) 1.0 else -1.0// smaller sign * time: better
-        /** The spot's time; NaN where there is none, it can't beat [best] (sign * epoch ms) or it failed. */
-        fun timeAt(p: HorizonSetPoint, best: Double = Double.POSITIVE_INFINITY): Double = try {
-            // A GeoLocation cannot be below sea level; the real height goes to the horizon model separately
-            val pointGeo = GeoLocation(geo.locationName, p.lat, p.lon, max(0.0, p.height), geo.zoneId)
-            visibleEvent(date, pointGeo, p.profile(event)!!, event, opts, p.height, p.ground, nearM, best = best)
+        // A GeoLocation cannot be below sea level; the real height goes to the horizon model separately
+        fun pointGeo(p: HorizonSetPoint) = GeoLocation(geo.locationName, p.lat, p.lon, max(0.0, p.height), geo.zoneId)
+        val all = arrayOfNulls<Found>(pts.size)
+        /** the inversion rule's most for these spots (s): its whole correction by the night-length part of its weight alone */
+        var lead = INVERSION_SECONDS
+        /** The i-th spot's time (and what was found, to [all]); NaN where there is none, it can't beat [best] (sign * epoch ms) or it failed. */
+        fun timeAt(i: Int, best: Double = Double.POSITIVE_INFINITY): Double = try {
+            val p = pts[i]
+            visibleEvent(date, pointGeo(p), p.profile(event)!!, event, opts, p.height, p.ground, nearM, best = best, lead = lead).also { all[i] = it }.ms
+        } catch (e: RayWorkException) {
+            throw e// it says nothing of the spot, so nothing of the place
         } catch (e: Exception) {
+            val p = pts[i]
             Log.e(TAG, "Visible $event failed for vantage point ${p.lat}, ${p.lon}", e)
             Double.NaN
         }
@@ -679,29 +741,36 @@ class ROYSPACalculator @JvmOverloads constructor(
             fun ranked(spots: List<Int>, jd: Double): List<Int> {
                 val above = overSpots(spots.size) { i ->
                     val p = pts[spots[i]]
-                    try { horizonAboveSun(date, GeoLocation(geo.locationName, p.lat, p.lon, max(0.0, p.height), geo.zoneId), p.profile(event)!!, event, p.height, p.ground, nearM, jd) }
+                    try { horizonAboveSun(date, pointGeo(p), p.profile(event)!!, event, p.height, p.ground, nearM, jd) }
+                    catch (e: RayWorkException) { throw e }
                     catch (e: Exception) { Double.NaN }
                 }
                 return spots.indices.sortedBy { if (above[it].isNaN()) Double.NEGATIVE_INFINITY else above[it] }.map { spots[it] }
+            }
+            if (opts.inversionCorrection && sunrise && !airIsPath(date, event, geo)) {
+                val night = longestNight(date, pts.map(::pointGeo))
+                if (!night.isNaN()) lead = INVERSION_SECONDS * if (inversionRamp) linearRamp(night, 12.5, 13.5) else if (night > 13) 1.0 else 0.0
             }
             val d = solarDate(date, geo)
             val usual = utcToEpochMs(d, geo, cachedRiseSet(d, geo, GEOMETRIC_ZENITH, true, event, false), event)
             var order = pts.indices.toList()
             if (usual.isFinite()) order = ranked(order, usual / 86400000 + JD_UNIX_EPOCH)
             times = DoubleArray(pts.size) { Double.NaN }
-            times[order[0]] = timeAt(pts[order[0]])
+            times[order[0]] = timeAt(order[0])
             val best = DoubleAccumulator({ x, y -> min(x, y) }, Double.POSITIVE_INFINITY)
             fun found(t: Double) { if (t.isFinite()) best.accumulate(sign * t) }
             found(times[order[0]])
             if (times[order[0]].isFinite()) order = order.take(1) + ranked(order.drop(1), times[order[0]] / 86400000 + JD_UNIX_EPOCH)
-            val rest = overSpots(pts.size - 1) { j -> timeAt(pts[order[j + 1]], best = best.get()).also { found(it) } }
+            val rest = overSpots(pts.size - 1) { j -> timeAt(order[j + 1], best = best.get()).also { found(it) } }
             for (j in rest.indices) times[order[j + 1]] = rest[j]
-        } else times = overSpots(pts.size) { timeAt(pts[it]) }
+        } else times = overSpots(pts.size) { timeAt(it) }
         val out = ArrayList<VisibleEvent>()
         for ((i, p) in pts.withIndex()) if (times[i].isFinite()) out.add(VisibleEvent(times[i], p.lat, p.lon, p.height))
         timing.get()?.let { it.ofPoints = set.points.size; it.points = out.size }
         out.sortWith { a, b -> if (event == SolarEvent.SUNRISE) a.epochMs.compareTo(b.epochMs) else b.epochMs.compareTo(a.epochMs) }
-        return out
+        if (!sunrise) return Pair(out, SunriseRule.Reading())
+        val first = times.indices.filter { times[it].isFinite() }.minByOrNull { times[it] } ?: return Pair(out, SunriseRule.Reading(held = all.any { it?.held == true }))
+        return Pair(out, reading(all[first]!!, pointGeo(pts[first]), pts[first].height - pts[first].ground))
     }
 
     /** Which of a path medium's copies ([Medium.sibling]) this thread traces with while spots are shared out among the cores ([overSpots]). */
@@ -719,7 +788,10 @@ class ROYSPACalculator @JvmOverloads constructor(
         val log = timing.get()
         val logs = arrayOfNulls<Timing>(k)
         val next = AtomicInteger()
+        val air = readingAir.get()
         Calculations.pool.parallelFor(k) { c ->
+            val outerAir = readingAir.get()
+            readingAir.set(air)
             val own = if (log != null) Timing().also { logs[c] = it } else null
             val outer = timing.get()
             timing.set(own)
@@ -733,6 +805,7 @@ class ROYSPACalculator @JvmOverloads constructor(
             } finally {
                 spotCore.set(null)
                 timing.set(outer)
+                readingAir.set(outerAir)
             }
         }
         log?.let { l -> l.cores = max(l.cores, k); logs.forEach { if (it != null) l.add(it) } }
@@ -865,6 +938,8 @@ class ROYSPACalculator @JvmOverloads constructor(
         dip: () -> Double,
         climb: () -> Double,
     ) {
+        /** a forecast's air was found to hold the ray from one of the ridges looked at: it never leaves the air */
+        @Volatile internal var held = false
         /** the apparent altitude (deg, 0 or higher) from which up the true altitude a ray leads to only climbs with it (computeThresholds) */
         val climbDeg: Double by lazy { synchronized(this) { climb() } }
         /** how far (deg) a threshold can be below one of a lower apparent elevation (Medium.thresholdDip) */
@@ -1038,8 +1113,7 @@ class ROYSPACalculator @JvmOverloads constructor(
     }
 
     /**
-     * The profile's thresholds ([Thresholds]), traced as they are read: points are traced in runs of RIDGE_RUN consecutive points (in
-     * the profile's order), on the calling thread, each run with its own ridge hint. [base]: the surface rays come down to
+     * The profile's thresholds ([Thresholds]), traced as they are read, on the calling thread. [base]: the surface rays come down to
      * within [nearM] of the eye.
      */
     private fun computeThresholds(profile: HorizonProfile, atm: Medium, remake: () -> Medium, ho: Double, floorM: Double, R: Double, scale: Double, base: Double = floorM, nearM: Double = 0.0): Thresholds {
@@ -1118,40 +1192,29 @@ class ROYSPACalculator @JvmOverloads constructor(
         val order = (0 until n).sortedBy { azOf(it) }
         /** each point's apparent elevation (the sea horizon over its floor where that is higher), NaN until traced */
         val apps = DoubleArray(n) { Double.NaN }
-        // Ridges are traced a run of RIDGE_RUN points (in the profile's order) at a time: each ridge's search starts from its
-        // neighbour's correction (terrainElevation), reset at the start of every run, so a point's value is the same whichever of
-        // its run's points was asked for first. A run is traced as far as the point asked for, and goes on from there.
-        val hints = arrayOfNulls<RidgeHint>((n + RIDGE_RUN - 1) / RIDGE_RUN)
-        val next = IntArray(hints.size) { it * RIDGE_RUN }
-        fun traceRunTo(to: Int) = traced(Rays.RIDGES) {
-            val r = to / RIDGE_RUN
-            val hint = hints[r] ?: RidgeHint().also { hints[r] = it }
-            while (next[r] <= to) {
-                val i = next[r]
-                /** the horizon over the point's floor, where that counts */
-                var over = Double.NaN
-                val a = when (val p = points[i]) {
-                    is ObservedHorizonPoint -> { if (!aboveSea(p.elevationDeg)) over = seaAlt; p.elevationDeg }
-                    is DemHorizonPoint -> {
-                        val fl = floorOf(p)
-                        fun elevation(hm: Double, dm: Double, main: Boolean = false) = if (terrainRays) Refraction.terrainElevation(air(), ho, hm, dm, R, fl, terrainImages, nearFor(fl), if (main) hint else null)
-                        else Refraction.geometricElevation(ho, hm, dm, R) + Refraction.terrestrialRefraction(air(), ho, hm, kotlin.math.hypot(dm, (R + hm) * cos(dm / R) - (R + ho)))
-                        timing.get()?.let { it.rays += 1 + p.alternates.size }
-                        var e = elevation(p.heightM, p.distanceKm * 1000, true)
-                        var farM = p.distanceKm * 1000
-                        for (alt in p.alternates) { e = max(e, elevation(alt[1], alt[0] * 1000)); farM = max(farM, alt[0] * 1000) }
-                        if (Refraction.floorHorizonCounts(air(), ho, p.heightM, farM, fl, R, terrainRays)) over = seaAltOver(fl)
-                        e
-                    }
+        fun traceRidge(i: Int) = traced(Rays.RIDGES) {
+            /** the horizon over the point's floor, where that counts */
+            var over = Double.NaN
+            val a = when (val p = points[i]) {
+                is ObservedHorizonPoint -> { if (!aboveSea(p.elevationDeg)) over = seaAlt; p.elevationDeg }
+                is DemHorizonPoint -> {
+                    val fl = floorOf(p)
+                    fun elevation(hm: Double, dm: Double) = if (terrainRays) Refraction.terrainElevation(air(), ho, hm, dm, R, fl, terrainImages, nearFor(fl))
+                    else Refraction.geometricElevation(ho, hm, dm, R) + Refraction.terrestrialRefraction(air(), ho, hm, kotlin.math.hypot(dm, (R + hm) * cos(dm / R) - (R + ho)))
+                    timing.get()?.let { it.rays += 1 + p.alternates.size }
+                    var e = elevation(p.heightM, p.distanceKm * 1000)
+                    var farM = p.distanceKm * 1000
+                    for (alt in p.alternates) { e = max(e, elevation(alt[1], alt[0] * 1000)); farM = max(farM, alt[0] * 1000) }
+                    if (Refraction.floorHorizonCounts(air(), ho, p.heightM, farM, fl, R, terrainRays)) over = seaAltOver(fl)
+                    e
                 }
-                apps[i] = if (over.isNaN() && aboveSea(a)) a else max(if (over.isNaN()) a else max(a, over), lowSea)
-                next[r]++
             }
+            apps[i] = if (over.isNaN() && aboveSea(a)) a else max(if (over.isNaN()) a else max(a, over), lowSea)
         }
         /** the k-th point by azimuth's apparent elevation */
         fun appAt(k: Int): Double {
             val i = order[k]
-            if (apps[i].isNaN()) traceRunTo(i)
+            if (apps[i].isNaN()) traceRidge(i)
             return apps[i]
         }
 
@@ -1179,7 +1242,7 @@ class ROYSPACalculator @JvmOverloads constructor(
             // this one is let down to deepFloor, and the sea horizon need not be known
             if (!seaBound.isNaN()) {
                 val a = max(app, seaBound)
-                val r = scale * traced(Rays.TABLE) { refractionLadder(airKey, ho, R, seaBound, deepFloor, null).ray(a, air()) }
+                val r = scale * traced(Rays.TABLE) { refractionLadder(airKey, ho, R, seaBound, deepFloor, null).bound(a, air()) }
                 if (r.isFinite()) return a - r - THRESHOLD_SLACK_DEG
             }
             val a = if (app == Double.NEGATIVE_INFINITY) lowSea else app
@@ -1188,6 +1251,15 @@ class ROYSPACalculator @JvmOverloads constructor(
                 else ladder.ray(if (a == seaAlt && (ho > floorM || near != null)) a + 1e-7 else a, air())
             }
             return if (r.isFinite()) a - r - THRESHOLD_SLACK_DEG else Double.NEGATIVE_INFINITY
+        }
+        /** a ray from a ridge that the forecast's air holds was met (Thresholds.held) */
+        var th: Thresholds? = null
+        var held = false
+        /** the true altitude the ray at an apparent one leads to; NaN: to none */
+        fun trueAt(app: Double): Double {
+            val t = app - refrAt(app)
+            if (isPath && t.isNaN()) { held = true; th?.held = true }
+            return t
         }
         val azimuthDeg = DoubleArray(n) { azOf(order[it]) }
         val thrAt: (Int) -> Double
@@ -1205,7 +1277,7 @@ class ROYSPACalculator @JvmOverloads constructor(
             for (k in N - 1 downTo 0) lowestAbove[k] = min(lowestAbove[k + 1], if (tab[k].isFinite()) A[k] - scale * tab[k] else Double.POSITIVE_INFINITY)
             val thr = DoubleArray(n) { k ->
                 val app = appAt(k)
-                val t = app - refrAt(app)
+                val t = trueAt(app)
                 var j = 0
                 while (j < N && A[j] <= app) j++
                 min(t, lowestAbove[j])
@@ -1213,9 +1285,11 @@ class ROYSPACalculator @JvmOverloads constructor(
             thrAt = { thr[it] }
             lowestThr = { thr.min() }
         } else {
+            // (NaN is an answer too: a ray that leads nowhere. It is not traced again)
             val thr = DoubleArray(n) { Double.NaN }
+            val done = BooleanArray(n)
             thrAt = { k ->
-                if (thr[k].isNaN()) { val app = appAt(k); thr[k] = app - refrAt(app) }
+                if (!done[k]) { thr[k] = trueAt(appAt(k)); done[k] = true }
                 thr[k]
             }
             lowestThr = { (if (openLadder != null) thrFloor(Double.NEGATIVE_INFINITY) else Double.NEGATIVE_INFINITY).let { if (it.isFinite()) it else lowSea - refrAt(lowSea) } }
@@ -1333,7 +1407,7 @@ class ROYSPACalculator @JvmOverloads constructor(
                 a = to
             }
         }
-        return Thresholds(azimuthDeg, ::appAt, thrAt, lowestThr, ::lowestAt, ::clearFrom, ::thrFloor, { !apps[order[it]].isNaN() }, ::sureFrom, { dipDeg }) { climbDeg }
+        return Thresholds(azimuthDeg, ::appAt, thrAt, lowestThr, ::lowestAt, ::clearFrom, ::thrFloor, { !apps[order[it]].isNaN() }, ::sureFrom, { dipDeg }) { climbDeg }.also { th = it; it.held = held }
     }
 
     /**
@@ -1384,6 +1458,8 @@ class ROYSPACalculator @JvmOverloads constructor(
         private val gaps = ConcurrentHashMap<Int, RefractionTable>()
         /** the rays traced one by one, by altitude */
         private val rays = ConcurrentHashMap<Double, Double>()
+        /** and those that only bound what can be seen (Medium.boundRefraction) */
+        private val bounds = ConcurrentHashMap<Double, Double>()
 
         private fun altitude(i: Int) = if (i == 0 && (ho > floorM || near != null)) seaAlt + 1e-7 else seaAlt + i * step
 
@@ -1397,6 +1473,11 @@ class ROYSPACalculator @JvmOverloads constructor(
 
         fun ray(a: Double, atm: Medium): Double = rays[a] ?: atm.refraction(ho, a, R, floorM, near).also { v ->
             rays[a] = v
+            timing.get()?.let { it.rays++ }
+        }
+
+        fun bound(a: Double, atm: Medium): Double = bounds[a] ?: atm.boundRefraction(ho, a, R, floorM).also { v ->
+            bounds[a] = v
             timing.get()?.let { it.rays++ }
         }
 
@@ -1562,9 +1643,12 @@ class ROYSPACalculator @JvmOverloads constructor(
      * (thrFloor), at THRESHOLD_LEVEL_DEG steps below it: thresholds climb with the apparent elevation, but for the dipDeg they can fall
      * by below level in an inversion. Where that doesn't settle it, the points' own thresholds do: of those not seen high enough for a few
      * rays to answer for them (sureFrom), which in an inversion, where dipDeg is large, is most of what there is to trace. False whenever
-     * this cannot be shown.
+     * this cannot be shown. The whole Sun ([full]) needs the lowest point of its edge clear too, straight below its centre, so there it is
+     * enough that that point is below them.
      */
-    private fun cannotBeat(th: Thresholds, geo: GeoLocation, sd: Double, dir: Int, last: Double): Boolean {
+    private fun cannotBeat(th: Thresholds, geo: GeoLocation, sd: Double, dir: Int, last: Double, full: Boolean): Boolean {
+        /** how far above the centre (deg) the point is that must clear the horizon for the Sun to count as seen */
+        val needed = if (full) -sd else sd
         val floor0 = th.thrFloor(Double.NEGATIVE_INFINITY)
         if (!floor0.isFinite()) return false
         val az = th.azimuthDeg
@@ -1605,7 +1689,7 @@ class ROYSPACalculator @JvmOverloads constructor(
             val a = min(azLo, azHi) - pad
             val b = max(azLo, azHi) + pad
             // the points' geometry first, which is enough for most and traces nothing; then their rays; then their thresholds
-            val top = altHi + sd
+            val top = altHi + needed
             val low = least(a, b, th::lowestAt)
             if (!(top < floorAt(low))) {
                 var left = 0
@@ -1621,11 +1705,14 @@ class ROYSPACalculator @JvmOverloads constructor(
         return altHi + sd < lowest
     }
 
+    /** What [visibleEvent] found: the time (epoch ms) and the moment before any correction (JD); [held]: none, for the air held a ridge's ray. */
+    private class Found(val ms: Double, val held: Boolean = false, val jd: Double = Double.NaN, val th: Thresholds? = null)
+
     /**
      * The visible sunrise / sunset over one profile (epoch ms), NaN where there is none, or where it can't be better than [best]
-     * (epoch ms, negated for a sunset: smaller is better).
+     * (epoch ms, negated for a sunset: smaller is better). [lead]: the most seconds the inversion correction can take off.
      */
-    private fun visibleEvent(date: LocalDate, geo: GeoLocation, profile: HorizonProfile, event: SolarEvent, options: VisibleOptions, observerHeightM: Double?, groundM: Double?, nearM: Double? = null, best: Double = Double.POSITIVE_INFINITY): Double {
+    private fun visibleEvent(date: LocalDate, geo: GeoLocation, profile: HorizonProfile, event: SolarEvent, options: VisibleOptions, observerHeightM: Double?, groundM: Double?, nearM: Double? = null, best: Double = Double.POSITIVE_INFINITY, lead: Double = INVERSION_SECONDS): Found {
         val th = horizonThresholds(date, geo, profile, event, observerHeightM, groundM, nearM)
         val sd = getApparentSolarRadius(date)
         /** the one point that counts, in semidiameters above the centre; null: the whole edge */
@@ -1745,8 +1832,8 @@ class ROYSPACalculator @JvmOverloads constructor(
         val dir = if (event == SolarEvent.SUNRISE) 1 else -1
         // the latest moment (earliest, for a sunset) at which this one can still be the best
         val corrects = options.inversionCorrection && event == SolarEvent.SUNRISE && !airIsPath(date, event, geo)
-        val last = dir * best / 86400000 + JD_UNIX_EPOCH + dir * (2 * SEARCH_TOLERANCE_S + if (corrects) INVERSION_SECONDS else 0.0) / 86400
-        if (best.isFinite() && cannotBeat(th, geo, sd, dir, last)) return Double.NaN
+        val last = dir * best / 86400000 + JD_UNIX_EPOCH + dir * (2 * SEARCH_TOLERANCE_S + if (corrects) lead else 0.0) / 86400
+        if (best.isFinite() && cannotBeat(th, geo, sd, dir, last, all)) return Found(Double.NaN)
         val solarDate = solarDate(date, geo)
         val jd0 = julianDay(solarDate)
         val approx = jd0 + 0.5 - geo.longitude / 360
@@ -1757,7 +1844,7 @@ class ROYSPACalculator @JvmOverloads constructor(
         val coarse = 5.0 / 1440
         val margin = COARSE_MARGIN_DEG
         var jd = jdNoon - dir * 0.5
-        if (visible(jd)) return Double.NaN
+        if (visible(jd)) return Found(Double.NaN)
         fun stillBelow(x: Double) = dir * (jdNoon - x) > 0 && sunTrue(x + dir * coarse, geo)[0] < minThr - sd - margin
         val steps = ArrayList<Double>()
         steps.add(jd)
@@ -1785,7 +1872,7 @@ class ROYSPACalculator @JvmOverloads constructor(
         while (dir * (jdNoon - jd) > 0) {
             seen = firstSeen(prev, jd)
             if (hides != null && dir * (jd - last) >= 0) {// the step that reaches the time to beat
-                if (seen == null || dir * (seen.first - last) > 0) return Double.NaN
+                if (seen == null || dir * (seen.first - last) > 0) return Found(Double.NaN)
                 hides = null
                 seen = firstSeen(prev, jd)// (past it a ridge ruled out may no longer hide the Sun)
             }
@@ -1793,9 +1880,8 @@ class ROYSPACalculator @JvmOverloads constructor(
             prev = jd
             jd += dir * fine
         }
-        if (seen == null) return Double.NaN
+        if (seen == null || outside && thresholdAt(sunTrue(seen.second, geo)[1]).isNaN()) return Found(Double.NaN, held = th.held)
         jd = seen.second
-        if (outside && thresholdAt(sunTrue(jd, geo)[1]).isNaN()) return Double.NaN
         var a = seen.first
         var b = jd
         var i = 0
@@ -1805,7 +1891,7 @@ class ROYSPACalculator @JvmOverloads constructor(
             if (inversionRamp) ms -= INVERSION_SECONDS * 1000 * inversionWeight(date, geo, th, b)
             else if (inversionLikely(date, geo, th, b)) ms -= INVERSION_SECONDS * 1000
         }
-        return ms
+        return Found(ms, jd = b, th = th)
     }
 
     /**
@@ -1815,7 +1901,7 @@ class ROYSPACalculator @JvmOverloads constructor(
      * standard air, so it is not a path either.
      */
     private fun airIsPath(date: LocalDate, event: SolarEvent, geo: GeoLocation): Boolean {
-        val provider = atmosphereProvider ?: return false
+        val provider = airNow() ?: return false
         val spec = safeAir(provider, date, event, geo) as? PathAir ?: return false
         if (spec.source?.startsWith("climatology") == true || spec.key?.startsWith("srv|climatology") == true) return false
         return AtmosphereGuard.specProblem(spec) == null && AtmosphereGuard.anomalyProblem(spec, date, geo) == null
@@ -1834,8 +1920,15 @@ class ROYSPACalculator @JvmOverloads constructor(
         return wNight * linearRamp(horizonAtSun(geo, th, jd), 0.1, -0.1)
     }
 
+    /**
+     * A length no point of a place has a longer night than, hours: at one time of year nights only grow or only shrink with latitude,
+     * so the longest is at one end of it. NaN where the Sun does not rise or set at an end.
+     */
+    internal fun longestNight(date: LocalDate, geos: List<GeoLocation>): Double =
+        max(nightHours(date, geos.minBy { it.latitude }), nightHours(date, geos.maxBy { it.latitude })) + NIGHT_SPARE_HOURS
+
     /** Hours from the previous day's geometric sunset to this day's geometric sunrise. */
-    private fun nightHours(date: LocalDate, geo: GeoLocation): Double {
+    internal fun nightHours(date: LocalDate, geo: GeoLocation): Double {
         val rise = getUTCSunrise(date, geo, GEOMETRIC_ZENITH, false)
         val set = getUTCSunset(date.minusDays(1), geo, GEOMETRIC_ZENITH, false)
         return ((rise - set) % 24 + 24) % 24
@@ -1889,8 +1982,11 @@ class ROYSPACalculator @JvmOverloads constructor(
         private const val RAY_MISS_M = 1.0
         /** how closely a visible sunrise / sunset is searched for, in seconds */
         private const val SEARCH_TOLERANCE_S = 1e-3
-        /** how many consecutive azimuths one ridge hint (RidgeHint) runs over: the JS calculator resets its hint every 16 */
-        private const val RIDGE_RUN = 16
+        /**
+         * Added to the longer night of a place's northernmost and southernmost points (longestNight), hours: far more than the points
+         * between differ by from the longitude or the air, and 0.75 s of the 15 on the ramp at most.
+         */
+        private const val NIGHT_SPARE_HOURS = 0.05
         private const val DEG = PI / 180
         const val JD_UNIX_EPOCH = 2440587.5
         /** Seconds by which the inversion correction advances the sunrise (Keller & Hall 2022). */
