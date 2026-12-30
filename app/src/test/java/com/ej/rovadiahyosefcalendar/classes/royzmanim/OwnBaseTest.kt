@@ -69,12 +69,11 @@ class OwnBaseTest {
         val asked = net.asked.single()
         assertTrue(asked, asked.contains("/v1/base?lat=31.778000&lon=35.235000&height=754") && asked.endsWith("&v=${set.base}"))
         assertFalse(OwnBases.load(lat, lon, eye, set))
-        assertFalse("a GPS fix 11 m away", OwnBases.load(lat + 0.0001, lon, eye, set))
         data.relaunch()
         assertNotNull(OwnBases.find(lat, lon, eye, set))
         assertFalse(OwnBases.load(lat, lon, eye, set))
         assertEquals(1, net.asked.size)
-        // another height, or a place out of GPS noise: not this one
+        // another height, or another place: not this one
         assertNull(OwnBases.find(lat, lon, eye + 10, set))
         assertNull(OwnBases.find(lat + 0.001, lon, eye, set))
     }

@@ -29,13 +29,11 @@ object OwnBases {
     private const val TAG = "OwnBases"
     private const val PREFIX = "own-base_"
     private const val SUFFIX = ".bin"
-    /** A base serves within GPS noise of the place it was asked for: every new fix lands metres from the last one. */
-    private const val NEAR_M = RefractionRepository.GPS_NOISE_M
     /** How many times the server is asked again for a base surface it is still building. */
     private const val RETRIES = 4
 
-    /** By file name; null: the file can't be used. */
-    private val read = HashMap<String, OwnBase?>()
+    /** The last ones used, by file name; null: the file can't be used. */
+    private val read = ROYSPACalculator.lru<String, OwnBase?>(4)
     private var folder: File? = null
     private var files: List<String> = emptyList()
 
@@ -59,9 +57,7 @@ object OwnBases {
     @Synchronized
     fun find(lat: Double, lon: Double, heightM: Double, set: HorizonSet): OwnBase? {
         openFolder()
-        return near(lat, lon, heightM)
-            .sortedBy { n -> coordinates(n)!!.let { RefractionRepository.metres(it[0], it[1], lat, lon) } }
-            .firstNotNullOfOrNull { n -> ofBase(n, set) }
+        return name(lat, lon, heightM).takeIf { it in files }?.let { ofBase(it, set) }
     }
 
     /**
@@ -89,9 +85,6 @@ object OwnBases {
         }
     }
 
-    private fun near(lat: Double, lon: Double, heightM: Double) =
-        files.filter { n -> coordinates(n)?.let { it[2] == heightM && RefractionRepository.metres(it[0], it[1], lat, lon) <= NEAR_M } == true }
-
     private fun readFile(name: String): OwnBase? = try {
         val raw = PackedHorizon.unpack(File(folder, name).readBytes())
         val asked = raw?.meta?.optJSONObject("asked")
@@ -107,9 +100,7 @@ object OwnBases {
     private fun keep(own: OwnBase) {
         val dir = folder ?: return
         val n = name(own.lat, own.lon, own.askedHeightM)
-        val old = near(own.lat, own.lon, own.askedHeightM) - n// with other base settings: replaced
-        val newest = files.filter { it != n && it !in old }.sortedByDescending { File(dir, it).lastModified() }
-        val dropped = old + newest.drop(RefractionRepository.MAX_LOCATIONS - 1)
+        val dropped = files.filter { it != n }.sortedByDescending { File(dir, it).lastModified() }.drop(RefractionRepository.MAX_LOCATIONS - 1)
         dropped.forEach { File(dir, it).delete(); read.remove(it) }
         files = files - dropped.toSet() - n + n
         read[n] = own

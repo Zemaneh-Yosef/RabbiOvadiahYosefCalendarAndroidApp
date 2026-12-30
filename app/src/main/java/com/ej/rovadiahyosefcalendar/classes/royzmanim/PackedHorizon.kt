@@ -3,8 +3,11 @@ package com.ej.rovadiahyosefcalendar.classes.royzmanim
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.HorizonClient.RawHorizon
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.HorizonClient.RawPoint
 import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.channels.FileChannel
 import java.util.zip.CRC32
 
 /**
@@ -98,49 +101,141 @@ internal object PackedHorizon {
         b.putInt(metaBytes.size).putInt(points.size).putInt(set.points.size).putInt(starts.n).putInt(pairs.n).putInt(entries.n)
         b.putLong(set.contentHash).put(metaBytes).put(points)
         starts.put(b); pairs.put(b); entries.put(b)
-        b.putInt(CHECKED_FROM - 4, checksum(b.array()))
+        b.putInt(CHECKED_FROM - 4, checksum(b))
         b.array()
     } catch (_: NotExact) {
         null
     }
 
-    private fun checksum(bytes: ByteArray): Int = CRC32().apply { update(bytes, CHECKED_FROM, bytes.size - CHECKED_FROM) }.value.toInt()
+    /** Of everything from [CHECKED_FROM] on. */
+    private fun checksum(b: ByteBuffer): Int = CRC32().apply { update(b.duplicate().also { it.position(CHECKED_FROM) }) }.value.toInt()
+
+    /** Windows, where the unit tests also run, doesn't let a file be replaced while it is read in place. */
+    internal var inPlace = File.separatorChar != '\\'
 
     /**
-     * The horizon packed in these bytes, its [RawHorizon.built] set ready; null when they are damaged or of another version.
+     * The horizon packed in a file ([unpack]), read in place: its directions stay in the file, and the system brings in the parts that are
+     * read and drops them when memory runs low, so they take none of the app's heap. The file must only ever be replaced by another
+     * ([RefractionRepository.writeFile]), never written to: one replaced or deleted stays readable here until nothing uses it.
+     */
+    fun open(f: File): RawHorizon? = unpack(
+        if (inPlace) FileInputStream(f).use { s -> s.channel.use { it.map(FileChannel.MapMode.READ_ONLY, 0, it.size()) } } else ByteBuffer.wrap(f.readBytes()))
+
+    /**
+     * The three tables of integers, in the bytes themselves: where each starts, as positions in [b]. Only absolute reads, so that
+     * several threads can read at once.
+     */
+    private class Tables(private val b: ByteBuffer, private val startsAt: Int, private val pairsAt: Int, private val entriesAt: Int) {
+        fun entry(e: Int, k: Int) = b.getInt(entriesAt + 4 * (e * ENTRY_INTS + k))
+        fun start(id: Int) = b.getInt(startsAt + 4 * id)
+        fun pair(i: Int) = b.getInt(pairsAt + 4 * i)
+
+        fun point(e: Int): DemHorizonPoint {
+            val floor = entry(e, 3); val alternates = entry(e, 4); val base = entry(e, 5)
+            return DemHorizonPoint(value(entry(e, 0)), value(entry(e, 1)), value(entry(e, 2)), if (alternates < 0) emptyList() else Pairs(this, alternates),
+                if (floor == NONE) null else value(floor), if (base < 0) null else Pairs(this, base))
+        }
+    }
+
+    /** A list of (distance km, height m) pairs, each made as it is read. */
+    private class Pairs(private val t: Tables, id: Int) : AbstractList<DoubleArray>(), RandomAccess {
+        private val from = t.start(id)
+        override val size = (t.start(id + 1) - from) / 2
+        override fun get(index: Int): DoubleArray {
+            if (index !in 0 until size) throw IndexOutOfBoundsException("$index of $size")
+            return doubleArrayOf(value(t.pair(from + 2 * index)), value(t.pair(from + 2 * index + 1)))
+        }
+    }
+
+    /**
+     * A profile's directions, each made as it is read (as objects a city's took 20 to 40 MB). [hold] copies some of them to memory, for the
+     * days that are read over and over; the rest are always there too.
+     */
+    internal class Directions private constructor(private val t: Tables, private val from: Int, override val size: Int) : AbstractList<HorizonPoint>(), RandomAccess {
+        private class Held(val t: Tables, val lo: Int, val hi: Int)
+        @Volatile private var held: Held? = null
+        /** How many of the directions are in memory (tests). */
+        internal val heldCount get() = held?.let { it.hi - it.lo } ?: 0
+
+        override fun get(index: Int): HorizonPoint {
+            if (index !in 0 until size) throw IndexOutOfBoundsException("$index of $size")
+            val h = held
+            return if (h != null && index >= h.lo && index < h.hi) h.t.point(index - h.lo) else t.point(from + index)
+        }
+
+        // HorizonProfile's summaries, straight from the numbers
+        fun azimuthDeg(index: Int): Double = value(t.entry(from + index, 0))
+
+        fun lowestTerrainM(): Double {
+            var low = Double.POSITIVE_INFINITY
+            for (e in from until from + size) low = minOf(low, value(t.entry(e, 2)))
+            return low
+        }
+
+        fun floors(): HorizonProfile.Floors {
+            var n = 0
+            var low = Double.POSITIVE_INFINITY
+            for (e in from until from + size) { val f = t.entry(e, 3); if (f != NONE) { n++; low = minOf(low, value(f)) } }
+            return HorizonProfile.Floors(n, low)
+        }
+
+        /** The distance (km) and height (m) of every direction's terrain, its alternates' too. */
+        fun forEachPlace(take: (Double, Double) -> Unit) {
+            for (e in from until from + size) {
+                take(value(t.entry(e, 1)), value(t.entry(e, 2)))
+                val alternates = t.entry(e, 4)
+                if (alternates >= 0) for (i in t.start(alternates) until t.start(alternates + 1) step 2) take(value(t.pair(i)), value(t.pair(i + 1)))
+            }
+        }
+
+        /** Keeps the directions from one azimuth to another (degrees) in memory, and no others. */
+        fun hold(fromDeg: Double, toDeg: Double) {
+            var lo = -1; var hi = -1
+            for (i in 0 until size) if (value(t.entry(from + i, 0)) in fromDeg..toDeg) { if (lo < 0) lo = i; hi = i + 1 }
+            if (lo < 0) { held = null; return }
+            val starts = Ints(64).apply { add(0) }; val pairs = Ints(256); val entries = Ints(ENTRY_INTS * (hi - lo))
+            val ids = HashMap<Int, Int>()
+            fun own(id: Int) = if (id < 0) id else ids.getOrPut(id) {
+                for (p in t.start(id) until t.start(id + 1)) pairs.add(t.pair(p))
+                starts.add(pairs.n)
+                starts.n - 2
+            }
+            for (i in lo until hi) for (k in 0 until ENTRY_INTS) t.entry(from + i, k).let { entries.add(if (k < 4) it else own(it)) }
+            val b = ByteBuffer.allocate(4 * (starts.n + pairs.n + entries.n)).order(ByteOrder.LITTLE_ENDIAN)
+            starts.put(b); pairs.put(b); entries.put(b)
+            held = Held(Tables(b, 0, 4 * starts.n, 4 * (starts.n + pairs.n)), lo, hi)
+        }
+
+        companion object {
+            fun of(tables: Any, from: Int, size: Int) = Directions(tables as Tables, from, size)
+        }
+    }
+
+    /** [unpack] for bytes in memory. */
+    fun unpack(bytes: ByteArray): RawHorizon? = unpack(ByteBuffer.wrap(bytes))
+
+    /**
+     * The horizon packed in these bytes, its [RawHorizon.built] set reading them in place; null when they are damaged or of another version.
      * [RawHorizon.points] then holds only where the vantage points are: their profiles were checked before they were stored
      * ([AtmosphereGuard.horizonProblem]), and the checksum says they are still the same.
      */
-    fun unpack(bytes: ByteArray): RawHorizon? {
-        if (bytes.size < CHECKED_FROM + 4 * HEADER_INTS + 8) return null
-        val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        if (b.getInt() != MAGIC || b.getInt() != VERSION || b.getInt() != checksum(bytes)) return null
+    private fun unpack(bytes: ByteBuffer): RawHorizon? {
+        if (bytes.limit() < CHECKED_FROM + 4 * HEADER_INTS + 8) return null
+        val b = bytes.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+        if (b.getInt() != MAGIC || b.getInt() != VERSION || b.getInt() != checksum(b)) return null
         val metaSize = b.getInt(); val pointsSize = b.getInt(); val pointCount = b.getInt()
-        val startCount = b.getInt(); val pairCount = b.getInt(); val entryCount = b.getInt()
+        val startCount = b.getInt(); val pairCount = b.getInt(); b.getInt()// the number of entry integers
         val hash = b.getLong()
-        val meta = JSONObject(String(bytes, b.position(), metaSize, Charsets.UTF_8))
-        val o = java.io.DataInputStream(java.io.ByteArrayInputStream(bytes, b.position() + metaSize, pointsSize))
-        b.position(b.position() + metaSize + pointsSize)
-        val ints = b.slice().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer()
-        fun table(n: Int) = IntArray(n).also { ints.get(it) }
-        val starts = table(startCount); val pairs = table(pairCount); val entries = table(entryCount)
-        val lists = Array<List<DoubleArray>>(startCount - 1) { id ->
-            val list = ArrayList<DoubleArray>((starts[id + 1] - starts[id]) / 2)
-            for (i in starts[id] until starts[id + 1] step 2) list.add(doubleArrayOf(value(pairs[i]), value(pairs[i + 1])))
-            list
-        }
+        val meta = JSONObject(String(ByteArray(metaSize).also { b.get(it) }, Charsets.UTF_8))
+        val o = java.io.DataInputStream(java.io.ByteArrayInputStream(ByteArray(pointsSize).also { b.get(it) }))
+        val startsAt = b.position()
+        val pairsAt = startsAt + 4 * startCount
+        val tables = Tables(b, startsAt, pairsAt, pairsAt + 4 * pairCount)
         var e = 0
         fun profile(): HorizonProfile? {
             val n = o.readInt()
             if (n < 0) return null
-            val list = ArrayList<HorizonPoint>(n)
-            repeat(n) {
-                val floor = entries[e + 3]; val alternates = entries[e + 4]; val base = entries[e + 5]
-                list.add(DemHorizonPoint(value(entries[e]), value(entries[e + 1]), value(entries[e + 2]),
-                    if (alternates < 0) emptyList() else lists[alternates], if (floor == NONE) null else value(floor), if (base < 0) null else lists[base]))
-                e += ENTRY_INTS
-            }
-            return HorizonProfile(list)
+            return HorizonProfile(Directions.of(tables, e, n)).also { e += n }
         }
         val points = List(pointCount) {
             val lat = o.readDouble(); val lon = o.readDouble(); val ground = o.readDouble(); val height = o.readDouble()
@@ -148,6 +243,7 @@ internal object PackedHorizon {
             repeat(o.readInt()) { val ev = SolarEvent.entries[o.readInt()]; wins[ev] = List(o.readInt()) { doubleArrayOf(o.readDouble(), o.readDouble()) } }
             HorizonSetPoint(lat, lon, ground, height, profile(), profile(), wins)
         }
-        return RawHorizon(meta, points.map { RawPoint(it.lat, it.lon, it.ground, it.height, null, null, null) }, null, HorizonClient.setOf(meta, points, hash))
+        return RawHorizon(meta, points.map { RawPoint(it.lat, it.lon, it.ground, it.height, null, null, null) }, null,
+            HorizonClient.setOf(meta, points, hash).also { set -> set.fromFile = points.mapNotNull { it.sunrise?.points as? Directions } })
     }
 }

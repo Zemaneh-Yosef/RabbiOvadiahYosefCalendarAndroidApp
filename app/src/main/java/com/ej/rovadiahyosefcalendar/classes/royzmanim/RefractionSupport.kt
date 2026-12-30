@@ -53,23 +53,23 @@ object RefractionSupport {
         return withSettings(data)
     }
 
-    /** The views of the data with the weather, the terrain or the haze left out, one per data (the caches here are keyed by the data). */
-    private val views = java.util.WeakHashMap<RefractionData, Pair<Int, RefractionData>>()
-
-    private fun withSettings(data: RefractionData): RefractionData {
+    /** The data with the weather, the terrain or the haze left out: one view per data (the caches here are keyed by the data). */
+    internal fun withSettings(data: RefractionData): RefractionData {
         val w = weather
         val t = terrain
         val h = hazeTzet
         if (w && t && h) return data
         val flags = (if (w) 1 else 0) or (if (t) 2 else 0) or (if (h) 4 else 0)
-        synchronized(views) { views[data]?.takeIf { it.first == flags }?.let { return it.second } }
+        data.view?.takeIf { it.first == flags }?.let { return it.second }
         val view = RefractionData(
             if (w) data.provider else null, if (t) data.horizon else null, if (t) data.horizonAreaName else null,
             if (w) data.normals else null, if (h) data.haze else null, if (w) data.forecastFetchedAt else null,
             data.fromCache, data.notes, data.horizonRetryS, data.forecastHasHumidity, if (w) data.netzFetchedAt else null, data.forecastComplete, data.forecastFailed,
+            source = data,
         )
-        synchronized(views) { views[data] = flags to view }
-        return view
+        return synchronized(data) {
+            data.view?.takeIf { it.first == flags }?.second ?: view.also { data.view = flags to it }// (another thread's, made meanwhile)
+        }
     }
 
     private val calculators = ROYSPACalculator.lru<String, ROYSPACalculator>(16)
@@ -231,6 +231,7 @@ object RefractionSupport {
             val done = VisibleSunriseStore.get(storeKey)?.takeIf { it.first == fingerprint }?.second
             val place = GeoLocation(geo.locationName, geo.latitude, geo.longitude, 0.0, geo.zoneId)// see visiblePlaceKey
             var ms = done
+            if (ms == null) horizon.holdWeek(DataEnvironment.today(geo.zoneId).minusDays(1), geo.latitude)// (a new day since it was read)
             for (attempt in 1..VISIBLE_ATTEMPTS) {
                 if (ms != null) break
                 try { ms = calc.getVisibleSunrise(date, place, horizon, options) } catch (e: Exception) { Log.e(TAG, "Visible sunrise failed (attempt $attempt)", e) }

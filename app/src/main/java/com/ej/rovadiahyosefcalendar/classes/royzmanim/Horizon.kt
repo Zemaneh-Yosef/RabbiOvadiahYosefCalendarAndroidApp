@@ -28,7 +28,50 @@ class ObservedHorizonPoint(override val azimuthDeg: Double, val elevationDeg: Do
 sealed interface Horizon
 
 /** Horizon points for this observer. A class (not a list) so the calculator's caches can key it by identity. */
-class HorizonProfile(val points: List<HorizonPoint>) : Horizon
+class HorizonProfile(val points: List<HorizonPoint>) : Horizon {
+    // What every calculation over the profile needs of all its points, worked out once: reading them all each time took longer than
+    // tracing the few the Sun crosses. Of a stored horizon, from its numbers as they are, without making its points.
+    private val stored = points as? PackedHorizon.Directions
+
+    /** The lowest terrain, m above sea level; infinity: none. */
+    internal val lowestTerrainM: Double by lazy { stored?.lowestTerrainM() ?: points.minOfOrNull { p -> (p as? DemHorizonPoint)?.heightM?.takeIf { it.isFinite() } ?: Double.POSITIVE_INFINITY } ?: Double.POSITIVE_INFINITY }
+
+    /** How many points have a floor, and the lowest of these. */
+    internal class Floors(val count: Int, val lowestM: Double)
+    internal val floors: Floors by lazy {
+        stored?.floors()?.let { return@lazy it }
+        val f = points.mapNotNull { (it as? DemHorizonPoint)?.floorM }.filter { it.isFinite() }
+        Floors(f.size, f.minOrNull() ?: Double.POSITIVE_INFINITY)
+    }
+
+    /** The points by azimuth (a stable sort: equal azimuths keep the profile's order), and those azimuths, in [0, 360). Read only. */
+    internal class ByAzimuth(val order: IntArray, val azimuthDeg: DoubleArray)
+    internal val byAzimuth: ByAzimuth by lazy {
+        val az = DoubleArray(points.size) { (((stored?.azimuthDeg(it) ?: points[it].azimuthDeg) % 360) + 360) % 360 }
+        if ((1 until az.size).all { az[it - 1] <= az[it] }) return@lazy ByAzimuth(IntArray(az.size) { it }, az)// as the server's mostly are
+        val order = az.indices.sortedBy { az[it] }.toIntArray()
+        ByAzimuth(order, DoubleArray(az.size) { az[order[it]] })
+    }
+
+    /** From an eye at [eyeM]: the highest of it and the terrain (m), the farthest terrain (m), and the steepest straight line to any. */
+    internal class Extent(val eyeM: Double, val topM: Double, val farM: Double, val steepest: Double)
+
+    /** Of its own, without the profile: the calculator's cached thresholds hold it, and are dropped when nothing holds their profile. */
+    internal class Extents(private val points: List<HorizonPoint>) {
+        @Volatile private var last: Extent? = null
+        fun from(eyeM: Double): Extent {
+            last?.takeIf { it.eyeM == eyeM }?.let { return it }
+            var top = eyeM
+            var far = 1.0
+            var steepest = 0.0
+            fun take(km: Double, m: Double) { top = maxOf(top, m); far = maxOf(far, km * 1000); steepest = maxOf(steepest, kotlin.math.abs(m - eyeM) / (km * 1000)) }
+            if (points is PackedHorizon.Directions) points.forEachPlace(::take)
+            else for (p in points) if (p is DemHorizonPoint) { take(p.distanceKm, p.heightM); for (alt in p.alternates) take(alt[0], alt[1]) }
+            return Extent(eyeM, top, far, steepest).also { last = it }
+        }
+    }
+    internal val extents = Extents(points)
+}
 
 /**
  * Of a horizon cut to some directions: the whole one's lowest floor (null: it has directions without one) and lowest terrain, m
@@ -98,6 +141,37 @@ class HorizonSet(val mode: String, val points: List<HorizonSetPoint>, val algori
          * see the Sun rise first.
          */
         const val SPLIT_ALGORITHM = 8
+        /** Yesterday (still today somewhere in the place's day), today and the week ahead. */
+        const val HELD_DAYS = 8L
+        const val HELD_MARGIN_DEG = 3.0
+    }
+
+    /** The sunrise profiles that are read in place from the set's file ([PackedHorizon.open]); none when the set is all in memory. */
+    internal var fromFile: List<PackedHorizon.Directions> = emptyList()
+    private var heldFrom: LocalDate? = null
+
+    /**
+     * Keeps the directions the Sun rises in at this latitude in the week from [from] in memory, when the set is read in place from its
+     * file ([fromFile]). Only for speed: the other directions are read from the file, so what is held changes no time.
+     */
+    @Synchronized
+    internal fun holdWeek(from: LocalDate, latitude: Double) {
+        if (from == heldFrom || fromFile.isEmpty()) return
+        heldFrom = from
+        var lo = Double.POSITIVE_INFINITY
+        var hi = Double.NEGATIVE_INFINITY
+        for (day in 0L..HELD_DAYS) {
+            // the declination to half a degree, and the Sun's azimuth from just below the horizon to where it stands over most ridges
+            val dec = Math.toRadians(-23.44 * kotlin.math.cos(2 * Math.PI * (from.plusDays(day).dayOfYear + 10) / 365.0))
+            val lat = Math.toRadians(latitude)
+            for (altDeg in doubleArrayOf(-1.0, 5.0)) {
+                val alt = Math.toRadians(altDeg)
+                val az = Math.toDegrees(kotlin.math.acos((kotlin.math.sin(dec) - kotlin.math.sin(lat) * kotlin.math.sin(alt)) / (kotlin.math.cos(lat) * kotlin.math.cos(alt))))
+                if (az.isNaN()) continue// it doesn't rise (or set) then
+                lo = minOf(lo, az); hi = maxOf(hi, az)
+            }
+        }
+        for (d in fromFile) d.hold(lo - HELD_MARGIN_DEG, hi + HELD_MARGIN_DEG)
     }
 
     /** What tells the set's data from other data, the same in every run of the app: the server's id, else [contentHash]. */

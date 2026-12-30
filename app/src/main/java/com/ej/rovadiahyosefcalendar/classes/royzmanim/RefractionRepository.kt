@@ -83,13 +83,56 @@ object RefractionRepository {
         val forecastFailed: Boolean = false,
         /** [horizon] is only the forecast days' directions: downloads the whole, stores it, and gives the data with it; null when it can't be had */
         internal val loadRest: (() -> RefractionData?)? = null,
+        /** what this is a view of ([RefractionSupport.dataFor]): kept in memory as long as the view is in use ([RecentData]) */
+        @field:androidx.annotation.Keep @Suppress("unused") private val source: RefractionData? = null,// (@Keep: nothing reads it, so R8 would drop it)
     ) {
+        /** The last view made of this with some settings off, and which ([RefractionSupport.withSettings]). */
+        @Volatile internal var view: Pair<Int, RefractionData>? = null
+
         internal fun with(horizon: HorizonSet?, horizonAreaName: String?, horizonRetryS: Int?) = RefractionData(provider, horizon, horizonAreaName, normals, haze, forecastFetchedAt, fromCache, notes,
             horizonRetryS, forecastHasHumidity, netzFetchedAt, forecastComplete, forecastFailed)
     }
 
+    /**
+     * The data in memory: those of the place used last, and of the one before while it shares its horizon (a phone at the edge of two), and
+     * any other's only as long as something, like a screen's calendar, uses them. The rest are read again from storage when they are asked for.
+     */
+    internal class RecentData {
+        private val inUse = HashMap<String, java.lang.ref.WeakReference<RefractionData>>()
+        /** The newest last. (The data themselves, not their keys: a place just loaded has two.) */
+        private val last = ArrayList<RefractionData>()
+
+        @Synchronized operator fun get(key: String): RefractionData? = inUse[key]?.get()?.also(::keep)
+
+        @Synchronized operator fun set(key: String, d: RefractionData) {
+            inUse.values.removeAll { it.get() == null }
+            inUse[key] = java.lang.ref.WeakReference(d)
+            keep(d)
+        }
+
+        private fun keep(d: RefractionData) {
+            last.removeAll { it === d || it.horizon !== d.horizon }
+            last.add(d)
+            if (last.size > 2) last.removeAt(0)
+        }
+
+        @Synchronized fun clear() { inUse.clear(); last.clear() }
+    }
+
+    /** What several places' data can have in common, in memory once and only while any of them is. */
+    internal class Shared<T : Any> {
+        private val inUse = HashMap<String, java.lang.ref.WeakReference<T>>()
+
+        @Synchronized fun get(key: String, make: () -> T): T = inUse[key]?.get() ?: make().also {
+            inUse.values.removeAll { r -> r.get() == null }
+            inUse[key] = java.lang.ref.WeakReference(it)
+        }
+
+        @Synchronized fun clear() = inUse.clear()
+    }
+
     @Volatile private var dir: File? = null
-    private val memory = ConcurrentHashMap<String, RefractionData>()
+    private val memory = RecentData()
     private val referenceHaze = ConcurrentHashMap<String, HazeData>()
     private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "refraction-loader").apply { isDaemon = true } }
     private val listeners = java.util.concurrent.CopyOnWriteArrayList<(Double, Double) -> Unit>()
@@ -163,6 +206,9 @@ object RefractionRepository {
         known.clear()
         cells.clear()
         memory.clear()
+        synchronized(sharedHorizons) { sharedHorizons.clear() }
+        sharedAir.clear()
+        sharedHaze.clear()
         referenceHaze.clear()
         horizonRetries.clear()
         lastAttempt.clear()
@@ -206,32 +252,20 @@ object RefractionRepository {
 
     // ------------------------------------------------------------------------------------- which stored place serves a location
     //
-    // A new GPS fix (every pull to refresh) lands metres from the last one. Each kind of data is reused from a stored place only
-    // where its own source would answer with the same data - the same cell of the same grid - so neighbouring cells never share:
+    // Each kind of data is used until its own source would answer with other data: until the cell it came from ends ([DataGrids]). GPS
+    // noise doesn't come this far: LocationResolver gives the same position until the phone has moved further than its fixes can tell.
     //
     //  - horizon:   the server builds it for the official area (neighbourhood, village, city) containing the point, so it serves
     //               every location inside that area's outline (`outline=1`; just its box from a server without outlines - the
-    //               smallest box where they overlap). A point in no known area gets a horizon for the point itself, which serves
-    //               only within GPS noise.
-    //  - forecast:  its path moves with the place, and is blended between the model's cells, so no cell's edge matters: it serves
-    //               [FORECAST_REUSE_M] around the place it was asked for.
-    //  - normals:   the reanalysis cell Open-Meteo reported (ERA5-Land, 0.1 degrees; a coarser ERA5 cell holds that square too).
-    //  - haze:      the CAMS cell Open-Meteo reported (0.4 degrees); a location within 0.125 degrees of its centre is surely in it.
-    //  - sky:       the light-pollution atlas pixel the refraction server reads (30 arc-seconds from 85.0542 N, 180 W - as its
-    //               light_pollution.py locates them), computed directly.
+    //               smallest box where they overlap).
+    //  - forecast:  its path moves with the place and is blended between the model's cells, so it has no edge: it serves as far as was
+    //               measured to change little ([DataGrids.FORECAST_M]).
+    //  - normals:   the reanalysis cell ([DataGrids.averages]).
+    //  - haze:      the CAMS cell ([DataGrids.haze]).
+    //  - sky:       the light-pollution atlas pixel ([DataGrids.sky]).
     //
-    // Data whose source reported no cell (NWS or NOAA station fallbacks, a horizon for a point in no known area) serve only within
-    // GPS noise.
-
-    internal const val GPS_NOISE_M = 25.0
-    internal const val FORECAST_REUSE_M = 250.0
-    private const val NORMALS_HALF_CELL_DEG = 0.05
-    private const val HAZE_HALF_CELL_DEG = 0.125
-    // the World Atlas grid as the refraction server reads it (zemaneh-shamayim light_pollution.py: TOP, LEFT, PX)
-    private const val SKY_TOP = 85.0541668645001
-    private const val SKY_LEFT = -180.00000000000003
-    private const val SKY_PX = 0.008333330000000002
-    private fun skyPixel(lat: Double, lon: Double) = Pair(Math.floor((SKY_TOP - lat) / SKY_PX), Math.floor((lon - SKY_LEFT) / SKY_PX))
+    // Data whose source reported no cell (NWS or NOAA station fallbacks, a horizon for a point in no known area) serve only the place they
+    // were asked for.
 
     private enum class Kind(val file: String) { HORIZON("static"), FORECAST("forecast$AIR_VERSION"), NORMALS("normals"), HAZE("haze"), SKY("sky") }
 
@@ -355,23 +389,21 @@ object RefractionRepository {
 
     /** Whether a stored place's data of this kind are the data its source would give at (lat, lon). */
     private fun serves(kind: Kind, s: Spot, lat: Double, lon: Double): Boolean {
+        if (s.id == placeId(lat, lon)) return true
         val c = cells[s.id]
-        fun centre(name: String) = c?.optJSONArray(name)?.takeIf { it.length() == 2 }?.let { doubleArrayOf(it.optDouble(0), it.optDouble(1)) }
-        fun lonDiff(a: Double, b: Double) = Math.abs(((a - b + 540.0) % 360.0) - 180.0)
+        fun centre(name: String) = c?.optJSONArray(name)?.takeIf { it.length() == 2 }
         return when (kind) {
             Kind.HORIZON -> {
                 val h = c?.optJSONObject("horizon")
-                val b = h?.optJSONArray("bbox")
-                if (b != null) lat in b.optDouble(0)..b.optDouble(2) && lon in b.optDouble(1)..b.optDouble(3)
+                val b = h?.optJSONArray("bbox") ?: return false
+                lat in b.optDouble(0)..b.optDouble(2) && lon in b.optDouble(1)..b.optDouble(3)
                     && (h.optJSONArray("polygons")?.let { outlineContains(it, lat, lon) } ?: true)
-                else metres(s.lat, s.lon, lat, lon) <= GPS_NOISE_M
             }
-            Kind.FORECAST -> metres(s.lat, s.lon, lat, lon) <= if (centre("forecast") != null) FORECAST_REUSE_M else GPS_NOISE_M
-            Kind.NORMALS -> centre("normals")?.let { Math.abs(it[0] - lat) <= NORMALS_HALF_CELL_DEG && lonDiff(it[1], lon) <= NORMALS_HALF_CELL_DEG }
-                ?: (metres(s.lat, s.lon, lat, lon) <= GPS_NOISE_M)
-            Kind.HAZE -> centre("haze")?.let { Math.abs(it[0] - lat) <= HAZE_HALF_CELL_DEG && lonDiff(it[1], lon) <= HAZE_HALF_CELL_DEG }
-                ?: (metres(s.lat, s.lon, lat, lon) <= GPS_NOISE_M)
-            Kind.SKY -> skyPixel(s.lat, s.lon) == skyPixel(lat, lon)
+            Kind.FORECAST -> centre("forecast") != null && metres(s.lat, s.lon, lat, lon) <= DataGrids.FORECAST_M
+            Kind.NORMALS -> centre("normals")?.let { DataGrids.isAveragesCentre(it.optDouble(0), it.optDouble(1)) } == true
+                && DataGrids.averages(s.lat, s.lon) == DataGrids.averages(lat, lon)
+            Kind.HAZE -> centre("haze") != null && DataGrids.haze(s.lat, s.lon) == DataGrids.haze(lat, lon)
+            Kind.SKY -> DataGrids.sky(s.lat, s.lon) == DataGrids.sky(lat, lon)
         }
     }
 
@@ -432,9 +464,55 @@ object RefractionRepository {
     /** A place's stored horizon, not yet checked for a location, and (from an older version's file) when its terrain was last checked. */
     private fun readHorizon(id: String): Pair<HorizonClient.RawHorizon?, Long?>? {
         val packed = horizonFile(id, PACKED_HORIZON)?.takeIf { it.isFile }?.let { f ->
-            try { PackedHorizon.unpack(f.readBytes()) } catch (e: Exception) { Log.w(TAG, "could not read ${f.name}", e); null }
+            try { PackedHorizon.open(f) } catch (e: Exception) { Log.w(TAG, "could not read ${f.name}", e); null }
         }
         return if (packed != null) Pair(packed, null) else HorizonClient.readStored(horizonFile(id, JSON_HORIZON))
+    }
+
+    /** A stored horizon in use: what [HorizonClient.RawHorizon] has beside the set, which is held only as long as some data use it. */
+    private class SharedHorizon(val meta: JSONObject, val points: List<HorizonClient.RawPoint?>, val checkedAt: Long?, val set: java.lang.ref.WeakReference<HorizonSet>)
+
+    /** By the id of the place they are stored for. */
+    private val sharedHorizons = ROYSPACalculator.lru<String, SharedHorizon>(8)
+    /** One stored horizon is read at a time, so that two threads don't each read their own. Taken before any other lock here. */
+    private val horizonReading = Any()
+
+    /** The data in use with this place's horizon get the same one from now on. */
+    private fun share(id: String, horizon: HorizonClient.ServerHorizon, checkedAt: Long?) = synchronized(sharedHorizons) {
+        sharedHorizons[id] = SharedHorizon(horizon.meta, horizon.set.points.map { HorizonClient.RawPoint(it.lat, it.lon, it.ground, it.height, null, null, null) },
+            checkedAt, java.lang.ref.WeakReference(horizon.set))
+    }
+
+    /** What is stored of a place's horizon: null when it can't be used at a location; [checkedAt] as [readHorizon] gives it. */
+    private class StoredHorizon(val horizon: HorizonClient.ServerHorizon?, val checkedAt: Long?)
+
+    /**
+     * A place's stored horizon, checked for a location ([guardHorizon]); null when nothing is stored. The one already in memory when
+     * there is one: a horizon serves its whole area, while the forecast changes every few hundred metres, and a copy of it for
+     * each of those ran the app out of memory.
+     */
+    private fun storedHorizon(id: String, lat: Double, lon: Double, notes: MutableList<String>? = null): StoredHorizon? = synchronized(horizonReading) {
+        val shared = synchronized(sharedHorizons) { sharedHorizons[id] }
+        val set = shared?.set?.get()
+        val jsonSize = if (set != null) 0L else horizonFile(id, JSON_HORIZON)?.length() ?: 0L
+        val stored = if (set != null) Pair(HorizonClient.RawHorizon(shared.meta, shared.points, null, set), shared.checkedAt) else readHorizon(id) ?: return null
+        var horizon = guardHorizon(stored.first, lat, lon, "stored horizon")
+            ?.let { try { HorizonClient.ServerHorizon(it) } catch (e: Exception) { notes?.add("horizon: ${e.message}"); null } }
+        if (horizon != null && set == null) {
+            // from an older version's file, packed now: from then on it is read in place
+            if (stored.first?.built == null && packStored(id, horizon, stored.second, jsonSize)) horizon = openPacked(id, lat, lon) ?: horizon
+            horizon.set.holdWeek(yesterdayAt(lon), lat)
+            share(id, horizon, stored.second)
+        }
+        StoredHorizon(horizon, stored.second)
+    }
+
+    /** A horizon just stored ([storePacked]), read in place from its file instead of kept in memory; null: it can't be. */
+    private fun openPacked(id: String, lat: Double, lon: Double): HorizonClient.ServerHorizon? = try {
+        horizonFile(id, PACKED_HORIZON)?.let { PackedHorizon.open(it) }?.let { HorizonClient.ServerHorizon(it) }?.also { it.set.holdWeek(yesterdayAt(lon), lat) }
+    } catch (e: Exception) {
+        Log.w(TAG, "could not read the horizon just stored", e)
+        null
     }
 
     /** Stores a place's (checked) horizon packed, in place of its JSON file. @return false: it can't be packed or written */
@@ -446,13 +524,13 @@ object RefractionRepository {
         return true
     }
 
-    /** Packs a horizon an older version of the app stored as JSON, once. */
+    /** Packs a horizon an older version of the app stored as JSON, once. @return whether it is stored packed now */
     @Synchronized
-    private fun packStored(id: String, horizon: HorizonClient.ServerHorizon, terrainCheckedAt: Long?, jsonSize: Long) {
+    private fun packStored(id: String, horizon: HorizonClient.ServerHorizon, terrainCheckedAt: Long?, jsonSize: Long): Boolean {
         // of another size: another horizon was downloaded meanwhile
-        if (jsonSize == 0L || horizonFile(id, JSON_HORIZON)?.length() != jsonSize || cells[id]?.optBoolean("notPacked") == true) return
+        if (jsonSize == 0L || horizonFile(id, JSON_HORIZON)?.length() != jsonSize || cells[id]?.optBoolean("notPacked") == true) return false
         if (terrainCheckedAt != null && (cells[id]?.optLong("terrainCheckedAt", 0L) ?: 0L) < terrainCheckedAt) setCell(id, "terrainCheckedAt", terrainCheckedAt)
-        if (!storePacked(id, horizon)) setCell(id, "notPacked", true)// not tried again at every launch
+        return storePacked(id, horizon).also { if (!it) setCell(id, "notPacked", true) }// not tried again at every launch
     }
 
     /** The places the location being loaded draws on (each kind may come from a different one): never pruned. */
@@ -473,6 +551,7 @@ object RefractionRepository {
                 val id = e.key.replace('_', ',')
                 known.values.forEach { l -> l.removeAll { it.id == id } }
                 cells.remove(id)
+                synchronized(sharedHorizons) { sharedHorizons.remove(id) }
             }
     }
 
@@ -491,12 +570,19 @@ object RefractionRepository {
         return table
     }
 
+    /** The air of the forecasts in use, by place and download, so that places which differ in something else share it. */
+    private val sharedAir = Shared<AtmosphereProvider>()
+
+    private fun forecastAir(id: String, forecast: JSONObject): AtmosphereProvider =
+        sharedAir.get("$id|${forecast.optLong("fetchedAt")}|${forecast.optBoolean("humidity")}|${forecast.optBoolean("partial")}") { providerFromSnapshot(forecast.getJSONObject("table")) }
+
     private fun providerFromSnapshot(table: JSONObject): AtmosphereProvider {
         val parsed = HashMap<String, AtmosphereSpec?>()
         return AtmosphereProvider { date, event, _ ->
             val k = AirTable.key(date, event)
             synchronized(parsed) {
-                if (!parsed.containsKey(k)) parsed[k] = table.optJSONObject(k)?.let { AirTable.specFromJson(it) }
+                // (one form of it is enough to keep)
+                if (!parsed.containsKey(k)) parsed[k] = (table.remove(k) as? JSONObject)?.let { AirTable.specFromJson(it) }
                 parsed[k]
             }
         }
@@ -552,10 +638,14 @@ object RefractionRepository {
 
     // ------------------------------------------------------------------------------------- haze
 
+    private val sharedHaze = Shared<StarNightfall.HazeSeries>()
+
     private fun hazeFromStored(st: JSONObject?, blpCdM2: Double? = null): HazeData? {
         if (st == null) return null
-        val normals = HazeClient.seriesFromJson(st.optJSONObject("normals")) ?: return null
+        var normals = HazeClient.seriesFromJson(st.optJSONObject("normals")) ?: return null
         if (normals.aod.isEmpty()) return null
+        // years of hours: the places that have the same share them
+        normals = sharedHaze.get(normals.run { "$lat|$lon|$t0|$step|${aod.contentHashCode()}" }) { normals }
         val fetchedAt = if (st.isNull("forecastFetchedAt")) null else st.optLong("forecastFetchedAt", 0).takeIf { it > 0 }
         val fresh = fetchedAt != null && DataEnvironment.now() - fetchedAt < FORECAST_MAX_AGE_MS
         val range = st.optJSONArray("normalsRange")
@@ -573,7 +663,7 @@ object RefractionRepository {
 
     /**
      * Haze for a place: stored parts reused while fresh, the rest fetched (reference: normals and calibration only), side by side.
-     * The light pollution comes from `sky`, which may be a different stored place (see [SKY_M]).
+     * The light pollution comes from `sky`, which may be a different stored place (see [places]).
      */
     private fun loadHaze(lat: Double, lon: Double, sky: Spot?, notes: MutableList<String>, force: Boolean, reference: Boolean, times: LoadTimes? = null): HazeData? {
         fun <T> timed(name: String, body: () -> T): T = if (times != null) times.time(name, body) else body()
@@ -745,21 +835,19 @@ object RefractionRepository {
             readInBackground(rawLat, rawLon, p.key)
             return null
         }
-        val jsonSize = horizonFile(p.horizon.id, JSON_HORIZON)?.length() ?: 0L
-        val stat = readHorizon(p.horizon.id)
+        // a damaged stored horizon, or another place's (AtmosphereGuard), is not used: downloaded again
+        val stat = storedHorizon(p.horizon.id, rawLat, rawLon)
+        val horizon = stat?.horizon
         val fc = readJson(fileFor(p.forecast.id, Kind.FORECAST.file))?.takeIf { ageMs(it) <= FORECAST_MAX_AGE_MS }
         val netz = listOfNotNull(readNetz(p.horizon.id))
         val haze = hazeFromStored(readJson(fileFor(p.haze.id, Kind.HAZE.file)), readSky(p.sky.id))
         val normals = readNormals(p.normals.id)
         if (stat == null && fc == null && haze == null && normals == null && netz.isEmpty()) return null
         readClimateEnvelope(rawLat, rawLon)// for the guardrails, before the provider is used
-        // a damaged stored horizon, or another place's (AtmosphereGuard), is not used: downloaded again
-        val horizon = guardHorizon(stat?.first, rawLat, rawLon, "stored horizon")?.let { try { HorizonClient.ServerHorizon(it) } catch (e: Exception) { null } }
-        val provider = Refraction.chainProviders(fc?.optJSONObject("table")?.let { providerFromSnapshot(it) }, normals?.provider())
+        val provider = Refraction.chainProviders(fc?.takeIf { it.optJSONObject("table") != null }?.let { forecastAir(p.forecast.id, it) }, normals?.provider())
         val data = RefractionData(withNetz(provider, netz), horizon?.set, horizon?.areaName, normals, haze, fc?.optLong("fetchedAt"), true, emptyList(),
             forecastHasHumidity = fc?.optBoolean("humidity") == true, netzFetchedAt = netz.firstOrNull()?.fetchedAt, forecastComplete = fc != null && isComplete(fc, p.forecast.lon))
         memory[p.key] = data
-        if (horizon != null) fetchers.execute { packStored(p.horizon.id, horizon, stat?.second, jsonSize) }
         return data
     }
 
@@ -856,7 +944,6 @@ object RefractionRepository {
         val useTerrain = RefractionSupport.terrain
         val useHaze = RefractionSupport.hazeTzet
         val useHumidity = RefractionSupport.humidity
-        val stat = readHorizon(p.horizon.id)
         val storedForecast = readJson(fileFor(p.forecast.id, Kind.FORECAST.file))?.takeIf { ageMs(it) <= FORECAST_MAX_AGE_MS }
         val storedNetz = readNetz(p.horizon.id)
         val fcLat = p.forecast.lat
@@ -880,7 +967,7 @@ object RefractionRepository {
         val hazeTask = fetch { if (useHaze) times.time("haze") { loadHaze(p.haze.lat, p.haze.lon, p.sky, hazeNotes, force, reference = false, times) } else null }
 
         // the stored horizon, checked about once a day against the server's terrain, downloaded again only where that changed
-        val area = AreaHorizon(p, stat, rawLat, rawLon, now, horizonNotes)
+        val area = AreaHorizon(p, storedHorizon(p.horizon.id, rawLat, rawLon, horizonNotes), rawLat, rawLon, now, horizonNotes)
         val areaTask = fetch { times.time("horizon") { area.load(force, useTerrain, quick) } }
         // the person's own base level, with the horizon, so that the first times shown are already theirs
         val baseHeightM = heightM?.takeIf { useTerrain && it.isFinite() }
@@ -895,7 +982,6 @@ object RefractionRepository {
                     try { outcome = area.download(TERRAIN_VERSION, base = true) } catch (e: Exception) { horizonNotes.add("horizon with base levels: ${e.message}") }
             }
             area.store(outcome)
-            outcome
         }
 
         val normalsTask = fetch {
@@ -991,7 +1077,7 @@ object RefractionRepository {
         } else if (fetched!!.fresh) {
             // ── fresh forecast in storage: no Open-Meteo request ──
             forecastNotes.add("forecast from storage (${ageText(storedForecast!!)})")
-            useStored(storedForecast, Refraction.chainProviders(providerFromSnapshot(storedForecast.getJSONObject("table")), monthly))
+            useStored(storedForecast, Refraction.chainProviders(forecastAir(p.forecast.id, storedForecast), monthly))
         } else {
             val path = fetched.path
             val serverPaths = fetched.serverPaths
@@ -1005,7 +1091,7 @@ object RefractionRepository {
             failed = !gotForecast
             if ((path == null || partial) && storedForecast != null && isPath(storedForecast)) {
                 // a stored path forecast and a download that is not a complete one: the stored one is used with it, and kept rather than overwritten
-                val fromStore = pathEventsOnly(providerFromSnapshot(storedForecast.getJSONObject("table")))
+                val fromStore = pathEventsOnly(forecastAir(p.forecast.id, storedForecast))
                 val serverNewer = !partial && serverRunAvailableAt(serverPaths?.cycle) > storedForecast.optLong("fetchedAt")
                 val age = ageText(storedForecast)
                 forecastNotes.add(
@@ -1017,7 +1103,6 @@ object RefractionRepository {
                 // what the times rest on: the new download when it is in use, else the stored one
                 if (partial || serverNewer) { fetchedAt = now; fromCache = false; hasHumidity = hasHumidity && useHumidity }
             } else if (gotForecast) {
-                provider = download
                 val new = JSONObject().put("fetchedAt", now).put("kind", if (path != null) "path" else "fallback").put("through", lastDay.toString())
                 if (partial) new.put("partial", true)
                 if (useHumidity) new.put("humidity", true)
@@ -1026,13 +1111,15 @@ object RefractionRepository {
                     new.put("table", snapshotProvider(download, geo, yesterdayAt(fcLon), FORECAST_DAYS))
                     storeForecast(p.forecast, new, path?.cell)
                 }
+                // as it is read back from storage: the download itself holds every hour of every cell it asked for
+                provider = Refraction.chainProviders(forecastAir(p.forecast.id, new), monthly)
                 fetchedAt = now
                 hasHumidity = useHumidity
                 complete = path != null && !partial
             } else if (storedForecast != null) {
                 // offline / every source failed: a stored forecast (even past its TTL) beats the normals
                 forecastNotes.add("forecast download failed; using the stored one")
-                useStored(storedForecast, Refraction.chainProviders(providerFromSnapshot(storedForecast.getJSONObject("table")), monthly))
+                useStored(storedForecast, Refraction.chainProviders(forecastAir(p.forecast.id, storedForecast), monthly))
             } else {
                 provider = monthly
             }
@@ -1041,7 +1128,9 @@ object RefractionRepository {
         if (provider != null) provider = withNetz(provider, netz)
 
         // what was just stored may now serve this spot from other places: key the data both ways
+        var latest: RefractionData? = null
         fun keep(d: RefractionData): RefractionData {
+            latest = d
             memory[p.key] = d
             memory[places(rawLat, rawLon).key] = d
             return d
@@ -1052,10 +1141,10 @@ object RefractionRepository {
                 climateNotes + hazeNotes + horizonNotes + normalsNotes + forecastNotes + netzNotes, outcome.retryS, hasHumidity,
                 netz.firstOrNull()?.fetchedAt, complete, failed,
                 loadRest = if (horizon?.set?.window == null) null else fun(): RefractionData? {
-                    val whole = try { area.download(TERRAIN_VERSION) } catch (e: Exception) { Log.w(TAG, "the rest of the horizon: ${e.message}"); return null }
-                    area.store(whole)
+                    val answer = try { area.download(TERRAIN_VERSION) } catch (e: Exception) { Log.w(TAG, "the rest of the horizon: ${e.message}"); return null }
+                    val whole = area.store(answer)
                     // (with the newest haze: `memory` has the data as last kept)
-                    return memory[p.key]?.let { keep(it.with(whole.horizon?.set, whole.horizon?.areaName, whole.retryS)) }
+                    return (memory[p.key] ?: latest)?.let { keep(it.with(whole.horizon?.set, whole.horizon?.areaName, whole.retryS)) }
                 },
             )
             return keep(d)
@@ -1121,13 +1210,12 @@ object RefractionRepository {
     private class HorizonOutcome(val horizon: HorizonClient.ServerHorizon?, val answer: HorizonClient.RawHorizon? = null, val checkedAt: Long? = null, val retryS: Int? = null)
 
     /** A load's horizon: the stored one, checked about once a day against the server's terrain, downloaded again only where that changed. */
-    private class AreaHorizon(private val p: Places, stat: Pair<HorizonClient.RawHorizon?, Long?>?, private val rawLat: Double, private val rawLon: Double, private val now: Long,
+    private class AreaHorizon(private val p: Places, stat: StoredHorizon?, private val rawLat: Double, private val rawLon: Double, private val now: Long,
                               private val notes: MutableList<String>) {
         /** a damaged stored horizon, or another place's (AtmosphereGuard), is not used: downloaded again */
-        val stored = guardHorizon(stat?.first, rawLat, rawLon, "stored horizon")
-            ?.let { try { HorizonClient.ServerHorizon(it) } catch (e: Exception) { notes.add("horizon: ${e.message}"); null } }
+        val stored = stat?.horizon
         /** kept in the place's cells since the check is daily (rewriting the horizon for it was a ~10 MB file a day); older files carry it */
-        private val checkedBefore = maxOf(stat?.second ?: 0L, cells[p.horizon.id]?.optLong("terrainCheckedAt", 0L) ?: 0L).takeIf { it > 0 }
+        private val checkedBefore = maxOf(stat?.checkedAt ?: 0L, cells[p.horizon.id]?.optLong("terrainCheckedAt", 0L) ?: 0L).takeIf { it > 0 }
 
         /** [base]: with the vantage points' candidates; the base level comes from the person's own ([OwnBases]), so mostly not asked for. */
         fun download(version: String, days: HorizonWindow? = null, base: Boolean = false): HorizonOutcome {
@@ -1161,14 +1249,17 @@ object RefractionRepository {
             }
         }
 
-        /** Stores what was downloaded (a first part is not kept: the whole is, after it) and when the terrain was checked. */
-        fun store(o: HorizonOutcome) {
+        /**
+         * Stores what was downloaded (a first part is not kept: the whole is, after it) and when the terrain was checked.
+         * @return the same, with the horizon read in place from where it was stored
+         */
+        fun store(o: HorizonOutcome): HorizonOutcome {
             val id = p.horizon.id
-            val horizon = o.horizon ?: return
+            var horizon = o.horizon ?: return o
             val text = o.answer?.text
             if (text != null) {
-                if (horizon.set.window != null) return
-                if (!storePacked(id, horizon)) {
+                if (horizon.set.window != null) return o
+                if (storePacked(id, horizon)) horizon = openPacked(id, p.horizon.lat, p.horizon.lon) ?: horizon else {
                     // the answer's text as it came, around it the stored file's object: no JSON tree of the set is built to store it
                     val stored = writeFile(id, horizonFile(id, JSON_HORIZON)) { tmp ->
                         tmp.bufferedWriter().use { w ->
@@ -1179,10 +1270,13 @@ object RefractionRepository {
                     }
                     if (stored) horizonFile(id, PACKED_HORIZON)?.delete()// the older one
                 }
+                share(id, horizon, null)
                 setCell(id, "horizon", areaJson(horizon.meta))
                 remember(Kind.HORIZON, p.horizon)
                 setCell(id, "terrainCheckedAt", o.checkedAt ?: 0L)
+                return HorizonOutcome(horizon, checkedAt = o.checkedAt, retryS = o.retryS)
             } else if (o.checkedAt != null && o.checkedAt != checkedBefore) setCell(id, "terrainCheckedAt", o.checkedAt)
+            return o
         }
     }
 
