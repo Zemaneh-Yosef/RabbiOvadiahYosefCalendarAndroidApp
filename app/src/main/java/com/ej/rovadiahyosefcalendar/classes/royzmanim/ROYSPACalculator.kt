@@ -992,17 +992,17 @@ class ROYSPACalculator @JvmOverloads constructor(
         var floorM = 0.0
         if (ho < 0) {
             floorM = min(if (groundM != null && groundM.isFinite()) groundM else ho, ho)
-            for (p in profile.points) if (p is DemHorizonPoint && p.heightM.isFinite()) floorM = min(floorM, p.heightM)
+            floorM = min(floorM, profile.lowestTerrainM)
             lowest?.terrainM?.let { floorM = min(floorM, it) }
         }
         // Those floors hold from the server's min_km out (it leaves out the terrain nearer, and from a hill what lies beyond can all
         // be above the eye); nearer the eye, rays come down to the surface they would without them (sea level, or the basin floor)
-        val floors = profile.points.mapNotNull { (it as? DemHorizonPoint)?.floorM }.filter { it.isFinite() }
+        val floors = profile.floors
         val base = floorM
         // (of a cut profile: the whole one's floors too, unless it has directions without one)
-        if (floors.size == profile.points.size && (lowest == null || lowest.floorM != null))
-            floorM = min(min(if (ho < 0) floorM else Double.POSITIVE_INFINITY, lowest?.floorM ?: Double.POSITIVE_INFINITY), floors.min())
-        val nearDist = if (floors.isNotEmpty()) (if (nearM != null && nearM.isFinite()) nearM else 1000.0) else 0.0
+        if (floors.count == profile.points.size && floors.count > 0 && (lowest == null || lowest.floorM != null))
+            floorM = min(min(if (ho < 0) floorM else Double.POSITIVE_INFINITY, lowest?.floorM ?: Double.POSITIVE_INFINITY), floors.lowestM)
+        val nearDist = if (floors.count > 0) (if (nearM != null && nearM.isFinite()) nearM else 1000.0) else 0.0
         val R = earthRadius * 1000
         val spec = checkedAir(date, event, geo, ofSet = ofSet)
         // built again from the same air (the same answers) by the cached thresholds if the GC dropped it
@@ -1205,10 +1205,10 @@ class ROYSPACalculator @JvmOverloads constructor(
         val points = profile.points
         val n = points.size
         require(n >= 2) { "Horizon profile needs at least two points" }
-        /** a point's azimuth in [0, 360) */
-        fun azOf(i: Int) = ((points[i].azimuthDeg % 360) + 360) % 360
-        /** the points by azimuth (a stable sort: equal azimuths keep the profile's order) */
-        val order = (0 until n).sortedBy { azOf(it) }
+        /** the points by azimuth */
+        val order = profile.byAzimuth.order
+        // (not the profile itself in what is cached: it is the key the cache holds weakly)
+        val extents = profile.extents
         /** each point's apparent elevation (the sea horizon over its floor where that is higher), NaN until traced */
         val apps = DoubleArray(n) { Double.NaN }
         fun traceRidge(i: Int) = traced(Rays.RIDGES) {
@@ -1280,7 +1280,7 @@ class ROYSPACalculator @JvmOverloads constructor(
             if (isPath && t.isNaN()) { held = true; th?.held = true }
             return t
         }
-        val azimuthDeg = DoubleArray(n) { azOf(order[it]) }
+        val azimuthDeg = profile.byAzimuth.azimuthDeg
         val thrAt: (Int) -> Double
         val lowestThr: () -> Double
         if (earlySunImages) {
@@ -1321,12 +1321,8 @@ class ROYSPACalculator @JvmOverloads constructor(
         // formula at the air's least curvature), and the tracer stops within RAY_TOLERANCE_M of the target. Apparent is then at
         // least max(that, sea horizon).
         val bend by lazy {
-            var top = ho
-            var far = 1.0
-            var steepest = 0.0
-            fun take(km: Double, m: Double) { top = max(top, m); far = max(far, km * 1000); steepest = max(steepest, abs(m - ho) / (km * 1000)) }
-            for (p in points) if (p is DemHorizonPoint) { take(p.distanceKm, p.heightM); for (alt in p.alternates) take(alt[0], alt[1]) }
-            max(0.0, -air().minCurvature(min(base, floorM), top + far * far / (8 * R), min(1.0, steepest)))
+            val e = extents.from(ho)
+            max(0.0, -air().minCurvature(min(base, floorM), e.topM + e.farM * e.farM / (8 * R), min(1.0, e.steepest)))
         }
         fun lowestSeen(distKm: Double, heightM: Double): Double {
             val d = distKm * 1000

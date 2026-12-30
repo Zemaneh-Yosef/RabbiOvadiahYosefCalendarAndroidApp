@@ -204,12 +204,13 @@ object HorizonClient {
 
     private fun readSet(r: JsonReader, text: String?): RawHorizon {
         val meta = JSONObject()
+        val shared = SharedPairs()
         var points: List<RawPoint?>? = null
         var packed = false
         var columns: Map<String, IntArray>? = null
         r.beginObject()
         while (r.hasNext()) when (val name = r.nextName()) {
-            "points" -> if (r.peek() == JsonToken.BEGIN_ARRAY) points = r.list { readPoint(it) } else { r.skipValue(); points = null }
+            "points" -> if (r.peek() == JsonToken.BEGIN_ARRAY) points = r.list { readPoint(it, shared) } else { r.skipValue(); points = null }
             "packed" -> { if (r.num() != 1.0) throw IllegalArgumentException("horizon: packed in another form"); packed = true }
             "columns" -> columns = readColumns(r)
             else -> meta.put(name, r.tree())
@@ -301,7 +302,18 @@ object HorizonClient {
         return points.mapIndexed { k, p -> p?.let { RawPoint(it.lat, it.lon, it.ground, it.height, profiles[0][k], profiles[1][k], it.wins, it.lowest) } }
     }
 
-    private fun readPoint(r: JsonReader): RawPoint? {
+    /** The lists of pairs of a set being read: equal ones, which neighbouring directions often have, are kept once. */
+    private class SharedPairs {
+        private class Key(val list: List<DoubleArray?>) {
+            private val hash = list.fold(1) { h, p -> h * 31 + p.contentHashCode() }
+            override fun hashCode() = hash
+            override fun equals(other: Any?) = other is Key && list.size == other.list.size && list.indices.all { list[it].contentEquals(other.list[it]) }
+        }
+        private val kept = HashMap<Key, List<DoubleArray?>>()
+        fun of(l: List<DoubleArray?>?): List<DoubleArray?>? = if (l == null) null else kept.getOrPut(Key(l)) { l }
+    }
+
+    private fun readPoint(r: JsonReader, shared: SharedPairs): RawPoint? {
         if (r.peek() != JsonToken.BEGIN_OBJECT) { r.skipValue(); return null }
         var lat = Double.NaN; var lon = Double.NaN; var ground = Double.NaN; var height = Double.NaN
         var sunrise: RawProfile? = null; var sunset: RawProfile? = null
@@ -313,8 +325,8 @@ object HorizonClient {
             "lon" -> lon = r.num()
             "ground" -> ground = r.num()
             "height" -> height = r.num()
-            "sunrise" -> sunrise = readProfile(r)
-            "sunset" -> sunset = readProfile(r)
+            "sunrise" -> sunrise = readProfile(r, shared)
+            "sunset" -> sunset = readProfile(r, shared)
             "wins" -> wins = readWins(r)
             "lowest" -> lowest = readLowest(r)
             else -> r.skipValue()
@@ -324,13 +336,13 @@ object HorizonClient {
     }
 
     /** Null when missing or null; entries null when not an array. */
-    private fun readProfile(r: JsonReader): RawProfile? = when (r.peek()) {
+    private fun readProfile(r: JsonReader, shared: SharedPairs): RawProfile? = when (r.peek()) {
         JsonToken.NULL -> { r.nextNull(); null }
-        JsonToken.BEGIN_ARRAY -> RawProfile(r.list { readEntry(it) })
+        JsonToken.BEGIN_ARRAY -> RawProfile(r.list { readEntry(it, shared) })
         else -> { r.skipValue(); RawProfile(null) }
     }
 
-    private fun readEntry(r: JsonReader): RawEntry? {
+    private fun readEntry(r: JsonReader, shared: SharedPairs): RawEntry? {
         if (r.peek() != JsonToken.BEGIN_OBJECT) { r.skipValue(); return null }
         var az = Double.NaN; var el = Double.NaN; var dist = Double.NaN; var h = Double.NaN; var floor = Double.NaN
         var hasEl = false; var hasDist = false
@@ -342,8 +354,8 @@ object HorizonClient {
             "distanceKm" -> { hasDist = true; dist = r.num() }
             "heightM" -> h = r.num()
             "floorM" -> floor = r.num()
-            "alternates" -> alts = r.pairsOrNull()
-            "baseCandidates" -> base = r.pairsOrNull()
+            "alternates" -> alts = shared.of(r.pairsOrNull())
+            "baseCandidates" -> base = shared.of(r.pairsOrNull())
             else -> r.skipValue()
         }
         r.endObject()
@@ -424,8 +436,12 @@ object HorizonClient {
 
     private fun need(v: Double, what: String): Double = if (v.isNaN()) throw IllegalArgumentException("horizon: no $what") else v
 
-    private fun pairs(a: List<DoubleArray?>, what: String): List<DoubleArray> =
-        a.map { p -> if (p == null || p[0].isNaN() || p[1].isNaN()) throw IllegalArgumentException("horizon: bad $what") else p }
+    /** The same list (not a copy: equal ones are shared), once every pair in it is known to be whole. */
+    private fun pairs(a: List<DoubleArray?>, what: String): List<DoubleArray> {
+        for (p in a) if (p == null || p[0].isNaN() || p[1].isNaN()) throw IllegalArgumentException("horizon: bad $what")
+        @Suppress("UNCHECKED_CAST")
+        return a as List<DoubleArray>
+    }
 
     /** baseOnly: a /v1/base answer, whose entries are directions with their candidates and no ridge (its distance and height are 0). */
     private fun buildProfile(p: RawProfile?, baseOnly: Boolean): HorizonProfile? {
