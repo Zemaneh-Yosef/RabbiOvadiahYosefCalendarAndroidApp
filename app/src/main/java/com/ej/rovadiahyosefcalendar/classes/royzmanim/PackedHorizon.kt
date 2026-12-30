@@ -163,6 +163,31 @@ internal object PackedHorizon {
             return if (h != null && index >= h.lo && index < h.hi) h.t.point(index - h.lo) else t.point(from + index)
         }
 
+        // HorizonProfile's summaries, straight from the numbers
+        fun azimuthDeg(index: Int): Double = value(t.entry(from + index, 0))
+
+        fun lowestTerrainM(): Double {
+            var low = Double.POSITIVE_INFINITY
+            for (e in from until from + size) low = minOf(low, value(t.entry(e, 2)))
+            return low
+        }
+
+        fun floors(): HorizonProfile.Floors {
+            var n = 0
+            var low = Double.POSITIVE_INFINITY
+            for (e in from until from + size) { val f = t.entry(e, 3); if (f != NONE) { n++; low = minOf(low, value(f)) } }
+            return HorizonProfile.Floors(n, low)
+        }
+
+        /** The distance (km) and height (m) of every direction's terrain, its alternates' too. */
+        fun forEachPlace(take: (Double, Double) -> Unit) {
+            for (e in from until from + size) {
+                take(value(t.entry(e, 1)), value(t.entry(e, 2)))
+                val alternates = t.entry(e, 4)
+                if (alternates >= 0) for (i in t.start(alternates) until t.start(alternates + 1) step 2) take(value(t.pair(i)), value(t.pair(i + 1)))
+            }
+        }
+
         /** Keeps the directions from one azimuth to another (degrees) in memory, and no others. */
         fun hold(fromDeg: Double, toDeg: Double) {
             var lo = -1; var hi = -1

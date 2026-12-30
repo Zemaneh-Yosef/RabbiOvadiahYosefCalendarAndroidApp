@@ -30,14 +30,16 @@ sealed interface Horizon
 /** Horizon points for this observer. A class (not a list) so the calculator's caches can key it by identity. */
 class HorizonProfile(val points: List<HorizonPoint>) : Horizon {
     // What every calculation over the profile needs of all its points, worked out once: reading them all each time took longer than
-    // tracing the few the Sun crosses.
+    // tracing the few the Sun crosses. Of a stored horizon, from its numbers as they are, without making its points.
+    private val stored = points as? PackedHorizon.Directions
 
     /** The lowest terrain, m above sea level; infinity: none. */
-    internal val lowestTerrainM: Double by lazy { points.minOfOrNull { p -> (p as? DemHorizonPoint)?.heightM?.takeIf { it.isFinite() } ?: Double.POSITIVE_INFINITY } ?: Double.POSITIVE_INFINITY }
+    internal val lowestTerrainM: Double by lazy { stored?.lowestTerrainM() ?: points.minOfOrNull { p -> (p as? DemHorizonPoint)?.heightM?.takeIf { it.isFinite() } ?: Double.POSITIVE_INFINITY } ?: Double.POSITIVE_INFINITY }
 
     /** How many points have a floor, and the lowest of these. */
     internal class Floors(val count: Int, val lowestM: Double)
     internal val floors: Floors by lazy {
+        stored?.floors()?.let { return@lazy it }
         val f = points.mapNotNull { (it as? DemHorizonPoint)?.floorM }.filter { it.isFinite() }
         Floors(f.size, f.minOrNull() ?: Double.POSITIVE_INFINITY)
     }
@@ -45,7 +47,8 @@ class HorizonProfile(val points: List<HorizonPoint>) : Horizon {
     /** The points by azimuth (a stable sort: equal azimuths keep the profile's order), and those azimuths, in [0, 360). Read only. */
     internal class ByAzimuth(val order: IntArray, val azimuthDeg: DoubleArray)
     internal val byAzimuth: ByAzimuth by lazy {
-        val az = DoubleArray(points.size) { ((points[it].azimuthDeg % 360) + 360) % 360 }
+        val az = DoubleArray(points.size) { (((stored?.azimuthDeg(it) ?: points[it].azimuthDeg) % 360) + 360) % 360 }
+        if ((1 until az.size).all { az[it - 1] <= az[it] }) return@lazy ByAzimuth(IntArray(az.size) { it }, az)// as the server's mostly are
         val order = az.indices.sortedBy { az[it] }.toIntArray()
         ByAzimuth(order, DoubleArray(az.size) { az[order[it]] })
     }
@@ -62,7 +65,8 @@ class HorizonProfile(val points: List<HorizonPoint>) : Horizon {
             var far = 1.0
             var steepest = 0.0
             fun take(km: Double, m: Double) { top = maxOf(top, m); far = maxOf(far, km * 1000); steepest = maxOf(steepest, kotlin.math.abs(m - eyeM) / (km * 1000)) }
-            for (p in points) if (p is DemHorizonPoint) { take(p.distanceKm, p.heightM); for (alt in p.alternates) take(alt[0], alt[1]) }
+            if (points is PackedHorizon.Directions) points.forEachPlace(::take)
+            else for (p in points) if (p is DemHorizonPoint) { take(p.distanceKm, p.heightM); for (alt in p.alternates) take(alt[0], alt[1]) }
             return Extent(eyeM, top, far, steepest).also { last = it }
         }
     }

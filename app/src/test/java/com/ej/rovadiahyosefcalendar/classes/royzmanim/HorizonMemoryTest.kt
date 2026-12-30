@@ -151,6 +151,28 @@ class HorizonMemoryTest {
         listOf(p.azimuthDeg, p.distanceKm, p.heightM, p.floorM, p.alternates.map { it.toList() }, p.baseCandidates?.map { it.toList() })
     }
 
+    /** What the calculator needs of all a profile's points is the same from the stored numbers as from the points themselves. */
+    @Test
+    fun theSummariesOfAStoredHorizonAreThoseOfItsPoints() {
+        val plain = HorizonClient.ServerHorizon(HorizonClient.read(Fixtures.text("horizon-jerusalem-vantage.json").reader()))
+        val stored = PackedHorizon.unpack(PackedHorizon.pack(plain.meta, plain.set)!!)!!.built!!
+        fun summary(p: HorizonProfile, eyeM: Double) = p.extents.from(eyeM).let { e ->
+            listOf(p.lowestTerrainM, p.floors.count, p.floors.lowestM, p.byAzimuth.order.toList(), p.byAzimuth.azimuthDeg.toList(), e.topM, e.farM, e.steepest)
+        }
+        var compared = 0
+        for ((i, p) in plain.set.points.withIndex()) for (event in SolarEvent.entries) {
+            val profile = p.profile(event) ?: continue
+            val other = stored.points[i].profile(event)!!
+            assertTrue(other.points is PackedHorizon.Directions)
+            assertEquals(summary(profile, p.height), summary(other, p.height))
+            // out of order, the points are still sorted
+            val turned = HorizonProfile(profile.points.reversed()).byAzimuth.azimuthDeg.toList()
+            assertEquals(profile.byAzimuth.azimuthDeg.toList(), turned)
+            compared++
+        }
+        assertTrue(compared > 0)
+    }
+
     /** What is held in memory is a copy: every direction reads the same, held or not, and so every time is the same. */
     @Test
     fun theWeekHeldInMemoryChangesNothing() {
