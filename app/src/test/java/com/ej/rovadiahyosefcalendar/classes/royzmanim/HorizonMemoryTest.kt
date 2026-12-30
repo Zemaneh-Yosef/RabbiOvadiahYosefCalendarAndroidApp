@@ -110,6 +110,22 @@ class HorizonMemoryTest {
         } finally { RefractionSupport.hazeTzet = haze }
     }
 
+    /** What two places have in common is in memory once, and only while one of them is. */
+    @Test
+    fun whatPlacesShareIsKeptOnceWhileUsed() {
+        val shared = RefractionRepository.Shared<IntArray>()
+        var made = 0
+        fun make() = shared.get("a") { made++; IntArray(1000) }
+        var one: IntArray? = make()
+        assertSame(one, make())
+        assertEquals(1, made)
+        val gone = java.lang.ref.WeakReference(one)
+        one = null
+        collect { gone.get() == null }
+        make()
+        assertEquals(2, made)
+    }
+
     /** The calculator's cached thresholds don't keep a horizon in memory that nothing else uses. */
     @Test
     fun theCalculatorLetsAHorizonGo() {

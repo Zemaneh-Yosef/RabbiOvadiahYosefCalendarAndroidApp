@@ -100,9 +100,35 @@ are in its `_tests/refraction/ray-invariants.md` and `load-invariants.md`.
   horizon's. If it can't be had, the horizon is asked for with base levels.
 * A horizon the server calls outdated is used, and checked again soon. A changed boundary of the area counts as changed terrain.
 
+## Which place's data are used
+
+* A new position counts only when the phone's own accuracy shows that it moved: it is further from the last one than the 95% radius of the
+  two fixes together. A rough fix never replaces a precise one that it agrees with.
+* Each kind of data is used until its own boundary is crossed, not all at once at some distance:
+
+| Data | Used until | Measured (30 December 2026) |
+|---|---|---|
+| Horizon | the end of the area's outline | the server sends the outline |
+| Haze | the end of the CAMS cell: 0.4 degrees, edges at 40.6, 41.0, ... | the values change exactly there, in 6 regions; Open-Meteo reports 0.1 degree centres inside it |
+| Monthly averages | the end of the cell of ECMWF's O1280 grid (about 9 km) | all of 40 centres reported are the grid's |
+| Light pollution | the end of the atlas's pixel (30 arc-seconds) | as the server reads it |
+| Forecast | 250 m from where it was asked for | below |
+
+* The forecast has no edge: it is blended along the path, and the times don't jump where a model's cell ends. They drift. 44 places, two
+  directions, five days, the sea-level and the elevated sunrise and sunset, a forecast used at a distance against the place's own:
+
+| Distance | Middle | 95 in 100 within | Most |
+|---|---|---|---|
+| 100 m | 0.1 s | 0.9 s | 1.5 s |
+| 250 m | 0.1-0.2 s | 1.1-1.4 s | 3.4 s |
+| 500 m | 0.3 s | 1.7-2.3 s | 4.6 s |
+| 1 km | 0.6 s | 3.9-4.4 s | 9.5 s |
+
+* Data whose source reported no cell, or for the averages one that is not the grid's, serve only the place they were asked for.
+* What several places share (a horizon, a forecast's air, the years of haze) is in memory once.
+
 ## What is stored of a forecast
 
-* A stored forecast serves places within 250 m of its own. One without a reported cell serves only within GPS noise.
 * An incomplete forecast, or a one-temperature one, is usable offline but never counts as current. The next ordinary load tries again,
   unless Open-Meteo has said to wait.
 * A complete stored forecast is never replaced by a worse one: what the new one lacks is taken from it.

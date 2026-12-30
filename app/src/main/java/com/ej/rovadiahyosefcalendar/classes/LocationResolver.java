@@ -890,12 +890,25 @@ public class LocationResolver {
         }
     }
 
-    /** A new position this close to the last one is the same place: GPS wanders by a few to tens of meters between fixes. */
-    private static final float SAME_PLACE_METERS = 50;
+    /**
+     * A fix's accuracy is the radius the phone is in 68 times in 100 ({@link Location#getAccuracy()}); this many times it is the one it is
+     * in 95 times in 100, for errors spread normally in both directions.
+     */
+    private static final double RADIUS_95 = Math.sqrt(Math.log(1 - 0.95) / Math.log(1 - 0.68));
 
     /**
-     * The position to use for a new GPS / network fix: the last one when the new one is within {@link #SAME_PLACE_METERS} of it,
-     * otherwise the new one (which becomes the last). So reopening the app in the same place gives the same coordinates: the zemanim
+     * Whether a new fix can be of the same place as the last one: whether they are no further apart than their own errors explain. The last
+     * one's counts for no more than the new one's, so that a rough first fix gives way to a precise one.
+     * @param accuracy the new fix's, in meters
+     * @param lastAccuracy the last one's
+     */
+    static boolean isSamePlace(float meters, float accuracy, float lastAccuracy) {
+        return meters <= RADIUS_95 * Math.hypot(accuracy, Math.min(accuracy, lastAccuracy));
+    }
+
+    /**
+     * The position to use for a new GPS / network fix: the last one unless the new one shows that the phone has moved ({@link #isSamePlace}),
+     * else the new one (which becomes the last). So reopening the app in the same place gives the same coordinates: the zemanim
      * don't move by fractions of a second each time, and what was computed and stored for the exact place (the visible sunrise) is
      * found again instead of computed again.
      */
@@ -909,7 +922,8 @@ public class LocationResolver {
                 double lon = Double.longBitsToDouble(mSharedPreferences.getLong("steadyFixLong", 0));
                 float[] meters = new float[1];
                 Location.distanceBetween(lat, lon, location.getLatitude(), location.getLongitude(), meters);
-                if (meters[0] < SAME_PLACE_METERS) {
+                // (one kept by an older version of the app has no accuracy: taken to be as good as the new one)
+                if (isSamePlace(meters[0], location.getAccuracy(), mSharedPreferences.getFloat("steadyFixAccuracy", Float.MAX_VALUE))) {
                     Location same = new Location(location);
                     same.setLatitude(lat);
                     same.setLongitude(lon);
@@ -919,6 +933,7 @@ public class LocationResolver {
             mSharedPreferences.edit()
                     .putLong("steadyFixLat", Double.doubleToRawLongBits(location.getLatitude()))
                     .putLong("steadyFixLong", Double.doubleToRawLongBits(location.getLongitude()))
+                    .putFloat("steadyFixAccuracy", location.getAccuracy())
                     .apply();
             return location;
         }
