@@ -31,6 +31,7 @@ import com.ej.rovadiahyosefcalendar.classes.DailyMishnehTorah;
 import com.ej.rovadiahyosefcalendar.classes.HalachaSegment;
 import com.ej.rovadiahyosefcalendar.classes.HalachaYomi;
 import com.ej.rovadiahyosefcalendar.classes.HebrewDayMonthYearPickerDialog;
+import com.ej.rovadiahyosefcalendar.classes.HillulotReader;
 import com.ej.rovadiahyosefcalendar.classes.JewishDateInfo;
 import com.ej.rovadiahyosefcalendar.classes.LimudAdapter;
 import com.ej.rovadiahyosefcalendar.classes.LimudListEntry;
@@ -48,12 +49,9 @@ import com.kosherjava.zmanim.hebrewcalendar.JewishDate;
 import com.kosherjava.zmanim.hebrewcalendar.YerushalmiYomiCalculator;
 import com.kosherjava.zmanim.hebrewcalendar.YomiCalculator;
 
-import org.json.JSONArray;
-import org.json.JSONException;
-import org.json.JSONObject;
-
 import java.io.IOException;
-import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.time.DayOfWeek;
 import java.time.Instant;
@@ -64,8 +62,12 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.TextStyle;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 public class LimudFragment extends Fragment {
 
@@ -78,6 +80,11 @@ public class LimudFragment extends Fragment {
     private boolean mSeeMore = true;
     private boolean mAdjustDate = true;
     private boolean mIsTwoPane;
+    /**
+     * The hillulot days being shown, by their key in the file, and the raw file they were read from (0 for none)
+     */
+    private final Map<String, List<LimudListEntry>> mHillulotDays = new HashMap<>();
+    private int mHillulotFile;
     /**
      * These calendars are used to know when daf/yerushalmi yomi started
      */
@@ -288,7 +295,9 @@ public class LimudFragment extends Fragment {
             mSeeMore = false;
             limudRV.setAdapter(new LimudAdapter(mContext, getLimudList(), sJewishDateInfo.getCopy()));
         }));
-        List<LimudListEntry> list = getHillulotList();
+        List<String> hillulotKeys = HillulotReader.keysFor(sJewishDateInfo.getJewishCalendar());
+        loadHillulot(new HashSet<>(hillulotKeys));
+        List<LimudListEntry> list = HillulotReader.forDay(mHillulotDays, hillulotKeys);
         hillulotRV.setAdapter(new LimudAdapter(mContext, list, sJewishDateInfo.getCopy()));
         if (list.isEmpty()) {
             hillulotRV.setVisibility(View.GONE);
@@ -311,19 +320,29 @@ public class LimudFragment extends Fragment {
         firstDayInfo.setLocalDate(firstDay);
         binding.weeklyLimud.weeklyLimudRV.setAdapter(new LimudAdapter(mContext, WeeklyLimudRanges.getRanges(mContext, firstDay, lastDay), firstDayInfo));
 
+        List<JewishDateInfo> dayInfos = new ArrayList<>();
+        Set<String> hillulotKeys = new HashSet<>();
+        for (int i = 0; i < 7; i++) {
+            JewishDateInfo dayInfo = sJewishDateInfo.getCopy();
+            dayInfo.setLocalDate(firstDay.plusDays(i));
+            dayInfos.add(dayInfo);
+            hillulotKeys.addAll(HillulotReader.keysFor(dayInfo.getJewishCalendar()));
+        }
+        loadHillulot(hillulotKeys);// the whole week in one pass over the file
+
         List<WeeklyHillulotAdapter.Day> days = new ArrayList<>();
         Locale locale = mContext.getResources().getConfiguration().getLocales().get(0);
         for (int i = 0; i < 7; i++) {
             LocalDate day = firstDay.plusDays(i);
-            sJewishDateInfo.setLocalDate(day);// getHillulotList() reads the shared date
-            List<LimudListEntry> hillulot = getHillulotList();
+            JewishDateInfo dayInfo = dayInfos.get(i);
+            List<LimudListEntry> hillulot = HillulotReader.forDay(mHillulotDays, HillulotReader.keysFor(dayInfo.getJewishCalendar()));
             if (!hillulot.isEmpty()) {
                 String label = day.getDayOfWeek().getDisplayName(TextStyle.SHORT, locale) + " " + day.getDayOfMonth()
-                        + "\n" + sJewishDateInfo.getJewishCalendar().toShortString();
-                days.add(new WeeklyHillulotAdapter.Day(label, day.equals(LocalDate.now()), sJewishDateInfo.getCopy(), hillulot));
+                        + "\n" + dayInfo.getJewishCalendar().toShortString();
+                days.add(new WeeklyHillulotAdapter.Day(label, day.equals(LocalDate.now()), dayInfo, hillulot));
             }
         }
-        sJewishDateInfo.setLocalDate(sCurrentDateShown);// reset
+        sJewishDateInfo.setLocalDate(sCurrentDateShown);
         binding.weeklyLimud.weeklyHillulotRV.setAdapter(new WeeklyHillulotAdapter(mContext, days));
     }
 
@@ -408,57 +427,22 @@ public class LimudFragment extends Fragment {
         return limudim;
     }
 
-    private List<LimudListEntry> getHillulotList() {
-        List<LimudListEntry> hillulot = new ArrayList<>();
-
-        // Read JSON file from the 'raw' directory
-        String jsonFileString = readJSONFromRawResource(mContext, Utils.isLocaleHebrew(mContext) ? R.raw.he : R.raw.en);
-
-        if (jsonFileString != null) {
-            try {
-                JSONObject jsonObject = new JSONObject(jsonFileString);
-
-                int month = sJewishDateInfo.getJewishCalendar().getJewishMonth();
-                int day = sJewishDateInfo.getJewishCalendar().getJewishDayOfMonth();
-                String monthString;// e.g. 1225 == 25th of Adar
-                String dayString;
-                if (month <= 9) {
-                    monthString = "0" + month;
-                } else {
-                    monthString = String.valueOf(month);// 10, 11, 12, 13 do not need a 0
-                }
-                if (day <= 9) {
-                    dayString = "0" + day;
-                } else {
-                    dayString = String.valueOf(day);// 10 and up do not need a 0
-                }
-                JSONArray currentHillulot = new JSONArray(jsonObject.getString(monthString + dayString));
-                for (int i = 0; i < currentHillulot.length(); i++) {
-                    String name = (String) currentHillulot.getJSONObject(i).get("name");
-                    String desc = (String) currentHillulot.getJSONObject(i).get("desc");
-                    String src = (String) currentHillulot.getJSONObject(i).get("src");
-                    hillulot.add(new LimudListEntry(name, desc, src));
-                }
-                if (!sJewishDateInfo.getJewishCalendar().isJewishLeapYear()) {
-                    if (month == JewishDate.ADAR) { // if it's Adar I, add the other adar's hillulot
-                        currentHillulot = new JSONArray(jsonObject.getString(JewishDate.ADAR_II + dayString));
-                        for (int i = 0; i < currentHillulot.length(); i++) {
-                            String name = (String) currentHillulot.getJSONObject(i).get("name");
-                            String desc = (String) currentHillulot.getJSONObject(i).get("desc");
-                            String src = (String) currentHillulot.getJSONObject(i).get("src");
-                            if (hillulot.stream().noneMatch(entry -> entry.getLimudTitle().equals(name))) {// don't add duplicates
-                                hillulot.add(new LimudListEntry(name, desc, src));
-                            }
-                        }
-                    }
-                }
-            } catch (JSONException e) {
-                e.printStackTrace();
-            }
-        } else {
-            Log.e("LimudFragment", "Failed to read hillulot JSON file");
+    /**
+     * Parses these days of the current language's hillulot file into {@link #mHillulotDays}, unless they are already there.
+     */
+    private void loadHillulot(Set<String> keys) {
+        int file = Utils.isLocaleHebrew(mContext) ? R.raw.he : R.raw.en;
+        if (file == mHillulotFile && mHillulotDays.keySet().equals(keys)) {
+            return;
         }
-        return hillulot;
+        mHillulotDays.clear();
+        mHillulotFile = 0;
+        try (Reader reader = new InputStreamReader(mContext.getResources().openRawResource(file), StandardCharsets.UTF_8)) {
+            mHillulotDays.putAll(HillulotReader.readDays(reader, keys));
+            mHillulotFile = file;
+        } catch (IOException | IllegalStateException e) {
+            Log.e("LimudFragment", "Failed to read hillulot JSON file", e);
+        }
     }
 
     private void setupButtons() {
@@ -574,21 +558,8 @@ public class LimudFragment extends Fragment {
     public void onDestroyView() {
         super.onDestroyView();
         binding = null;
+        mHillulotDays.clear();
+        mHillulotFile = 0;
     }
 
-    /** @noinspection ResultOfMethodCallIgnored*/
-    private String readJSONFromRawResource(Context context, int rawResourceId) {
-        String jsonString = null;
-        try {
-            InputStream inputStream = context.getResources().openRawResource(rawResourceId);
-            int size = inputStream.available();
-            byte[] buffer = new byte[size];
-            inputStream.read(buffer);
-            inputStream.close();
-            jsonString = new String(buffer, StandardCharsets.UTF_8);
-        } catch (IOException ex) {
-            ex.printStackTrace();
-        }
-        return jsonString;
-    }
 }

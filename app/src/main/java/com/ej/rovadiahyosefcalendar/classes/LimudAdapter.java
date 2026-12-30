@@ -27,7 +27,6 @@ public class LimudAdapter extends RecyclerView.Adapter<LimudAdapter.ZmanViewHold
 
     private final List<LimudListEntry> limudim;
     private final Context context;
-    private MaterialAlertDialogBuilder dialogBuilder;
     private final JewishDateInfo mJewishDateInfo;
     private View.OnClickListener onSeeMoreClickListener = null;
     private static final String[] masechtosBavliSefariaTransliterated = { "Berakhot", "Shabbat", "Eruvin", "Pesachim", "Shekalim",
@@ -44,20 +43,12 @@ public class LimudAdapter extends RecyclerView.Adapter<LimudAdapter.ZmanViewHold
     public LimudAdapter(Context context, List<LimudListEntry> limudim, JewishDateInfo jewishDateInfo) {
         this.limudim = limudim;
         this.context = context;
-        dialogBuilder = new MaterialAlertDialogBuilder(context);
         mJewishDateInfo = jewishDateInfo;
-        dialogBuilder.setNegativeButton(context.getString(R.string.dismiss), (dialog, which) -> dialog.dismiss());
-        dialogBuilder.create();
     }
 
     public LimudAdapter(Context context, List<LimudListEntry> limudim, JewishDateInfo jewishDateInfo, View.OnClickListener onSeeMoreClickListener) {
-        this.limudim = limudim;
-        this.context = context;
+        this(context, limudim, jewishDateInfo);
         this.onSeeMoreClickListener = onSeeMoreClickListener;
-        dialogBuilder = new MaterialAlertDialogBuilder(context);
-        mJewishDateInfo = jewishDateInfo;
-        dialogBuilder.setNegativeButton(context.getString(R.string.dismiss), (dialog, which) -> dialog.dismiss());
-        dialogBuilder.create();
     }
 
     @NotNull
@@ -96,7 +87,7 @@ public class LimudAdapter extends RecyclerView.Adapter<LimudAdapter.ZmanViewHold
                     onSeeMoreClickListener.onClick(holder.itemView);
                     return;
                 }
-                dialogBuilder = new MaterialAlertDialogBuilder(context);
+                MaterialAlertDialogBuilder dialogBuilder = new MaterialAlertDialogBuilder(context);
                 if (limudim.get(position).getLimudTitle().contains(context.getString(R.string.daf_yomi))) {
                     Daf dafYomi = YomiCalculator.getDafYomiBavli(mJewishDateInfo.getJewishCalendar());
                     dafYomi.setMasechtaTransliterated(masechtosBavliSefariaTransliterated);
