@@ -27,6 +27,8 @@ class TerrainTilesTest {
     @get:Rule val folder = TemporaryFolder()
     private lateinit var dir: File
 
+    @org.junit.After fun finishDiskWork() { TileMaintenance.awaitIdle() }
+
     @Before fun makeDir() { dir = folder.newFolder("netz-tiles-test") }
 
     private val k = Triple(12, 2449, 1666)
@@ -60,7 +62,22 @@ class TerrainTilesTest {
         assertEquals(listOf("$server/v1/terrain-tiles/12/2449/1666.png"), latest.asked)
     }
 
-    /** A tile read once is kept decoded in memory for the app: the next render (another TerrainTiles) neither reads nor decodes it again. */
+    @Test
+    fun releasingDecodedTilesPreservesActiveAndOfflineData() {
+        var decodes = 0
+        val counting = TerrainTiles.TileDecoder { bytes, pre -> decodes++; ImageIoTileDecoder.decode(bytes, pre) }
+        val online = FakeTransport { ok(512.0) }
+        val live = using(online) { tiles(decoder = counting).heights(k.first, k.second, k.third) }
+        TerrainTiles.releaseDecodedTiles()
+        TerrainTiles.releaseDecodedTiles()
+        assertEquals(512.0, metres(live), 0.0)
+        val offline = FakeTransport { throw HostUnreachableException("offline") }
+        val restored = using(offline) { tiles(decoder = counting).heights(k.first, k.second, k.third) }
+        assertEquals(512.0, metres(restored), 0.0)
+        assertEquals(2, decodes)
+        assertTrue(offline.asked.isEmpty())
+    }
+
     @Test
     fun decodedTilesAreKeptInMemory() {
         var decodes = 0
@@ -144,6 +161,7 @@ class TerrainTilesTest {
             f.writeBytes(terrariumPng(1.0))
         }
         using(FakeTransport { ok(2.0) }) { tiles().heights(k.first, k.second, k.third) }
+        TileMaintenance.awaitIdle()
         assertFalse(old.exists())
         assertFalse(latest.exists())
     }

@@ -123,7 +123,7 @@ public class ZmanimDetailedWidget extends AppWidgetProvider {
             row.setTextViewText(R.id.detailed_zman_title, zman.getTitle()
                     .replace(zmanimNames.getHalachaBerurahString(), zmanimNames.getAbbreviatedHalachaBerurahString())
                     .replace(zmanimNames.getYalkutYosefString(), zmanimNames.getAbbreviatedYalkutYosefString()));
-            row.setTextViewText(R.id.detailed_zman_time, Utils.formatZmanTime(context, zman));
+            row.setTextViewText(R.id.detailed_zman_time, Utils.formatZmanTime(context, zman, mROZmanimCalendar.getGeoLocation().getZoneId()));
             views.addView(R.id.detailed_zmanim_list, row);
         }
 

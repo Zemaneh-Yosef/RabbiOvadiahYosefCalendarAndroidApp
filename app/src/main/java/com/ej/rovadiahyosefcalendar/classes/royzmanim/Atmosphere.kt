@@ -87,6 +87,7 @@ class PathAir(val path: List<PathProfile>, override val key: String? = null, val
         private const val RECENT_MEDIA = 6
         private val recent = ROYSPACalculator.lru<Medium, Unit>(RECENT_MEDIA)
         internal fun touch(m: Medium) = synchronized(recent) { recent[m] = Unit }
+        internal fun releaseRecent() = synchronized(recent) { recent.clear() }
     }
 }
 

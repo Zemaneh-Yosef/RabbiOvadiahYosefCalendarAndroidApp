@@ -39,6 +39,9 @@ import kotlin.math.roundToLong
  * NetzCountdown.clock / skyTime (Android's countdown has no such functions), NetzScene.riseMarker (Android draws no rise marker).
  */
 class NetzTest {
+    // The plain JVM has no Bitmap implementation. Inspect the render before Android takes ownership.
+    private val Panorama.pixels get() = checkNotNull(pendingPixels)
+
     private val fixture = Fixtures.json("netz.json")
 
     @Test

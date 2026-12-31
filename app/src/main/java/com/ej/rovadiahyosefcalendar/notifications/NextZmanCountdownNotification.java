@@ -5,14 +5,15 @@ import static android.Manifest.permission.ACCESS_FINE_LOCATION;
 import static android.content.pm.PackageManager.PERMISSION_GRANTED;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.SHARED_PREF;
 
-import android.app.ForegroundServiceStartNotAllowedException;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
@@ -23,83 +24,110 @@ import android.os.Looper;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.ServiceCompat;
+import androidx.core.content.ContextCompat;
 import androidx.preference.PreferenceManager;
 
 import com.ej.rovadiahyosefcalendar.R;
 import com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity;
+import com.ej.rovadiahyosefcalendar.classes.ElevationSetting;
 import com.ej.rovadiahyosefcalendar.classes.JewishDateInfo;
 import com.ej.rovadiahyosefcalendar.classes.LocationResolver;
 import com.ej.rovadiahyosefcalendar.classes.ROZmanimCalendar;
 import com.ej.rovadiahyosefcalendar.classes.Utils;
 import com.ej.rovadiahyosefcalendar.classes.ZmanListEntry;
 import com.ej.rovadiahyosefcalendar.classes.ZmanimFactory;
+import com.ej.rovadiahyosefcalendar.classes.royzmanim.RefractionRepository;
 import com.kosherjava.zmanim.util.GeoLocation;
 
 import java.time.LocalDate;
-import java.util.Date;
-import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import kotlin.Unit;
+import kotlin.jvm.functions.Function2;
 
 public class NextZmanCountdownNotification extends Service {
 
     private static final String CHANNEL_ID = "next_zman_countdown_channel";
     private static final int NOTIFICATION_ID = 1000;
-    private static final long COUNTDOWN_INTERVAL = 1000; // 1 second
-    private Handler handler;
-    private Runnable countdownRunnable;
-    private long remainingTime;
-    private long timeTillNextZman;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final Runnable refresh = this::calculate;
+    private final Runnable tick = this::updateProgress;
+    private final AtomicInteger generation = new AtomicInteger();
+    private SharedPreferences shared, settings;
+    private boolean foreground, stopped;
+    private GeoLocation location;
+    private PendingIntent openCalendar;
+    private NotificationCompat.Builder notification;
+    private long target, duration;
+    private int locationRequest;
 
-    private SharedPreferences mSharedPreferences;
-    private SharedPreferences mSettingsPreferences;
-    private LocationResolver mLocationResolver;
-    private JewishDateInfo mJewishDateInfo;
-    private ROZmanimCalendar mROZmanimCalendar;
-
-    private boolean shouldShowNotification = true;
-    private boolean mForegroundStarted;
-    private ZmanListEntry nextZman;
-    private SharedPreferences.OnSharedPreferenceChangeListener settingsPrefListener;
-    private SharedPreferences.OnSharedPreferenceChangeListener sharedPrefListener;
-
-    @Override
-    public void onCreate() {
-        super.onCreate();
-        createNotificationChannel();// Always make the channel first!
-        mForegroundStarted = updateNotificationWithSkeleton();
-        handler = new Handler(Looper.getMainLooper());
-        mSharedPreferences = getSharedPreferences(SHARED_PREF, MODE_PRIVATE);
-        sharedPrefListener = (prefs, key) -> {
-            if (key != null && (key.equals("isZmanimInHebrew") || key.equals("isZmanimEnglishTranslated"))) {
-                nextZman = ZmanimFactory.getNextUpcomingZman(
-                        LocalDate.now(mROZmanimCalendar.getGeoLocation().getZoneId()),
-                        mROZmanimCalendar,
-                        mJewishDateInfo,
-                        mSettingsPreferences,
-                        mSharedPreferences);
-            }
-        };
-        mSharedPreferences.registerOnSharedPreferenceChangeListener(sharedPrefListener);
-        mSettingsPreferences = PreferenceManager.getDefaultSharedPreferences(this);
-        settingsPrefListener = (prefs, key) -> {
-            if (key != null && key.equals("showNextZmanNotification")) {
-                shouldShowNotification = prefs.getBoolean(key, false);
-                if (shouldShowNotification && countdownRunnable != null) {
-                    handler.removeCallbacks(countdownRunnable);
-                    handler.post(countdownRunnable);
-                }
-            }
-        };
-        mSettingsPreferences.registerOnSharedPreferenceChangeListener(settingsPrefListener);
-        mLocationResolver = new LocationResolver(this, null);
-        mROZmanimCalendar = getROZmanimCalendar(this);
-        String candles = mSettingsPreferences.getString("CandleLightingOffset", "20");
-        mROZmanimCalendar.setCandleLightingOffset(Utils.parseDoubleOrDefault(candles, 20));
-        String shabbat = mSettingsPreferences.getString("EndOfShabbatOffset", mSharedPreferences.getBoolean("inIsrael", false) ? "30" : "40");
-        mROZmanimCalendar.setAteretTorahSunsetOffset(Utils.parseDoubleOrDefault(shabbat, mSharedPreferences.getBoolean("inIsrael", false) ? 30 : 40));
-        if (mSharedPreferences.getBoolean("inIsrael", false) && shabbat.equals("40")) {
-            mROZmanimCalendar.setAteretTorahSunsetOffset(30);
+    private final SharedPreferences.OnSharedPreferenceChangeListener settingsListener = (prefs, key) -> {
+        if (!enabled()) dismissNotification();
+        else if (key == null || ElevationSetting.KEY.equals(key)) selectLocation(false);
+        else requestRefresh();
+    };
+    private final SharedPreferences.OnSharedPreferenceChangeListener placeListener = (prefs, key) -> {
+        if (changesPlace(key)) {
+            selectLocation(false);
+        } else if (key.equals("inIsrael") || key.startsWith("isZmanim")) {
+            requestRefresh();
         }
-        mJewishDateInfo = new JewishDateInfo(mSharedPreferences.getBoolean("inIsrael", false));
+    };
+    private final Function2<Double, Double, Unit> dataListener = (lat, lon) -> {
+        handler.post(() -> {
+            if (!stopped && location != null && Math.abs(lat - location.getLatitude()) < 1e-5
+                    && Math.abs(lon - location.getLongitude()) < 1e-5) requestRefresh();
+        });
+        return Unit.INSTANCE;
+    };
+    private final BroadcastReceiver changes = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
+                if (target <= System.currentTimeMillis()) requestRefresh();
+                else updateProgress();
+            } else if (Intent.ACTION_TIMEZONE_CHANGED.equals(intent.getAction())) {
+                selectLocation(false);
+            } else {
+                requestRefresh();
+            }
+        }
+    };
+
+    @Override public void onCreate() {
+        super.onCreate();
+        createNotificationChannel();
+        foreground = updateNotificationWithSkeleton();
+        shared = getSharedPreferences(SHARED_PREF, MODE_PRIVATE);
+        settings = PreferenceManager.getDefaultSharedPreferences(this);
+        openCalendar = PendingIntent.getActivity(this, 0, new Intent(this, MainFragmentManagerActivity.class),
+                PendingIntent.FLAG_IMMUTABLE);
+        shared.registerOnSharedPreferenceChangeListener(placeListener);
+        settings.registerOnSharedPreferenceChangeListener(settingsListener);
+        RefractionRepository.addListener(dataListener);
+        IntentFilter filter = new IntentFilter(Intent.ACTION_TIME_CHANGED);
+        filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+        filter.addAction(Intent.ACTION_SCREEN_ON);
+        filter.addAction(Intent.ACTION_LOCALE_CHANGED);
+        ContextCompat.registerReceiver(this, changes, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+    }
+
+    /**
+     * Whether a change of this preference (null: all were cleared) can change the stored place. "name" is written after "Lat" and
+     * "Long", once the geocoder answers, and the place's elevation is stored under it.
+     */
+    static boolean changesPlace(String key) {
+        return key == null || key.equals("Lat") || key.equals("Long") || key.equals("name")
+                || key.equals("Zipcode") || key.equals("oldLat") || key.equals("oldLong") || key.equals("oldLocationName")
+                || key.startsWith("useLocation") || (key.startsWith("location") && !key.equals("locationNameFN"))
+                || key.startsWith("advanced") || key.startsWith("savedZipcodeTimezone")
+                || key.equals("useAdvanced") || key.equals("useZipcode") || key.startsWith("elevation");
+    }
+
+    private boolean enabled() {
+        return settings.getBoolean("showNextZmanNotification", false);
     }
 
     private boolean updateNotificationWithSkeleton() {
@@ -111,19 +139,11 @@ public class NextZmanCountdownNotification extends Service {
                 .setOnlyAlertOnce(true)
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
                 .setWhen(System.currentTimeMillis())
-                .setContentText(String.format(Locale.getDefault(),"%02dh:%02dm:%02ds", 0, 0, 0))
                 .setProgress(100, 0, false)
                 .setOngoing(true);
 
         Notification notification = builder.build();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            try {
-                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
-            } catch (Exception exception) {
-                exception.printStackTrace();
-                return false;
-            }
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
                 ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
             } catch (Exception exception) {
@@ -136,142 +156,127 @@ public class NextZmanCountdownNotification extends Service {
         return true;
     }
 
-    private ROZmanimCalendar getROZmanimCalendar(Context context) {
-        if (ActivityCompat.checkSelfPermission(context, ACCESS_FINE_LOCATION) == PERMISSION_GRANTED ||
-                ActivityCompat.checkSelfPermission(context, ACCESS_COARSE_LOCATION) == PERMISSION_GRANTED) {
-            mLocationResolver.getRealtimeNotificationData(location -> {
-                if (location != null) {
-                    mLocationResolver.getFullLocationName(location.getLatitude(), location.getLongitude(), true, locationName ->
-                            mLocationResolver.resolveElevation(() -> handler.post(() -> {
-                        mROZmanimCalendar = new ROZmanimCalendar(new GeoLocation(
-                                locationName,
-                                location.getLatitude(),
-                                location.getLongitude(),
-                                mLocationResolver.getElevation(),
-                                mLocationResolver.getZoneID()));
-                        String candles = mSettingsPreferences.getString("CandleLightingOffset", "20");
-                        mROZmanimCalendar.setCandleLightingOffset(Utils.parseDoubleOrDefault(candles, 20));
-                        String shabbat = mSettingsPreferences.getString("EndOfShabbatOffset", mSharedPreferences.getBoolean("inIsrael", false) ? "30" : "40");
-                        mROZmanimCalendar.setAteretTorahSunsetOffset(Utils.parseDoubleOrDefault(shabbat, mSharedPreferences.getBoolean("inIsrael", false) ? 30 : 40));
-                        if (mSharedPreferences.getBoolean("inIsrael", false) && shabbat.equals("40")) {
-                            mROZmanimCalendar.setAteretTorahSunsetOffset(30);
-                        }
-                        mJewishDateInfo = new JewishDateInfo(mSharedPreferences.getBoolean("inIsrael", false));
-                        nextZman = null;
-                        remainingTime = 0;
-                        // startCountdown will already be called, just make it re-get the correct time
-                    })));
-                }
+    private void selectLocation(boolean requestFix) {
+        if (stopped) return;
+        int request = ++locationRequest;
+        LocationResolver resolver = new LocationResolver(this, null);
+        location = resolver.getRealtimeNotificationData(null, true);
+        requestRefresh();
+        if (requestFix && (ActivityCompat.checkSelfPermission(this, ACCESS_FINE_LOCATION) == PERMISSION_GRANTED ||
+                ActivityCompat.checkSelfPermission(this, ACCESS_COARSE_LOCATION) == PERMISSION_GRANTED)) {
+            resolver.getRealtimeNotificationData(fix -> {
+                if (fix == null) return;
+                resolver.getFullLocationName(fix.getLatitude(), fix.getLongitude(), true, name ->
+                        resolver.resolveElevation(() -> handler.post(() -> {
+                            if (stopped || request != locationRequest) return;
+                            location = new GeoLocation(name, fix.getLatitude(), fix.getLongitude(),
+                                    resolver.getElevation(), resolver.getZoneID());
+                            requestRefresh();
+                        })));
             }, false);
-            // no need to worry about returning null here because the above code will reset everything
         }
-        return new ROZmanimCalendar(mLocationResolver.getRealtimeNotificationData(null, true));
     }
 
-    @Override
-    public int onStartCommand(Intent intent, int flags, int startId) {
-        super.onStartCommand(intent,flags,startId);
-        if (!mForegroundStarted) {
-            stopSelf();
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (stopped && enabled()) foreground = updateNotificationWithSkeleton();
+        if (!foreground || !enabled()) {
+            dismissNotification();
             return START_NOT_STICKY;
         }
-        startCountdown();
+        stopped = false;
+        selectLocation(true);
         return START_STICKY;
     }
 
-    @Override
-    public IBinder onBind(Intent intent) {
-        return null;
+    @Override public IBinder onBind(Intent intent) { return null; }
+
+    // Merge bursts of preference and weather callbacks, keeping only the most recent calculation.
+    private void requestRefresh() {
+        if (stopped || location == null) return;
+        generation.incrementAndGet();
+        handler.removeCallbacks(refresh);
+        handler.removeCallbacks(tick);
+        handler.postDelayed(refresh, 100);
     }
 
-    private void startCountdown() {
-        if (countdownRunnable == null) {
-            countdownRunnable = new Runnable() {
-                @Override
-                public void run() {
-                    if (shouldShowNotification) {
-                        long currentTime = new Date().getTime();
-                        if (nextZman != null && nextZman.getZman() != null) {
-                            remainingTime = nextZman.getZman().toEpochMilli() - currentTime;
-                        }
-                        if (nextZman == null || nextZman.getZman() == null || remainingTime <= 0) {
-                            // If countdown is finished, get the next zman
-                            nextZman = ZmanimFactory.getNextUpcomingZman(
-                                    LocalDate.now(mROZmanimCalendar.getGeoLocation().getZoneId()),
-                                    mROZmanimCalendar,
-                                    mJewishDateInfo,
-                                    mSettingsPreferences,
-                                    mSharedPreferences
-                            );
-                            if (nextZman == null || nextZman.getZman() == null) {// nothing left to count down to, try again next second
-                                handler.postDelayed(this, COUNTDOWN_INTERVAL);
-                                return;
-                            }
-                            timeTillNextZman = nextZman.getZman().toEpochMilli() - currentTime;
-                            remainingTime = timeTillNextZman;
-                        }
-                        updateNotification(nextZman);
-
-                        // Schedule the next update
-                        handler.postDelayed(this, COUNTDOWN_INTERVAL);
-                    } else {
-                        dismissNotification();
-                    }
-                }
-            };
-
-            handler.post(countdownRunnable);
-        }
+    private void calculate() {
+        final int request = generation.get();
+        GeoLocation place = location;
+        worker.execute(() -> {
+            if (request != generation.get()) return;
+            ZmanListEntry entry = null;
+            try {
+                boolean israel = shared.getBoolean("inIsrael", false);
+                ROZmanimCalendar calendar = new ROZmanimCalendar(place);
+                calendar.setCandleLightingOffset(Utils.parseDoubleOrDefault(settings.getString("CandleLightingOffset", "20"), 20));
+                String offset = settings.getString("EndOfShabbatOffset", israel ? "30" : "40");
+                calendar.setAteretTorahSunsetOffset(israel && "40".equals(offset) ? 30 :
+                        Utils.parseDoubleOrDefault(offset, israel ? 30 : 40));
+                entry = ZmanimFactory.getNextUpcomingZman(LocalDate.now(place.getZoneId()), calendar,
+                        new JewishDateInfo(israel), settings, shared);
+            } catch (RuntimeException e) {
+                android.util.Log.w("NextZman", "Could not calculate the next zeman", e);
+            }
+            ZmanListEntry next = entry;
+            handler.post(() -> {
+                if (!stopped && request == generation.get()) show(next, place);
+            });
+        });
     }
 
-
-    private void updateNotification(ZmanListEntry zman) {
-        long seconds = (remainingTime / 1000) % 60;
-        long minutes = (remainingTime / (1000 * 60)) % 60;
-        long hours = (remainingTime / (1000 * 60 * 60)) % 24;
-
-        String text;
-        if (mSharedPreferences.getBoolean("isZmanimInHebrew", false)) {
-            text = String.format("%s : %s", Utils.formatZmanTime(this, zman), zman.getTitle());
-        } else {
-            text = zman.getTitle() + " is at " + Utils.formatZmanTime(this, zman);
+    private void show(ZmanListEntry entry, GeoLocation place) {
+        long now = System.currentTimeMillis();
+        if (entry != null && entry.getZman() != null && entry.getZman().toEpochMilli() <= now) {
+            // The target passed while computing it. Ask for its successor without a one-minute gap.
+            requestRefresh();
+            return;
         }
-
-        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.baseline_av_timer_24)
-                .setContentTitle(text)
-                .setSubText(mROZmanimCalendar.getGeoLocation().getLocationName())
-                .setSilent(true)
-                .setOnlyAlertOnce(true)
-                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-                .setWhen(System.currentTimeMillis())
-                .setContentText(String.format(Locale.getDefault(),"%02dh:%02dm:%02ds", hours, minutes, seconds))
-                .setProgress((int) timeTillNextZman, (int) remainingTime, false)
-                .setOngoing(true);
-
-        Intent notificationIntent = new Intent(this, MainFragmentManagerActivity.class);
-        PendingIntent pendingIntent = PendingIntent.getActivity(this, 0, notificationIntent, PendingIntent.FLAG_IMMUTABLE);
-        builder.setContentIntent(pendingIntent);
-
-        Notification notification = builder.build();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            try {
-                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
-            } catch (SecurityException | ForegroundServiceStartNotAllowedException exception) {
-                exception.printStackTrace();
-            }
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            try {
-                ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
-            } catch (SecurityException exception) {
-                exception.printStackTrace();
-            }
-        } else {
-            startForeground(NOTIFICATION_ID, notification);
+        if (entry == null || entry.getZman() == null) {
+            target = 0;
+            notification = null;
+            post(new NotificationCompat.Builder(this, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.baseline_av_timer_24).setContentTitle(getString(R.string.updating))
+                    .setContentIntent(openCalendar).setSilent(true).setOngoing(true).build());
+            handler.removeCallbacks(refresh);
+            handler.postDelayed(refresh, CountdownTiming.INTERVAL);
+            return;
         }
+        long time = entry.getZman().toEpochMilli();
+        if (time != target || time - now > duration) duration = time - now;
+        target = time;
+        String formatted = Utils.formatZmanTime(this, entry, place.getZoneId());
+        String title = shared.getBoolean("isZmanimInHebrew", false)
+                ? formatted + " : " + entry.getTitle() : entry.getTitle() + " is at " + formatted;
+        notification = new NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.baseline_av_timer_24).setContentTitle(title)
+                .setSubText(place.getLocationName()).setContentIntent(openCalendar)
+                .setSilent(true).setOnlyAlertOnce(true).setOngoing(true)
+                .setWhen(target).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true);
+        updateProgress();
+    }
+
+    // System UI ticks the seconds. Only refresh the progress bar once a minute or at rollover.
+    private void updateProgress() {
+        handler.removeCallbacks(tick);
+        if (stopped) return;
+        long left = target - System.currentTimeMillis();
+        if (left <= 0 || notification == null) {
+            requestRefresh();
+            return;
+        }
+        post(notification.setProgress(1000, CountdownTiming.progress(left, duration), false).build());
+        handler.postDelayed(tick, CountdownTiming.delay(left));
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private void post(Notification value) {
+        getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, value);
     }
 
     private void dismissNotification() {
+        stopped = true;
+        generation.incrementAndGet();
+        handler.removeCallbacksAndMessages(null);
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
         stopSelf();
     }
@@ -284,15 +289,16 @@ public class NextZmanCountdownNotification extends Service {
         getSystemService(NotificationManager.class).createNotificationChannel(channel);
     }
 
-    @Override
-    public void onDestroy() {
-        super.onDestroy();
-        mSharedPreferences.unregisterOnSharedPreferenceChangeListener(sharedPrefListener);
-        mSettingsPreferences.unregisterOnSharedPreferenceChangeListener(settingsPrefListener);
-        if (countdownRunnable != null) {
-            handler.removeCallbacks(countdownRunnable);
-        }
+    @Override public void onDestroy() {
+        stopped = true;
+        generation.incrementAndGet();
+        shared.unregisterOnSharedPreferenceChangeListener(placeListener);
+        settings.unregisterOnSharedPreferenceChangeListener(settingsListener);
+        RefractionRepository.removeListener(dataListener);
+        unregisterReceiver(changes);
+        handler.removeCallbacksAndMessages(null);
+        worker.shutdownNow();
         stopForeground(STOP_FOREGROUND_REMOVE);
+        super.onDestroy();
     }
 }
-

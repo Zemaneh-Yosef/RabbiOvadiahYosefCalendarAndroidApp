@@ -80,6 +80,7 @@ import com.kosherjava.zmanim.util.GeoLocation;
 
 import java.time.Instant;
 import com.ej.rovadiahyosefcalendar.classes.LocationResolver;
+import com.ej.rovadiahyosefcalendar.classes.ZmanListEntry;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -451,23 +452,26 @@ public class MainFragmentManagerActivity extends AppCompatActivity {
             }
         }
         ExceptionHandler.isAppFocused = true;
-        stopService(new Intent(this, NextZmanCountdownNotification.class));
-        if (sSettingsPreferences.getBoolean("showNextZmanNotification", false)) {
+        Intent countdown = new Intent(this, NextZmanCountdownNotification.class);
+        if (!sSettingsPreferences.getBoolean("showNextZmanNotification", false)) {
+            stopService(countdown);
+        } else {
             boolean hasForegroundServiceLocation = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||// the permission only exists on android 14 and up
                     ContextCompat.checkSelfPermission(this, FOREGROUND_SERVICE_LOCATION) == PERMISSION_GRANTED;
             if ((ContextCompat.checkSelfPermission(this, ACCESS_FINE_LOCATION) != PERMISSION_GRANTED &&
                     ContextCompat.checkSelfPermission(this, ACCESS_COARSE_LOCATION) != PERMISSION_GRANTED) ||
                     !hasForegroundServiceLocation) {
+                stopService(countdown);
                 Toast.makeText(this, R.string.no_location_permission_for_next_zman_notification, Toast.LENGTH_SHORT).show();
             } else {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     try {
-                        startForegroundService(new Intent(this, NextZmanCountdownNotification.class));
+                        startForegroundService(countdown);
                     } catch (Exception exception) {
                         exception.printStackTrace();
                     }
                 } else {
-                    startForegroundService(new Intent(this, NextZmanCountdownNotification.class));
+                    startForegroundService(countdown);
                 }
             }
         }
@@ -616,11 +620,16 @@ public class MainFragmentManagerActivity extends AppCompatActivity {
     }
 
     public static void refreshSidebar() {
+        refreshSidebar(null);
+    }
+
+    /** @param entries the entries of the date shown if they were just calculated (see {@link DailyEntriesBuilder#build}), else null */
+    public static void refreshSidebar(@Nullable List<ZmanListEntry> entries) {
         if (sSidebar == null || (sLatitude == 0 && sLongitude == 0)) {// no sidebar, or the location is not known yet
             return;
         }
         sSidebar.setLocationName(sCurrentLocationName);
-        sSidebar.refresh(DailyEntriesBuilder.infoOnly(DailyEntriesBuilder.build(sSidebar.getContext(), false)));
+        sSidebar.refresh(DailyEntriesBuilder.infoOnly(entries != null ? entries : DailyEntriesBuilder.build(sSidebar.getContext(), false)));
         sSidebar.applyThemeColors();
     }
 

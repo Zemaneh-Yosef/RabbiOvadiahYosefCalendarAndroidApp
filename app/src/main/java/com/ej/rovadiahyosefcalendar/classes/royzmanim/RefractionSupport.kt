@@ -78,6 +78,16 @@ object RefractionSupport {
     private var lastSeq = 0L
     private val calculatorSeq = HashMap<String, Long>()
 
+    /** Drop cache ownership only. Existing calendars, pending traces and the persisted sunrise store stay valid. */
+    internal fun releaseUnusedMemory() {
+        synchronized(calculators) {
+            calculators.clear()
+            calculatorSeq.clear()
+        }
+        PathAir.releaseRecent()
+        RefractionRepository.releaseRecentData()
+    }
+
     /** One calculator per data and latitude, shared by every calendar for the place (as the website's calculatorFor). */
     @JvmStatic
     fun calculatorFor(data: RefractionData?, geo: GeoLocation): ROYSPACalculator = calculatorFor(data, geo, "") { data?.provider }

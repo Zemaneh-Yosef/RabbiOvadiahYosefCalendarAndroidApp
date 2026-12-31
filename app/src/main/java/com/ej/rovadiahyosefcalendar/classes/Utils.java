@@ -37,6 +37,8 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import com.zemanehyosef.time.ZmanTime;
+
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -112,10 +114,7 @@ public class Utils {
     }
 
     public static String dateFormatPattern(Context context, boolean showSeconds) {
-        return (Utils.isLocaleHebrew(context) ? "H" : "h")
-            + ":mm"
-            + (showSeconds ? ":ss" : "")
-            + (Utils.isLocaleHebrew(context) ? "" : " a");
+        return ZmanTime.pattern(isLocaleHebrew(context), showSeconds);
     }
 
     public static String formatZmanTime(Context context, ZmanListEntry zmanListEntry) {
@@ -133,32 +132,19 @@ public class Utils {
      * @return the formatted time as a string
      */
     public static String formatZmanTime(Context context, Instant zman, SecondTreatment secondTreatment) {
+        return formatZmanTime(context, zman, secondTreatment, new LocationResolver(context, null).getZoneID());
+    }
+
+    public static String formatZmanTime(Context context, ZmanListEntry entry, ZoneId timezone) {
+        return formatZmanTime(context, entry.getZman(), entry.getSecondTreatment(), timezone);
+    }
+
+    public static String formatZmanTime(Context context, Instant zman, SecondTreatment secondTreatment, ZoneId timezone) {
         boolean showSeconds = PreferenceManager.getDefaultSharedPreferences(context).getBoolean("ShowSeconds", false);
-        ZoneId timezone = new LocationResolver(context, null).getZoneID();
-        Locale contextLocale = context
-                .getResources()
-                .getConfiguration()
-                .getLocales()
-                .get(0);
-        DateTimeFormatter noSecondDateFormat = DateTimeFormatter.ofPattern(dateFormatPattern(context,false))
-                .withLocale(contextLocale)
-                .withZone(timezone);
-        DateTimeFormatter yesSecondDateFormat = DateTimeFormatter.ofPattern(dateFormatPattern(context,true))
-                .withLocale(contextLocale)
-                .withZone(timezone);
-
-        String zmanTime;
-        if (secondTreatment == SecondTreatment.ALWAYS_DISPLAY || showSeconds) {
-            zmanTime = yesSecondDateFormat.format(zman);
-        } else {
-            Instant zmanInstant = zman;
-            if ((zman.atZone(timezone).getSecond() > 40) || (zman.atZone(timezone).getSecond() > 20 && secondTreatment == SecondTreatment.ROUND_LATER)) {
-                zmanInstant = Utils.addMinuteToZman(zman);
-            }
-
-            zmanTime = noSecondDateFormat.format(zmanInstant);
-        }
-        return zmanTime;
+        Locale locale = context.getResources().getConfiguration().getLocales().get(0);
+        return ZmanTime.forLocale(locale, isLocaleHebrew(context)).format(zman, timezone,
+                showSeconds || secondTreatment == SecondTreatment.ALWAYS_DISPLAY,
+                secondTreatment == SecondTreatment.ROUND_LATER);
     }
 
     /**

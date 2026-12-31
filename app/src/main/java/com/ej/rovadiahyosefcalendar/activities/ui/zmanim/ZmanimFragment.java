@@ -8,7 +8,6 @@ import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivit
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sCurrentLocationName;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sCurrentTimeZoneID;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sElevation;
-import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sHebrewDateFormatter;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sJewishDateInfo;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sLastTimeUserWasInApp;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sLatitude;
@@ -18,13 +17,10 @@ import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivit
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sSettingsPreferences;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sSharedPreferences;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sViewPager;
-import static com.ej.rovadiahyosefcalendar.classes.Utils.calculateInSampleSize;
 import static com.ej.rovadiahyosefcalendar.classes.Utils.getCurrentCalendarDrawableDark;
 import static com.ej.rovadiahyosefcalendar.classes.Utils.getCurrentCalendarDrawableLight;
 import static com.ej.rovadiahyosefcalendar.classes.Utils.inputStreamToString;
-import static com.ej.rovadiahyosefcalendar.classes.ZmanimFactory.addZmanim;
 
-import android.annotation.SuppressLint;
 import android.app.AlarmManager;
 import android.app.DatePickerDialog;
 import android.app.PendingIntent;
@@ -34,10 +30,6 @@ import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
-import android.graphics.drawable.BitmapDrawable;
-import android.graphics.drawable.Drawable;
 import android.location.Location;
 import android.location.LocationManager;
 import android.net.Uri;
@@ -89,7 +81,6 @@ import com.ej.rovadiahyosefcalendar.classes.DummyZmanAdapter;
 import com.ej.rovadiahyosefcalendar.classes.HebrewDayMonthYearPickerDialog;
 import com.ej.rovadiahyosefcalendar.classes.JewishDateInfo;
 import com.ej.rovadiahyosefcalendar.classes.LocationResolver;
-import com.ej.rovadiahyosefcalendar.classes.MakamJCal;
 import com.ej.rovadiahyosefcalendar.classes.ROZmanimCalendar;
 import com.ej.rovadiahyosefcalendar.classes.Utils;
 import com.ej.rovadiahyosefcalendar.classes.ZmanAdapter;
@@ -107,9 +98,7 @@ import com.ej.rovadiahyosefcalendar.notifications.ZmanimNotifications;
 import com.google.android.material.color.MaterialColors;
 import com.google.android.material.datepicker.MaterialDatePicker;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
-import com.kosherjava.zmanim.hebrewcalendar.HebrewDateFormatter;
 import com.kosherjava.zmanim.hebrewcalendar.JewishCalendar;
-import com.kosherjava.zmanim.hebrewcalendar.TefilaRules;
 import com.kosherjava.zmanim.util.GeoLocation;
 
 import org.json.JSONArray;
@@ -122,18 +111,14 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
-import java.time.format.TextStyle;
 import java.time.temporal.ChronoUnit;
-import java.time.temporal.TemporalAdjusters;
 import java.util.Locale;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Calendar;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import kotlin.Unit;
@@ -165,62 +150,16 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                     // day the user went back or forward to lands here too)
                     sROZmanimCalendar.setLocalDate(sCurrentDateShown);
                 }
-                setNextUpcomingZman();
-                // New data mean a new calculator with empty caches, and the first sunrise / sunset of each day is then traced through
-                // the air: calculate on the background thread, not here on the main thread
-                if (sSharedPreferences.getBoolean("weeklyMode", false)) {
-                    ROZmanimCalendar calendar = sROZmanimCalendar;
-                    LocalDate dateShown = sCurrentDateShown;
-                    BACKGROUND_EXECUTOR.execute(() -> {
-                        warmUpWeek(calendar.getCopy(), dateShown);
-                        Handler h = mHandler;
-                        if (h != null) {
-                            h.post(() -> {
-                                if (binding != null && calendar == sROZmanimCalendar && Objects.equals(dateShown, sCurrentDateShown)
-                                        && sSharedPreferences.getBoolean("weeklyMode", false)) {
-                                    updateWeeklyZmanim();// from the warmed caches: quick
-                                }
-                            });
-                        }
-                    });
-                } else {
-                    // This calculation replaces any still running, including the first one when the screen opens (the stored data
-                    // are read in the background, so they can land while it runs). The replaced one leaves revealing the list to
-                    // this one, so this has to hide the loading shimmer too.
-                    showDailyZmanimWhenReady(true, () -> {
-                        if (binding != null && binding.shimmerLayout.getVisibility() == View.VISIBLE) {
-                            binding.shimmerLayout.setVisibility(View.GONE);
-                            setWeeklyViewVisibility(false);
-                        }
-                    });
-                }
+                refreshZmanim(() -> {// the stored data can land while the screen opens: the loading shimmer goes with this list then
+                    if (binding.shimmerLayout.getVisibility() == View.VISIBLE) {
+                        revealZmanim();
+                    }
+                });
+                setNextUpcomingZman();// after the list, on the same background thread
             });
         }
         return Unit.INSTANCE;
     };
-
-    /**
-     * Calculates the sunrises and sunsets of the week shown (and a day on each side), so that the weekly view, drawn on the main
-     * thread, finds them in the calculator's caches. A copy of the calendar shares the calculator and its caches.
-     */
-    private static void warmUpWeek(ROZmanimCalendar calendar, @Nullable LocalDate dateShown) {
-        if (dateShown == null) {
-            return;
-        }
-        try {
-            LocalDate sunday = dateShown.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY));
-            for (int i = -1; i <= 7; i++) {
-                calendar.setLocalDate(sunday.plusDays(i));
-                calendar.getSeaLevelSunrise();
-                calendar.getSunrise();
-                calendar.getSeaLevelSunset();
-                calendar.getSunset();
-                calendar.getHaNetz();
-            }
-        } catch (RuntimeException e) {
-            Log.w("ZmanimFragment", "Warming up the week failed", e);
-        }
-    }
 
     /** The weather / terrain / visible sunrise for the place started or finished loading: show or hide the banner. */
     private final Runnable mRefractionStatusListener = () -> {
@@ -260,17 +199,16 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
     private Runnable mNextZmanUpdater;
     /**
      * Calculates zmanim off the main thread (the zmanim list and the next upcoming zman), one job at a time, so they don't compete
-     * with each other or with the screen. See {@link #showDailyZmanimWhenReady(Runnable)} and {@link #setNextUpcomingZman(boolean)}.
+     * with each other or with the screen. See {@link #refreshZmanim(Runnable)} and {@link #setNextUpcomingZman(boolean)}.
      */
     private static final ExecutorService BACKGROUND_EXECUTOR = Executors.newSingleThreadExecutor();
-    private int mNextZmanRequest;// only the latest request's result is used
-    private int mDailyListRequest;// same for the zmanim list
-    private boolean mDailyListMustRedraw = true;// something besides the data changed since the list was drawn (a setting, the date)
-    private Instant mDailyListNextZman;// the next zman marked in the list as drawn
-    private int mLatestBackgroundDailyListRequest;// the newest request calculated in the background, see showDailyZmanimWhenReady
+    private final AtomicInteger mNextZmanRequest = new AtomicInteger();// only the latest request's result is used
+    private final AtomicInteger mListRequest = new AtomicInteger();// same for the zmanim list and the weekly view
+    private final List<Runnable> mOnListShown = new ArrayList<>();// what waits for the latest request, see refreshZmanim
 
     //android views:
     private View mLayout;
+    private CalendarBackground mBackground;
     private TextView mShabbatModeBanner;
     private RecyclerView mMainRecyclerView;
     private NestedScrollView mNestedScrollView;
@@ -286,6 +224,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
     // The day and week the lists show. The lists are rebuilt each time more is known (elevation, weather, visible sunrise...):
     // for the same day or week they stay where the user scrolled, and only a different one starts at the top.
     private LocalDate mDailyListDate;
+    private LocalDate mExpandedDate;
     private LocalDate mWeeklyListSunday;
     private final TextView[] mSunday = new TextView[6];
     private final TextView[] mMonday = new TextView[6];
@@ -297,8 +236,8 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
     private TextView mWeeklyParsha;
     private TextView mWeeklyHaftorah;
 
-    //This array holds the zmanim that we want to display in the announcements section of the weekly view:
-    private ArrayList<String> mZmanimForAnnouncements;
+    private WeekBuilder.Week mShownWeek;
+    private String mWeeklyNamePlace;// the place whose name the weekly view shows (or is looking up)
 
     /**
      * The zman that is coming up next.
@@ -341,6 +280,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
         super.onCreate(savedInstanceState);
 
         mLayout = binding.mainLayout;
+        mBackground = new CalendarBackground(mLayout);
         mIsTwoPane = getResources().getBoolean(R.bool.is_two_pane);
         mHandler = new Handler(mContext.getMainLooper());
         RefractionRepository.addListener(mRefractionListener);
@@ -438,12 +378,8 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
         mLocationResolver.setTimeZoneID();
         resolveElevation(() -> {
             instantiateZmanimCalendar();
+            refreshZmanim();
             setNextUpcomingZman();
-            if (sSharedPreferences.getBoolean("weeklyMode", false)) {
-                updateWeeklyZmanim();
-            } else {
-                updateDailyZmanim();
-            }
             checkIfUserIsInIsraelOrNot();
             setNotifications();
         });
@@ -484,18 +420,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                 resolveElevation(() -> {
                     instantiateZmanimCalendar();
                     if (binding != null) {
-                        if (sSharedPreferences.getBoolean("weeklyMode", false)) {
-                            binding.shimmerLayout.setVisibility(View.GONE);
-                            setWeeklyViewVisibility(true);
-                            updateWeeklyZmanim();
-                        } else {// the shimmer keeps animating while the zmanim are calculated in the background
-                            showDailyZmanimWhenReady(() -> {
-                                if (binding != null) {
-                                    binding.shimmerLayout.setVisibility(View.GONE);
-                                    setWeeklyViewVisibility(false);
-                                }
-                            });
-                        }
+                        refreshZmanim(this::revealZmanim);// the shimmer keeps animating while the zmanim are calculated in the background
                     }
                     setNextUpcomingZman();// after the list, on the same background thread
                     createBackgroundThreadForNextUpcomingZman();
@@ -531,11 +456,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
 
                 sROZmanimCalendar.setLocalDate(sCurrentDateShown);
                 sJewishDateInfo.setLocalDate(sCurrentDateShown);
-                if (sSharedPreferences.getBoolean("weeklyMode", false)) {
-                    updateWeeklyZmanim();
-                } else {
-                    updateDailyZmanim();
-                }
+                refreshZmanim();
                 mCalendarButton.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, Utils.getCurrentCalendarDrawable(sSettingsPreferences, sCurrentDateShown));
             }
         });
@@ -568,11 +489,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                                 .toLocalDate();
                         sROZmanimCalendar.setLocalDate(sCurrentDateShown);
                         sJewishDateInfo.setLocalDate(sCurrentDateShown);
-                        if (sSharedPreferences.getBoolean("weeklyMode", false)) {
-                            updateWeeklyZmanim();
-                        } else {
-                            updateDailyZmanim();
-                        }
+                        refreshZmanim();
                         mCalendarButton.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, Utils.getCurrentCalendarDrawable(sSettingsPreferences, sCurrentDateShown));
                     });
                     DatePickerDialog.OnDateSetListener onDateSetListener = (view, year, month, day) -> {
@@ -580,11 +497,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                         sROZmanimCalendar.setLocalDate(userChosenDate);
                         sJewishDateInfo.setLocalDate(userChosenDate);
                         sCurrentDateShown = userChosenDate;
-                        if (sSharedPreferences.getBoolean("weeklyMode", false)) {
-                            updateWeeklyZmanim();
-                        } else {
-                            updateDailyZmanim();
-                        }
+                        refreshZmanim();
                         mCalendarButton.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, Utils.getCurrentCalendarDrawable(sSettingsPreferences, sCurrentDateShown));
                     };
                     materialDatePicker.addOnNegativeButtonClickListener(selection -> {
@@ -637,10 +550,12 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                     });
                     resolveElevation(() -> {
                         instantiateZmanimCalendar();
+                        if (binding == null) {
+                            swipeRefreshLayout.setRefreshing(false);
+                        }
+                        refreshZmanim(() -> swipeRefreshLayout.setRefreshing(false));
                         setNextUpcomingZman();
-                        updateDailyZmanim();
                         mCalendarButton.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, Utils.getCurrentCalendarDrawable(sSettingsPreferences, sCurrentDateShown));
-                        swipeRefreshLayout.setRefreshing(false);
                     });
                 });
             }
@@ -736,12 +651,8 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                                 });
                                 resolveElevation(() -> {
                                     instantiateZmanimCalendar();
+                                    refreshZmanim();
                                     setNextUpcomingZman();
-                                    if (sSharedPreferences.getBoolean("weeklyMode", false)) {
-                                        updateWeeklyZmanim();
-                                    } else {
-                                        updateDailyZmanim();
-                                    }
                                     createBackgroundThreadForNextUpcomingZman();
                                 });
                             });
@@ -766,12 +677,8 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                             Toast.makeText(mContext, R.string.settings_updated, Toast.LENGTH_SHORT).show();
                             resolveElevation(() -> {// leaving Israel doesn't turn the elevation setting off: the height follows the setting
                                 instantiateZmanimCalendar();
+                                refreshZmanim();
                                 setNextUpcomingZman();
-                                if (sSharedPreferences.getBoolean("weeklyMode", false)) {
-                                    updateWeeklyZmanim();
-                                } else {
-                                    updateDailyZmanim();
-                                }
                                 createBackgroundThreadForNextUpcomingZman();
                             });
                             initMenu();
@@ -997,106 +904,154 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
         }
     }
 
-    @SuppressLint("NotifyDataSetChanged")
-    private void updateDailyZmanim() {
-        mDailyListRequest++;// a list still being calculated in the background (see showDailyZmanimWhenReady) is now out of date
-        mDailyListMustRedraw = true;
-        updateDailyZmanim(null);
+    private static boolean isWeeklyMode() {
+        return sSharedPreferences.getBoolean("weeklyMode", false);
+    }
+
+    /** Hides the loading shimmer and shows the daily or the weekly view. */
+    private void revealZmanim() {
+        binding.shimmerLayout.setVisibility(View.GONE);
+        setWeeklyViewVisibility(isWeeklyMode());
+    }
+
+    private void refreshZmanim() {
+        refreshZmanim(null);
     }
 
     /**
-     * Calculates the zmanim list on a background thread, then shows it. Calculating it takes a few hundred milliseconds with the SPA
-     * calculator; on the main thread that froze the app, and the loading shimmer with it. The list is only used if nothing changed in
-     * the meantime (another date, location or settings): otherwise, or if the calculation failed, it is calculated here as before.
+     * Calculates the zmanim list, or the week in weekly mode, on a background thread, then shows it. The first sunrise and sunset of
+     * a day are traced through the air: on the main thread that froze the app. The calculation works on copies, so the user can go
+     * on to another date meanwhile: the newer request then replaces this one. If something else changed the date, the place or the
+     * mode in the meantime, it is calculated again.
      *
-     * @param onShown runs on the main thread once the list is shown (e.g. to hide the shimmer). If a newer background calculation
-     *                replaced this one, it is left to that one's onShown, so the screen isn't revealed before the list and the day
-     *                summary are filled in.
+     * @param onShown runs on the main thread, with the binding there, once a list is shown (e.g. to hide the shimmer). If a newer
+     *                request replaced this one, it runs once that one's list is shown.
      */
-    private void showDailyZmanimWhenReady(Runnable onShown) {
-        showDailyZmanimWhenReady(false, onShown);
-    }
-
-    /**
-     * @param onlyNewData only the place or the data the times are calculated from may have changed (not a setting, such as the colors): the rows shown are
-     *                    left alone when every one of them would look the same
-     */
-    private void showDailyZmanimWhenReady(boolean onlyNewData, Runnable onShown) {
-        if (!onlyNewData) {
-            mDailyListMustRedraw = true;// also if a request for new data replaces this one
+    private void refreshZmanim(@Nullable Runnable onShown) {
+        if (binding == null || sCurrentDateShown == null) {
+            return;
         }
-        int request = ++mDailyListRequest;
-        mLatestBackgroundDailyListRequest = request;
+        if (onShown != null) {
+            mOnListShown.add(onShown);
+        }
+        int request = mListRequest.incrementAndGet();
+        boolean weekly = isWeeklyMode();
         LocalDate dateShown = sCurrentDateShown;
-        ROZmanimCalendar calendar = sROZmanimCalendar;
+        ROZmanimCalendar shownCalendar = sROZmanimCalendar;
+        ROZmanimCalendar calendar = shownCalendar.getCopy();
+        JewishDateInfo dateInfo = sJewishDateInfo.getCopy();
+        boolean expanded = dateShown.equals(mExpandedDate);
+        boolean needsDay = !weekly || MainFragmentManagerActivity.getSidebar() != null;// the sidebar shows one day, in weekly mode too
+        JSONArray makams = makamNames;
         Context context = mContext;
+        Handler handler = mHandler;
         BACKGROUND_EXECUTOR.execute(() -> {
-            List<ZmanListEntry> zmanim;
+            if (request != mListRequest.get()) return;
+            WeekBuilder.Week week = null;
+            List<ZmanListEntry> day = null;
             try {
-                zmanim = DailyEntriesBuilder.build(context, false);
-            } catch (RuntimeException e) {// e.g. the shared calendar changed while it was being read
-                zmanim = null;
+                if (needsDay) {
+                    day = DailyEntriesBuilder.build(context, calendar, dateInfo, dateShown, expanded);
+                    if (dateInfo.getJewishCalendar().isChanukah() || dateInfo.tomorrow().getJewishCalendar().isChanukah()) {
+                        ROZmanimCalendar tomorrow = calendar.getCopy();
+                        tomorrow.setLocalDate(dateShown.plusDays(1));
+                        tomorrow.getAlotHashachar();// the day summary shows it: now it finds that day's sunrise in the caches
+                    }
+                }
+                if (weekly) {
+                    week = WeekBuilder.build(context, calendar, dateInfo, dateShown, makams, () -> request != mListRequest.get());
+                }
+            } catch (RuntimeException e) {
+                Log.w("ZmanimFragment", "Background list build failed", e);
             }
-            List<ZmanListEntry> result = zmanim;
-            mHandler.post(() -> {
-                if (binding == null) {
+            WeekBuilder.Week builtWeek = week;
+            List<ZmanListEntry> builtDay = day;
+            handler.post(() -> {
+                if (handler != mHandler || binding == null || request != mListRequest.get()) {
+                    return;// the screen is gone, or a newer request replaced this one
+                }
+                if (shownCalendar != sROZmanimCalendar || !dateShown.equals(sCurrentDateShown) || weekly != isWeeklyMode()) {
+                    refreshZmanim();
                     return;
                 }
-                if (request == mDailyListRequest) {
-                    boolean stillValid = result != null && calendar == sROZmanimCalendar && Objects.equals(dateShown, sCurrentDateShown);
-                    updateDailyZmanim(stillValid ? result : null);
-                    onShown.run();
-                } else if (mLatestBackgroundDailyListRequest != mDailyListRequest) {
-                    onShown.run();// a newer list was already shown (calculated on the main thread by updateDailyZmanim())
-                }// otherwise a newer background calculation is still running, and its onShown runs once its list is shown
+                List<ZmanListEntry> entries = builtDay != null || !needsDay ? builtDay : DailyEntriesBuilder.build(mContext, expanded);// it failed: try here
+                if (weekly) {
+                    showWeek(builtWeek != null ? builtWeek : Objects.requireNonNull(WeekBuilder.build(mContext, sROZmanimCalendar.getCopy(),
+                            sJewishDateInfo.getCopy(), dateShown, makamNames, () -> false)));
+                    MainFragmentManagerActivity.refreshSidebar(entries);
+                } else {
+                    showDay(entries);
+                }
+                runOnListShown();
             });
         });
     }
 
-    @SuppressLint("NotifyDataSetChanged")
-    private void updateDailyZmanim(@Nullable List<ZmanListEntry> prebuiltZmanim) {
-        if (mMainRecyclerView == null) {
-            if (binding != null) {
-                mMainRecyclerView = binding.mainRV;
-                updateDailyZmanim(prebuiltZmanim);// try again
-            }
-        } else {
-            boolean sameDay = Objects.equals(sCurrentDateShown, mDailyListDate);
-            mDailyListDate = sCurrentDateShown;
-            int scrollY = mNestedScrollView != null ? mNestedScrollView.getScrollY() : 0;
-            List<ZmanListEntry> zmanim = prebuiltZmanim != null ? finishZmanimList(prebuiltZmanim) : getZmanimList(false);
-            boolean mustRedraw = mDailyListMustRedraw;
-            Instant shownNextZman = mDailyListNextZman;
-            mDailyListMustRedraw = false;
-            mDailyListNextZman = sNextUpcomingZman;
-            if (!mustRedraw && sameDay && mMainRecyclerView.getAdapter() instanceof ZmanAdapter shown
-                    && shown.replaceIfLooksSame(zmanim, sNextUpcomingZman, shownNextZman)) {
-                MainFragmentManagerActivity.refreshSidebar();
-                startShowcaseIfNeeded();
-                return;
-            }
-            mMainRecyclerView.setAdapter(new ZmanAdapter(mContext, zmanim,
-                    () -> {
-                        ZmanAdapter zmanAdapter = (ZmanAdapter) mMainRecyclerView.getAdapter();
-                        if (zmanAdapter != null) {
-                            zmanAdapter.setZmanim(getZmanimList(true));
-                            mMainRecyclerView.getAdapter().notifyDataSetChanged();
-                            if (mShowcase != null) {
-                                mShowcase.onTalitTefilinExpanded(mMainRecyclerView);
-                            }
-                        }
-                    }));
-            if (mNestedScrollView != null) {
-                if (sameDay) {
-                    NestedScrollView scrollView = mNestedScrollView;
-                    scrollView.post(() -> scrollView.scrollTo(0, scrollY));// once the new list is laid out
-                } else {
-                    mNestedScrollView.scrollTo(0, 0);
-                }
-            }
-            MainFragmentManagerActivity.refreshSidebar();
-            startShowcaseIfNeeded();
+    private void runOnListShown() {
+        List<Runnable> waiting = new ArrayList<>(mOnListShown);
+        mOnListShown.clear();
+        for (Runnable onShown : waiting) {
+            onShown.run();
         }
+    }
+
+    /** Scrolls the list back to where the user left it, unless they went on to another date before it was shown. */
+    private Runnable restoreScroll() {
+        LocalDate date = sCurrentDateShown;
+        return () -> {
+            if (mNestedScrollView != null && !isWeeklyMode() && Objects.equals(date, sCurrentDateShown)) {
+                mNestedScrollView.scrollTo(0, mCurrentPosition);
+            }
+        };
+    }
+
+    /** Shows the day's entries, all of them (see {@link DailyEntriesBuilder}), for the date shown. */
+    private void showDay(List<ZmanListEntry> entries) {
+        if (mMainRecyclerView == null) {
+            mMainRecyclerView = binding.mainRV;
+        }
+        boolean sameDay = Objects.equals(sCurrentDateShown, mDailyListDate);
+        mDailyListDate = sCurrentDateShown;
+        int scrollY = mNestedScrollView != null ? mNestedScrollView.getScrollY() : 0;
+        if (!sameDay) mExpandedDate = null;
+        // On wide screens the summary and the info rows are in the activity's sidebar instead
+        List<ZmanListEntry> zmanim = mIsTwoPane ? DailyEntriesBuilder.timesOnly(entries) : entries;
+        if (!mIsTwoPane && mDailySummary != null) {
+            mDailySummary.refresh(null);
+        }
+        if (mMainRecyclerView.getAdapter() instanceof ZmanAdapter adapter) {
+            adapter.setZmanim(zmanim);
+        } else {
+            mMainRecyclerView.setAdapter(new ZmanAdapter(mContext, zmanim, this::expandTalitTefilin));
+        }
+        if (mNestedScrollView != null) {
+            if (sameDay) {
+                NestedScrollView scrollView = mNestedScrollView;
+                scrollView.post(() -> scrollView.scrollTo(0, scrollY));// once the new list is laid out
+            } else {
+                mNestedScrollView.scrollTo(0, 0);
+            }
+        }
+        MainFragmentManagerActivity.refreshSidebar(entries);
+        startShowcaseIfNeeded();
+    }
+
+    /**
+     * Adds the 66 minute row. Not in the background: the day's times are in the calculator's caches already, and the walkthrough
+     * waits for the row only a moment.
+     */
+    private void expandTalitTefilin() {
+        if (binding == null || mMainRecyclerView == null || isWeeklyMode()) {
+            return;
+        }
+        if (!Objects.equals(mDailyListDate, sCurrentDateShown)) {
+            return;// the list of another date is on its way
+        }
+        mListRequest.incrementAndGet();
+        mExpandedDate = sCurrentDateShown;
+        showDay(DailyEntriesBuilder.build(mContext, true));
+        runOnListShown();
+        if (mShowcase != null) mShowcase.onTalitTefilinExpanded(mMainRecyclerView);
     }
 
     /**
@@ -1112,30 +1067,6 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
             mShowcase = new ZmanimShowcase(mActivity, sSharedPreferences);
         }
         mShowcase.startIfNeeded(mMainRecyclerView);
-    }
-
-    /**
-     * Updates the day summary at the top of the list and returns the entries for the zmanim list. On wide screens the summary
-     * and the info rows are shown in the activity's sidebar instead, so only the zmanim and seasonal hours are returned.
-     *
-     * @return List of ZmanListEntry objects that will be used to populate the list view.
-     * @see ZmanListEntry
-     */
-    private List<ZmanListEntry> getZmanimList(boolean add66MisheyakirZman) {
-        return finishZmanimList(DailyEntriesBuilder.build(mContext, add66MisheyakirZman));
-    }
-
-    /**
-     * The part of {@link #getZmanimList(boolean)} that touches the screen, so it runs on the main thread.
-     */
-    private List<ZmanListEntry> finishZmanimList(List<ZmanListEntry> zmanim) {
-        if (mIsTwoPane) {
-            return DailyEntriesBuilder.timesOnly(zmanim);
-        }
-        if (mDailySummary != null) {
-            mDailySummary.refresh(null);
-        }
-        return zmanim;
     }
 
     private void initMenu() {
@@ -1160,11 +1091,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                     sJewishDateInfo.setLocalDate(sCurrentDateShown);
                     sROZmanimCalendar.setLocalDate(sCurrentDateShown);
                     startShabbatMode();
-                    if (sSharedPreferences.getBoolean("weeklyMode", false)) {
-                        updateWeeklyZmanim();
-                    } else {
-                        updateDailyZmanim();
-                    }
+                    refreshZmanim();
                 } else {
                     endShabbatMode();
                 }
@@ -1176,24 +1103,15 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                 if (mMainRecyclerView == null || binding == null) {
                     return true;
                 }
-                setWeeklyViewVisibility(item.isChecked());
-                if (sSharedPreferences.getBoolean("weeklyMode", false)) {
-                    updateWeeklyZmanim();
-                } else {
-                    updateDailyZmanim();
-                }
+                refreshZmanim(() -> setWeeklyViewVisibility(isWeeklyMode()));// the view on screen stays until the other one is ready
                 return true;
             } else if (itemId == R.id.use_elevation) {
                 ElevationSetting.set(mContext, !ElevationSetting.isEnabled(mContext));// the ground elevation (not the visible sunrise)
                 item.setChecked(ElevationSetting.isEnabled(mContext));
                 resolveElevation(() -> {
                     instantiateZmanimCalendar();
+                    refreshZmanim();
                     setNextUpcomingZman();
-                    if (sSharedPreferences.getBoolean("weeklyMode", false)) {
-                        updateWeeklyZmanim();
-                    } else {
-                        updateDailyZmanim();
-                    }
                 });
                 return true;
             } else if (itemId == R.id.jerDirection) {
@@ -1257,7 +1175,6 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
      * @param refreshList true to rebuild the whole list afterwards (when a zman passed), false to only move the arrow (the list was
      *                    just built by the caller)
      */
-    @SuppressLint("NotifyDataSetChanged")
     private void setNextUpcomingZman(boolean refreshList) {
         if (sROZmanimCalendar == null || sCurrentDateShown == null) {
             return;
@@ -1265,400 +1182,144 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
         ROZmanimCalendar calendar = sROZmanimCalendar.getCopy();
         JewishDateInfo jewishDateInfo = sJewishDateInfo.getCopy();
         LocalDate dateShown = sCurrentDateShown;
-        int request = ++mNextZmanRequest;
+        int request = mNextZmanRequest.incrementAndGet();
         BACKGROUND_EXECUTOR.execute(() -> {
+            if (request != mNextZmanRequest.get()) return;
             ZmanListEntry nextZman = ZmanimFactory.getNextUpcomingZman(dateShown, calendar, jewishDateInfo, sSettingsPreferences, sSharedPreferences);
             Instant next = nextZman == null || nextZman.getZman() == null
                     ? Instant.now().plusSeconds(30)// try again in 30 seconds
                     : nextZman.getZman();
+            if (request != mNextZmanRequest.get()) return;
             // today's visible sunrise was asked for above: tomorrow's is calculated after it, ready for a swipe to the next day
             calendar.setLocalDate(LocalDate.now(calendar.getGeoLocation().getZoneId()).plusDays(1));
             calendar.getHaNetz();
             mHandler.post(() -> {
-                if (request != mNextZmanRequest || binding == null) {
+                if (request != mNextZmanRequest.get() || binding == null) {
                     return;// a newer request replaced this one, or the screen is gone
                 }
                 boolean arrowMoved = !next.equals(sNextUpcomingZman);
                 sNextUpcomingZman = next;
-                boolean weeklyMode = sSharedPreferences.getBoolean("weeklyMode", false);
-                if (refreshList) {
-                    if (mNestedScrollView != null && !weeklyMode) {
-                        mCurrentPosition = mNestedScrollView.getScrollY();
-                        updateDailyZmanim();
-                        mNestedScrollView.scrollTo(0, mCurrentPosition);
-                    } else if (weeklyMode) {
-                        updateWeeklyZmanim();
-                    }
-                } else if (arrowMoved) {
-                    if (weeklyMode) {
-                        updateWeeklyZmanim();
-                    } else if (mMainRecyclerView != null && mMainRecyclerView.getAdapter() != null) {
-                        mMainRecyclerView.getAdapter().notifyDataSetChanged();// the rows draw the arrow next to sNextUpcomingZman
-                        mDailyListNextZman = next;
-                    }
+                if (isWeeklyMode()) {
+                    markWeek();// the times stay the same: only the arrow (and at midnight, today) moves
+                } else if (refreshList) {
+                    refreshZmanim();
+                } else if (arrowMoved && mMainRecyclerView != null && mMainRecyclerView.getAdapter() instanceof ZmanAdapter adapter) {
+                    adapter.moveArrow(next);
                 }
                 createBackgroundThreadForNextUpcomingZman();
             });
         });
     }
 
-    private String getAnnouncements() {
-        StringBuilder announcements = new StringBuilder();
-
-        String day = sJewishDateInfo.getSpecialDay(true);
-        if (!day.isEmpty()) {
-            announcements.append(day.replace("/ ", "\n")).append("\n");
-        }
-
-        if (sJewishDateInfo.isEruvTavshilimMadeToday()) {
-            announcements.append(mContext.getString(R.string.eruv_tavshilin)).append("\n");
-        }
-
-        if (sJewishDateInfo.isPurimMeshulash()) {
-            announcements.append(mContext.getString(R.string.no_tachanun_in_yerushalayim)).append("\n");
-        }
-
-        if (sSettingsPreferences.getBoolean("showShabbatMevarchim", true)) {
-            if (sJewishDateInfo.getJewishCalendar().isShabbosMevorchim()) {
-                announcements.append("שבת מברכים").append("\n");
-            }
-        }
-
-        String isOKToListenToMusic = sJewishDateInfo.isOKToListenToMusic();
-        if (!isOKToListenToMusic.isEmpty()) {
-            announcements.append(isOKToListenToMusic).append("\n");
-        }
-
-        String ulChaparatPesha = sJewishDateInfo.getIsUlChaparatPeshaSaid();
-        if (!ulChaparatPesha.isEmpty()) {
-            announcements.append(ulChaparatPesha).append("\n");
-        }
-
-        String hallel = sJewishDateInfo.getHallelOrChatziHallel();
-        if (!hallel.isEmpty()) {
-            announcements.append(hallel).append("\n");
-        }
-
-        TefilaRules tefilaRules = new TefilaRules();
-
-        if (tefilaRules.isMashivHaruachEndDate(sJewishDateInfo.getJewishCalendar())) {
-            announcements.append("מוריד הטל/ברכנו").append("\n");
-        }
-
-        if (tefilaRules.isMashivHaruachStartDate(sJewishDateInfo.getJewishCalendar())) {
-            announcements.append("משיב הרוח").append("\n");
-        }
-
-        if (tefilaRules.isVeseinTalUmatarStartDate(sJewishDateInfo.getJewishCalendar())) {
-            announcements.append("ברך עלינו").append("\n");
-        }
-
-        String tachanun = sJewishDateInfo.getIsTachanunSaid();
-        if (!tachanun.equals(mContext.getString(R.string.there_is_tachanun_today))) {
-            announcements.append(tachanun).append("\n");
-        }
-
-        String birchatLevana = sJewishDateInfo.getBirchatLevana(ZoneId.of(sCurrentTimeZoneID));
-        if (!birchatLevana.isEmpty() && !birchatLevana.contains("until") && !birchatLevana.contains("עד")) {
-            announcements.append(birchatLevana).append("\n");
-        }
-
-        if (sJewishDateInfo.getJewishCalendar().isBirkasHachamah()) {
-            announcements.append(mContext.getString(R.string.birchat_hachamah_is_said_today)).append("\n");
-        }
-
-        if (sJewishDateInfo.tomorrow().getJewishCalendar().getDayOfWeek() == Calendar.SATURDAY
-                && sJewishDateInfo.tomorrow().getJewishCalendar().getYomTovIndex() == JewishCalendar.EREV_PESACH) {
-            announcements.append(mContext.getString(R.string.burn_your_ametz_today)).append("\n");
-        }
-
-        String tekufaOpinions = sSettingsPreferences.getString("TekufaOpinions", "1");
-        List<ZmanListEntry> tekufa = new ArrayList<>();
-        switch (tekufaOpinions) {
-            case "1":
-                DailyEntriesBuilder.addTekufaTime(mContext, tekufa, true, sSettingsPreferences.getBoolean("LuachAmudeiHoraah", false));
-                break;
-            case "2":
-                DailyEntriesBuilder.addTekufaTime(mContext, tekufa, true, false);
-                break;
-            case "3":
-                DailyEntriesBuilder.addTekufaTime(mContext, tekufa, true, true);
-                break;
-            default:// 4
-                DailyEntriesBuilder.addTekufaTime(mContext, tekufa, true, true);
-                DailyEntriesBuilder.addTekufaTime(mContext, tekufa, true, false);
-                break;
-        }
-        if (!tekufa.isEmpty()) {
-            for (ZmanListEntry tekufaEntry : tekufa) {
-                announcements.append(tekufaEntry.getTitle()).append("\n");
-            }
-        }
-
-        try {
-            Map<String, List<MakamJCal.Makam>> makamData = MakamJCal.Companion.getMakamData(sJewishDateInfo.getJewishCalendar());
-            if (makamData.containsKey("GABRIEL A SHREM 1964 SUHV")) {
-                List<MakamJCal.Makam> makamObj = makamData.get("GABRIEL A SHREM 1964 SUHV");
-                StringBuilder makamText = new StringBuilder(mContext.getString(R.string.makam));
-                if (makamObj != null) {
-                    for (int i = 0; i < makamObj.size(); i++) {
-                        makamText.append(makamNames.get(makamObj.get(i).ordinal())).append(" ");
-                    }
-                }
-
-                announcements.append(makamText).append("\n");
-            } else if (makamData.containsKey("ADES: 24793")) {
-                List<MakamJCal.Makam> makamObj = makamData.get("ADES: 24793");
-                StringBuilder makamText = new StringBuilder(mContext.getString(R.string.makam));
-                if (makamObj != null) {
-                    for (int i = 0; i < makamObj.size(); i++) {
-                        makamText.append(makamNames.get(makamObj.get(i).ordinal())).append(" ");
-                    }
-                }
-
-                announcements.append(makamText.toString().trim()).append("\n");
-            } else if (makamData.containsKey("Eliahou Yaaqob DWECK-KESAR")) {
-                List<MakamJCal.Makam> makamObj = makamData.get("Eliahou Yaaqob DWECK-KESAR");
-                StringBuilder makamText = new StringBuilder(mContext.getString(R.string.makam));
-                if (makamObj != null) {
-                    for (int i = 0; i < makamObj.size(); i++) {
-                        makamText.append(makamNames.get(makamObj.get(i).ordinal())).append(" ");
-                    }
-                }
-
-                announcements.append(makamText.toString().trim()).append("\n");
-            }
-        } catch (org.json.JSONException e) {
-            e.printStackTrace();
-        }
-        if (announcements.length() > 0 && announcements.charAt(announcements.length() - 1) == '\n') {
-            announcements.deleteCharAt(announcements.length() - 1);
-        }
-        return announcements.toString();
-    }
-
-    private void updateWeeklyZmanim() {
-        LocalDate backup = sCurrentDateShown;
-        LocalDate sunday = sCurrentDateShown.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY));
-        boolean sameWeek = sunday.equals(mWeeklyListSunday);
-        mWeeklyListSunday = sunday;
-        sROZmanimCalendar.setLocalDate(sunday);//set the calendar to the sunday of that week
-        sJewishDateInfo.setLocalDate(sunday);
-
-        HebrewDateFormatter hebrewDateFormatter = new HebrewDateFormatter();
-        if (Utils.isLocaleHebrew(mContext)) {
-            hebrewDateFormatter.setHebrewFormat(true);
-        }
-        List<TextView[]> weeklyInfo = Arrays.asList(mSunday, mMonday, mTuesday, mWednesday, mThursday, mFriday, mSaturday);
-
-        String month = sunday.getMonth().getDisplayName(TextStyle.FULL, mContext
-                .getResources()
-                .getConfiguration()
-                .getLocales()
-                .get(0));
-        String year = String.valueOf(sunday.getYear());
-
-        String hebrewMonth = hebrewDateFormatter.formatMonth(sJewishDateInfo.getJewishCalendar())
-                .replace("Tishrei", "Tishri")
-                .replace("Teves", "Tevet");
-        String hebrewYear = String.valueOf(sJewishDateInfo.getJewishCalendar().getJewishYear());
-        if (Utils.isLocaleHebrew(mContext)) {
-            hebrewYear = hebrewDateFormatter.formatHebrewNumber(sJewishDateInfo.getJewishCalendar().getJewishYear());
-        }
-
-        int weeklyDayTextColor = sSharedPreferences.getBoolean("customTextColor", false)
-                ? sSharedPreferences.getInt("tColor", 0xFFFFFFFF)
-                : MaterialColors.getColor(mContext, android.R.attr.textColorPrimary, mContext.getColor(R.color.black));
-        int todayTextColor = MaterialColors.getColor(mContext, R.attr.colorOnPrimary, mContext.getColor(R.color.white));
-
+    private void showWeek(WeekBuilder.Week week) {
+        boolean sameWeek = week.sunday.equals(mWeeklyListSunday);
+        mWeeklyListSunday = week.sunday;
+        mShownWeek = week;
+        TextView[][] weeklyInfo = weeklyInfo();
         for (int i = 0; i < 7; i++) {
-            TextView englishDay = weeklyInfo.get(i)[4];
-            if (sROZmanimCalendar.getLocalDate().equals(LocalDate.now(sROZmanimCalendar.getGeoLocation().getZoneId()))) {
-                englishDay.setBackgroundColor(MaterialColors.getColor(mContext, R.attr.colorPrimary,
-                        mContext.getColor(R.color.light_blue)));
-                englishDay.setTextColor(todayTextColor);
-            } else {
-                englishDay.setBackground(null);
-                englishDay.setTextColor(weeklyDayTextColor);
-            }
-            StringBuilder announcements = new StringBuilder();
-            mZmanimForAnnouncements = new ArrayList<>();//clear the list, it will be filled again in the getShortZmanim method
+            WeekBuilder.Day day = week.days.get(i);
             ListView listView = mListViews[i];
             int firstVisible = listView.getFirstVisiblePosition();
             View firstRow = listView.getChildAt(0);
             int firstRowTop = firstRow == null ? 0 : firstRow.getTop() - listView.getPaddingTop();
-            listView.setAdapter(new ArrayAdapter<>(mContext, R.layout.zman_list_view, getShortZmanim()) {
-                @NonNull
-                @Override
-                public View getView(int position, View convertView, @NonNull ViewGroup parent) {
-                    View view = super.getView(position, convertView, parent);
-
-                    TextView textView = view.findViewById(R.id.zman_in_list);
-
-                    if (textView != null) {
-                        if (sSharedPreferences.getBoolean("customTextColor", false)) {
-                            textView.setTextColor(sSharedPreferences.getInt("tColor", 0xFFFFFFFF));
-                        }
-                    }
-
-                    return view;
-                }
-            });//E.G. "Candle Lighting: 5:45 AM, Rabbenu Tam: 8:30 PM, etc."
+            listView.setAdapter(new WeekDayAdapter(mContext, day.zmanim));//E.G. "Candle Lighting: 5:45 AM, Rabbenu Tam: 8:30 PM, etc."
             if (sameWeek) {
                 listView.setSelectionFromTop(firstVisible, firstRowTop);// a new adapter starts at the top
             }
-            if (!mZmanimForAnnouncements.isEmpty()) {
-                for (String zman : mZmanimForAnnouncements) {
-                    announcements.append(zman).append("\n");
-                }
-            }
-            announcements.append(getAnnouncements());
-            if (announcements.length() > 0 && announcements.charAt(announcements.length() - 1) == '\n') {
-                announcements.deleteCharAt(announcements.length() - 1);
-            }
-            weeklyInfo.get(i)[1].setText(announcements.toString());//E.G. "Succot, Yom Kippur, etc."
-            if (announcements.toString().isEmpty()) {
-                weeklyInfo.get(i)[1].setVisibility(View.INVISIBLE);
-            } else {
-                weeklyInfo.get(i)[1].setVisibility(View.VISIBLE);
-            }
-            weeklyInfo.get(i)[2].setText(sJewishDateInfo.getJewishDayOfWeek());//E.G. "יום ראשון"
-            weeklyInfo.get(i)[3].setText(sHebrewDateFormatter.formatHebrewNumber(sJewishDateInfo.getJewishCalendar().getJewishDayOfMonth()));//E.G. "א"
-            weeklyInfo.get(i)[4].setText(sROZmanimCalendar.getLocalDate().getDayOfWeek().getDisplayName(TextStyle.SHORT, mContext
-                    .getResources()
-                    .getConfiguration()
-                    .getLocales()
-                    .get(0)));//E.G. "Sun"
-            weeklyInfo.get(i)[5].setText(String.valueOf(sROZmanimCalendar.getLocalDate().getDayOfMonth()));//E.G. "6"
-            if (i != 6) {
-                sROZmanimCalendar.setLocalDate(sROZmanimCalendar.getLocalDate().plusDays(1));
-                sJewishDateInfo.setLocalDate(sROZmanimCalendar.getLocalDate());
-            }
+            weeklyInfo[i][1].setText(day.announcements);
+            weeklyInfo[i][1].setVisibility(day.announcements.isEmpty() ? View.INVISIBLE : View.VISIBLE);
+            weeklyInfo[i][2].setText(day.jewishDayOfWeek);
+            weeklyInfo[i][3].setText(day.jewishDayOfMonth);
+            weeklyInfo[i][4].setText(day.dayOfWeek);
+            weeklyInfo[i][5].setText(String.valueOf(day.date.getDayOfMonth()));//E.G. "6"
         }
-        if (month != null && !month.equals(sROZmanimCalendar.getLocalDate().getMonth().getDisplayName(TextStyle.FULL, mContext
-                .getResources()
-                .getConfiguration()
-                .getLocales()
-                .get(0)))) {
-            month += " - " + sROZmanimCalendar.getLocalDate().getMonth().getDisplayName(TextStyle.FULL, mContext
-                    .getResources()
-                    .getConfiguration()
-                    .getLocales()
-                    .get(0));
-        }
-        if (!year.equals(String.valueOf(sROZmanimCalendar.getLocalDate().getYear()))) {
-            year += " / " + sROZmanimCalendar.getLocalDate().getYear();
-        }
-        if (!hebrewMonth.equals(hebrewDateFormatter.formatMonth(sJewishDateInfo.getJewishCalendar())
-                .replace("Tishrei", "Tishri")
-                .replace("Teves", "Tevet"))) {
-            hebrewMonth += " - " + hebrewDateFormatter.formatMonth(sJewishDateInfo.getJewishCalendar())
-                    .replace("Tishrei", "Tishri")
-                    .replace("Teves", "Tevet");
-        }
-        if (Utils.isLocaleHebrew(mContext)) {
-            if (!hebrewYear.equals(hebrewDateFormatter.formatHebrewNumber(sJewishDateInfo.getJewishCalendar().getJewishYear()))) {
-                hebrewYear += " / " + hebrewDateFormatter.formatHebrewNumber(sJewishDateInfo.getJewishCalendar().getJewishYear());
-            }
-        } else {
-            if (!hebrewYear.equals(String.valueOf(sJewishDateInfo.getJewishCalendar().getJewishYear()))) {
-                hebrewYear += " / " + sJewishDateInfo.getJewishCalendar().getJewishYear();
-            }
-        }
-        String monthYear = month + " " + year;
-        mEnglishMonthYear.setText(monthYear);
+        markToday();
+        mEnglishMonthYear.setText(week.monthYear);
         if (Utils.isLocaleHebrew(mContext)) {
             mEnglishMonthYear.setTextAlignment(View.TEXT_ALIGNMENT_TEXT_END);
             mHebrewMonthYear.setTextAlignment(View.TEXT_ALIGNMENT_TEXT_START);
         }
-        mLocationResolver.getFullLocationName(true, locationName -> {
-            if (locationName != null) {
-                mLocationName.setText(locationName);
-            }
-        });
-        String hebrewMonthYear = hebrewMonth + " " + hebrewYear;
-        mHebrewMonthYear.setText(hebrewMonthYear);
-        mWeeklyParsha.setText(sJewishDateInfo.getThisWeeksParsha());
+        mHebrewMonthYear.setText(week.hebrewMonthYear);
+        showWeeklyLocationName();
+        mWeeklyParsha.setText(week.parsha);
         mWeeklyParsha.setVisibility(View.VISIBLE);
-        if (sJewishDateInfo.getThisWeeksHaftarah().length() == 0) {
-            mWeeklyHaftorah.setVisibility(View.GONE);
-        } else {
-            mWeeklyHaftorah.setVisibility(View.VISIBLE);
-            mWeeklyHaftorah.setText(sJewishDateInfo.getThisWeeksHaftarah());
-        }
-        sROZmanimCalendar.setLocalDate(backup);
-        sJewishDateInfo.setLocalDate(backup);
-        MainFragmentManagerActivity.refreshSidebar();
+        mWeeklyHaftorah.setText(week.haftarah);
+        mWeeklyHaftorah.setVisibility(week.haftarah.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
-    private String[] getShortZmanim() {
-        List<ZmanListEntry> zmanim = new ArrayList<>();
-        addZmanim(zmanim, true, sSettingsPreferences, sSharedPreferences, sROZmanimCalendar, sJewishDateInfo, true);
+    private TextView[][] weeklyInfo() {
+        return new TextView[][]{mSunday, mMonday, mTuesday, mWednesday, mThursday, mFriday, mSaturday};
+    }
 
-        //filter out important zmanim
-        List<ZmanListEntry> zmansToRemove = new ArrayList<>();
-        if (sSharedPreferences.getBoolean("isZmanimInHebrew", false)) {
-            for (ZmanListEntry zman : zmanim) {
-                if (zman.isNoteworthyZman()) {
-                    String zmanTime = zman.getZman() == null ? "XX:XX" : Utils.formatZmanTime(mContext, zman);
-                    if (!Utils.isLocaleHebrew(mContext)) {
-                        mZmanimForAnnouncements.add(zmanTime + " :" + zman.getTitle().replaceAll("\\(.*\\)", "").trim());
-                    } else {
-                        mZmanimForAnnouncements.add(zman.getTitle().replaceAll("\\(.*\\)", "").trim() + ": " + zmanTime);
-                    }
-                    zmansToRemove.add(zman);
-                }
-            }
-        } else {
-            for (ZmanListEntry zman : zmanim) {
-                if (zman.isNoteworthyZman()) {
-                    String zmanTime = zman.getZman() == null ? "XX:XX" : Utils.formatZmanTime(mContext, zman);
-                    mZmanimForAnnouncements.add(zman.getTitle().replaceAll("\\(.*\\)", "").trim() + ": " + zmanTime);
-                    zmansToRemove.add(zman);
-                }
+    /** Moves the arrow and the highlight of today in the week shown, without calculating it again. */
+    private void markWeek() {
+        if (mShownWeek == null) {
+            return;// it is still being calculated, and will be shown with them
+        }
+        for (ListView listView : mListViews) {
+            if (listView.getAdapter() instanceof WeekDayAdapter adapter) {
+                adapter.notifyDataSetChanged();
             }
         }
-        zmanim.removeAll(zmansToRemove);
+        markToday();
+    }
 
-        //here is where we actually create the list of zmanim to display
-        String[] shortZmanim = new String[zmanim.size()];
-        if (sSharedPreferences.getBoolean("isZmanimInHebrew", false)) {
-            for (ZmanListEntry zman : zmanim) {
-                String zmanTime = zman.getZman() == null ? "XX:XX" : Utils.formatZmanTime(mContext, zman);
-                if (!Utils.isLocaleHebrew(mContext)) {
-                    shortZmanim[zmanim.indexOf(zman)] = zmanTime + " :" + zman.getTitle()
-                            .replace("סוף זמן ", "")
-                            .replace("(", "")
-                            .replace(")", "");
-                } else {
-                    shortZmanim[zmanim.indexOf(zman)] = zman.getTitle()
-                            .replace("סוף זמן ", "")
-                            .replace("(", "")
-                            .replace(")", "") + ": " + zmanTime;
-                }
-
-                if (zman.getZman() != null && zman.getZman().equals(sNextUpcomingZman)) {
-                    shortZmanim[zmanim.indexOf(zman)] = shortZmanim[zmanim.indexOf(zman)] +
-                            (Utils.isLocaleHebrew(mContext) ? " ➤ " : " ◄ ");
-                }
-            }
-        } else {
-            for (ZmanListEntry zman : zmanim) {
-                String zmanTime = zman.getZman() == null ? "XX:XX" : Utils.formatZmanTime(mContext, zman);
-                shortZmanim[zmanim.indexOf(zman)] = zman.getTitle()
-                        .replace("Earliest ", "")
-                        .replace("Sof Zeman ", "")
-                        .replace("Latest ", "")
-                        .replace("(", "")
-                        .replace(")", "")
-                        + ": " + zmanTime;
-                if (zman.getZman() != null && zman.getZman().equals(sNextUpcomingZman)) {
-                    shortZmanim[zmanim.indexOf(zman)] = shortZmanim[zmanim.indexOf(zman)] +
-                            (Utils.isLocaleHebrew(mContext) ? " ➤ " : " ◄ ");
-                }
+    private void markToday() {
+        LocalDate today = LocalDate.now(sROZmanimCalendar.getGeoLocation().getZoneId());
+        TextView[][] weeklyInfo = weeklyInfo();
+        for (int i = 0; i < 7; i++) {
+            TextView englishDay = weeklyInfo[i][4];
+            if (mShownWeek.days.get(i).date.equals(today)) {
+                englishDay.setBackgroundColor(MaterialColors.getColor(mContext, R.attr.colorPrimary, mContext.getColor(R.color.light_blue)));
+                englishDay.setTextColor(MaterialColors.getColor(mContext, R.attr.colorOnPrimary, mContext.getColor(R.color.white)));
+            } else {
+                englishDay.setBackground(null);
+                englishDay.setTextColor(sSharedPreferences.getBoolean("customTextColor", false)
+                        ? sSharedPreferences.getInt("tColor", 0xFFFFFFFF)
+                        : MaterialColors.getColor(mContext, android.R.attr.textColorPrimary, mContext.getColor(R.color.black)));
             }
         }
-        return shortZmanim;
+    }
+
+    /** One day's list in the weekly view. The next upcoming zman is marked as each line is drawn. */
+    private static class WeekDayAdapter extends ArrayAdapter<WeekBuilder.Row> {
+        WeekDayAdapter(Context context, List<WeekBuilder.Row> rows) {
+            super(context, R.layout.zman_list_view, rows);
+        }
+
+        @NonNull
+        @Override
+        public View getView(int position, View convertView, @NonNull ViewGroup parent) {
+            TextView view = (TextView) super.getView(position, convertView, parent);
+            WeekBuilder.Row row = getItem(position);
+            if (row != null && row.time != null && row.time.equals(sNextUpcomingZman)) {
+                view.setText(row.text + (Utils.isLocaleHebrew(getContext()) ? " ➤ " : " ◄ "));
+            }
+            if (sSharedPreferences.getBoolean("customTextColor", false)) {
+                view.setTextColor(sSharedPreferences.getInt("tColor", 0xFFFFFFFF));
+            }
+            return view;
+        }
+    }
+
+    /** Shows the name of the place over the week, looked up only when the place is another one (or it was not found last time). */
+    private void showWeeklyLocationName() {
+        String place = sLatitude + "," + sLongitude + ","
+                + (sSharedPreferences.getBoolean("useAdvanced", false) ? sSharedPreferences.getString("advancedLN", "") : "");
+        if (place.equals(mWeeklyNamePlace)) {
+            return;
+        }
+        mWeeklyNamePlace = place;
+        mLocationResolver.getFullLocationName(true, locationName -> mActivity.runOnUiThread(() -> {
+            if (binding == null || !place.equals(mWeeklyNamePlace)) {
+                return;// the place changed meanwhile
+            }
+            if (locationName != null) {
+                mLocationName.setText(locationName);
+            } else {
+                mWeeklyNamePlace = null;
+            }
+        }));
     }
 
     /**
@@ -1858,11 +1519,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                 sJewishDateInfo.setLocalDate(today);
                 mCalendarButton.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, Utils.getCurrentCalendarDrawable(sSettingsPreferences, sCurrentDateShown));
                 setShabbatBannerColors(false);
-                if (sSharedPreferences.getBoolean("weeklyMode", false)) {
-                    updateWeeklyZmanim();
-                } else {
-                    updateDailyZmanim();
-                }
+                refreshZmanim();
                 mHandler.removeCallbacks(mZmanimUpdater);
                 mHandler.postDelayed(mZmanimUpdater, millisUntilNextDayStart(zone));// run again at the next 12:00:01am
             };
@@ -2132,16 +1789,11 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                 resolveElevation(() -> {// recreate the zmanim calendar object because it might have changed. Lat, Long, Elevation, or settings might have changed
                     instantiateZmanimCalendar();
                     sROZmanimCalendar.setLocalDate(sCurrentDateShown);// make sure date doesn't change
-                    setNextUpcomingZman();
-                    if (sSharedPreferences.getBoolean("weeklyMode", false)) {
+                    if (isWeeklyMode()) {
                         updateWeeklyTextViewTextColor();
-                        updateWeeklyZmanim();
-                    } else {
-                        updateDailyZmanim();
-                        if (mNestedScrollView != null) {
-                            mNestedScrollView.scrollTo(0, mCurrentPosition);
-                        }
                     }
+                    refreshZmanim(restoreScroll());
+                    setNextUpcomingZman();
                     // update the zmanim notifications if the user changed the settings to start showing them
                     PendingIntent zmanimPendingIntent = PendingIntent.getBroadcast(
                             mContext,
@@ -2176,14 +1828,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
             sCurrentDateShown = today;
             sROZmanimCalendar.setLocalDate(sCurrentDateShown);
             sJewishDateInfo.setLocalDate(sCurrentDateShown);
-            if (sSharedPreferences.getBoolean("weeklyMode", false)) {
-                updateWeeklyZmanim();
-            } else {
-                updateDailyZmanim();
-                if (mNestedScrollView != null) {
-                    mNestedScrollView.scrollTo(0, mCurrentPosition);
-                }
-            }
+            refreshZmanim(restoreScroll());
         }
         sLastTodayDate = today;
 
@@ -2194,27 +1839,10 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
 
     private void setCustomThemeColors() {
         if (mLayout != null && mCalendarButton != null && sSharedPreferences != null && binding != null) {
-            if (sSharedPreferences.getBoolean("useImage", false)) {
-                String imagePath = sSharedPreferences.getString("imageLocation", "");
-                if (!imagePath.isEmpty()) {
-                    // Get screen dimensions to use as target width/height
-                    android.util.DisplayMetrics displayMetrics = getResources().getDisplayMetrics();
-                    int reqWidth = displayMetrics.widthPixels;
-                    int reqHeight = displayMetrics.heightPixels;
-
-                    // First decode with inJustDecodeBounds=true to check dimensions without loading into memory
-                    BitmapFactory.Options options = new BitmapFactory.Options();
-                    options.inJustDecodeBounds = true;
-                    BitmapFactory.decodeFile(imagePath, options);
-                    options.inSampleSize = calculateInSampleSize(options, reqWidth, reqHeight);
-                    options.inJustDecodeBounds = false;// Decode bitmap with inSampleSize set
-                    Bitmap bitmap = BitmapFactory.decodeFile(imagePath, options);
-
-                    if (bitmap != null) {
-                        Drawable drawable = new BitmapDrawable(getResources(), bitmap);
-                        mLayout.setBackground(drawable);
-                    }
-                }
+            boolean useImage = sSharedPreferences.getBoolean("useImage", false);
+            if (!useImage) mBackground.clear();
+            if (useImage) {
+                mBackground.load(sSharedPreferences.getString("imageLocation", ""));
             } else if (sSharedPreferences.getBoolean("customBackgroundColor", false) &&
                     !sSharedPreferences.getBoolean("useDefaultBackgroundColor", false)) {
                 int bgColor = sSharedPreferences.getInt("bColor", 0x32312C);
@@ -2273,6 +1901,17 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
 
     @Override
     public void onDestroyView() {
+        mListRequest.incrementAndGet();
+        mOnListShown.clear();
+        mShownWeek = null;
+        mWeeklyNamePlace = null;
+        mNextZmanRequest.incrementAndGet();
+        if (mBackground != null) mBackground.clear();
+        mBackground = null;
+        mLayout = null;
+        if (mMainRecyclerView != null) mMainRecyclerView.setAdapter(null);
+        mMainRecyclerView = null;
+        mExpandedDate = null;
         super.onDestroyView();
         if (mShowcase != null) {
             mShowcase.cancel();// shown again the next time the list is
@@ -2459,25 +2098,18 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                                 sROZmanimCalendar.setLocalDate(sCurrentDateShown);
                                 createBackgroundThreadForNextUpcomingZman();
                                 sJewishDateInfo.setLocalDate(sCurrentDateShown);
-                                if (sSharedPreferences.getBoolean("weeklyMode", false)) {
+                                if (isWeeklyMode()) {
                                     updateWeeklyTextViewTextColor();
-                                    updateWeeklyZmanim();
-                                    if (binding != null) {
-                                        binding.shimmerLayout.setVisibility(View.GONE);
-                                        setWeeklyViewVisibility(true);
-                                    }
-                                } else {// the shimmer keeps animating while the zmanim are calculated in the background
-                                    // often the same place as shown already: the list then stays as it is, where the user scrolled it to
-                                    showDailyZmanimWhenReady(true, () -> {
-                                        if (mNestedScrollView != null && binding != null && binding.shimmerLayout.getVisibility() == View.VISIBLE) {
-                                            mNestedScrollView.scrollTo(0, mCurrentPosition);
-                                        }
-                                        if (binding != null) {
-                                            binding.shimmerLayout.setVisibility(View.GONE);
-                                            setWeeklyViewVisibility(false);
-                                        }
-                                    });
                                 }
+                                // the shimmer keeps animating while the zmanim are calculated in the background. Often it is the same
+                                // place as shown already: the list then stays as it is, where the user scrolled it to
+                                Runnable restoreScroll = restoreScroll();
+                                refreshZmanim(() -> {
+                                    if (binding.shimmerLayout.getVisibility() == View.VISIBLE) {
+                                        restoreScroll.run();
+                                    }
+                                    revealZmanim();
+                                });
                                 if (mCalendarButton != null) {
                                     mCalendarButton.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, Utils.getCurrentCalendarDrawable(sSettingsPreferences, sCurrentDateShown));
                                 }
