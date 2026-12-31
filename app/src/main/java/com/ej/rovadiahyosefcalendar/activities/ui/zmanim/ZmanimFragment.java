@@ -18,7 +18,6 @@ import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivit
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sSettingsPreferences;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sSharedPreferences;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sViewPager;
-import static com.ej.rovadiahyosefcalendar.classes.Utils.calculateInSampleSize;
 import static com.ej.rovadiahyosefcalendar.classes.Utils.getCurrentCalendarDrawableDark;
 import static com.ej.rovadiahyosefcalendar.classes.Utils.getCurrentCalendarDrawableLight;
 import static com.ej.rovadiahyosefcalendar.classes.Utils.inputStreamToString;
@@ -34,10 +33,6 @@ import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
-import android.graphics.drawable.BitmapDrawable;
-import android.graphics.drawable.Drawable;
 import android.location.Location;
 import android.location.LocationManager;
 import android.net.Uri;
@@ -134,6 +129,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import kotlin.Unit;
@@ -150,6 +146,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
     private boolean mIsTwoPane;
     private Context mContext;
     private FragmentActivity mActivity;
+    private final AtomicInteger mWeekRequest = new AtomicInteger();
     private Handler mHandler = null;
     /** Better weather / terrain / haze data (or a visible sunrise) for the place shown arrived: rebuild and redraw. */
     private final Function2<Double, Double, Unit> mRefractionListener = (lat, lon) -> {
@@ -171,12 +168,15 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                 if (sSharedPreferences.getBoolean("weeklyMode", false)) {
                     ROZmanimCalendar calendar = sROZmanimCalendar;
                     LocalDate dateShown = sCurrentDateShown;
+                    int week = mWeekRequest.incrementAndGet();
                     BACKGROUND_EXECUTOR.execute(() -> {
-                        warmUpWeek(calendar.getCopy(), dateShown);
+                        if (week != mWeekRequest.get()) return;
+                        warmUpWeek(calendar.getCopy(), dateShown, week);
+                        if (week != mWeekRequest.get()) return;
                         Handler h = mHandler;
                         if (h != null) {
                             h.post(() -> {
-                                if (binding != null && calendar == sROZmanimCalendar && Objects.equals(dateShown, sCurrentDateShown)
+                                if (week == mWeekRequest.get() && binding != null && calendar == sROZmanimCalendar && Objects.equals(dateShown, sCurrentDateShown)
                                         && sSharedPreferences.getBoolean("weeklyMode", false)) {
                                     updateWeeklyZmanim();// from the warmed caches: quick
                                 }
@@ -203,13 +203,14 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
      * Calculates the sunrises and sunsets of the week shown (and a day on each side), so that the weekly view, drawn on the main
      * thread, finds them in the calculator's caches. A copy of the calendar shares the calculator and its caches.
      */
-    private static void warmUpWeek(ROZmanimCalendar calendar, @Nullable LocalDate dateShown) {
+    private void warmUpWeek(ROZmanimCalendar calendar, @Nullable LocalDate dateShown, int week) {
         if (dateShown == null) {
             return;
         }
         try {
             LocalDate sunday = dateShown.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY));
             for (int i = -1; i <= 7; i++) {
+                if (week != mWeekRequest.get()) return;
                 calendar.setLocalDate(sunday.plusDays(i));
                 calendar.getSeaLevelSunrise();
                 calendar.getSunrise();
@@ -263,14 +264,15 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
      * with each other or with the screen. See {@link #showDailyZmanimWhenReady(Runnable)} and {@link #setNextUpcomingZman(boolean)}.
      */
     private static final ExecutorService BACKGROUND_EXECUTOR = Executors.newSingleThreadExecutor();
-    private int mNextZmanRequest;// only the latest request's result is used
-    private int mDailyListRequest;// same for the zmanim list
+    private final AtomicInteger mNextZmanRequest = new AtomicInteger();// only the latest request's result is used
+    private final AtomicInteger mDailyListRequest = new AtomicInteger();// same for the zmanim list
     private boolean mDailyListMustRedraw = true;// something besides the data changed since the list was drawn (a setting, the date)
     private Instant mDailyListNextZman;// the next zman marked in the list as drawn
     private int mLatestBackgroundDailyListRequest;// the newest request calculated in the background, see showDailyZmanimWhenReady
 
     //android views:
     private View mLayout;
+    private CalendarBackground mBackground;
     private TextView mShabbatModeBanner;
     private RecyclerView mMainRecyclerView;
     private NestedScrollView mNestedScrollView;
@@ -341,6 +343,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
         super.onCreate(savedInstanceState);
 
         mLayout = binding.mainLayout;
+        mBackground = new CalendarBackground(mLayout);
         mIsTwoPane = getResources().getBoolean(R.bool.is_two_pane);
         mHandler = new Handler(mContext.getMainLooper());
         RefractionRepository.addListener(mRefractionListener);
@@ -999,7 +1002,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
 
     @SuppressLint("NotifyDataSetChanged")
     private void updateDailyZmanim() {
-        mDailyListRequest++;// a list still being calculated in the background (see showDailyZmanimWhenReady) is now out of date
+        mDailyListRequest.incrementAndGet();// a list still being calculated in the background (see showDailyZmanimWhenReady) is now out of date
         mDailyListMustRedraw = true;
         updateDailyZmanim(null);
     }
@@ -1025,28 +1028,32 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
         if (!onlyNewData) {
             mDailyListMustRedraw = true;// also if a request for new data replaces this one
         }
-        int request = ++mDailyListRequest;
+        int request = mDailyListRequest.incrementAndGet();
         mLatestBackgroundDailyListRequest = request;
         LocalDate dateShown = sCurrentDateShown;
         ROZmanimCalendar calendar = sROZmanimCalendar;
         Context context = mContext;
+        Handler handler = mHandler;
         BACKGROUND_EXECUTOR.execute(() -> {
-            List<ZmanListEntry> zmanim;
-            try {
-                zmanim = DailyEntriesBuilder.build(context, false);
-            } catch (RuntimeException e) {// e.g. the shared calendar changed while it was being read
-                zmanim = null;
+            // Keep the completion callback even if a synchronous redraw superseded the queued build.
+            List<ZmanListEntry> zmanim = null;
+            if (request == mDailyListRequest.get()) {
+                try {
+                    zmanim = DailyEntriesBuilder.build(context, false);
+                } catch (RuntimeException e) {// e.g. the shared calendar changed while it was being read
+                    Log.w("ZmanimFragment", "Background list build failed", e);
+                }
             }
             List<ZmanListEntry> result = zmanim;
-            mHandler.post(() -> {
-                if (binding == null) {
+            handler.post(() -> {
+                if (handler != mHandler || binding == null) {
                     return;
                 }
-                if (request == mDailyListRequest) {
+                if (request == mDailyListRequest.get()) {
                     boolean stillValid = result != null && calendar == sROZmanimCalendar && Objects.equals(dateShown, sCurrentDateShown);
                     updateDailyZmanim(stillValid ? result : null);
                     onShown.run();
-                } else if (mLatestBackgroundDailyListRequest != mDailyListRequest) {
+                } else if (mLatestBackgroundDailyListRequest != mDailyListRequest.get()) {
                     onShown.run();// a newer list was already shown (calculated on the main thread by updateDailyZmanim())
                 }// otherwise a newer background calculation is still running, and its onShown runs once its list is shown
             });
@@ -1265,17 +1272,19 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
         ROZmanimCalendar calendar = sROZmanimCalendar.getCopy();
         JewishDateInfo jewishDateInfo = sJewishDateInfo.getCopy();
         LocalDate dateShown = sCurrentDateShown;
-        int request = ++mNextZmanRequest;
+        int request = mNextZmanRequest.incrementAndGet();
         BACKGROUND_EXECUTOR.execute(() -> {
+            if (request != mNextZmanRequest.get()) return;
             ZmanListEntry nextZman = ZmanimFactory.getNextUpcomingZman(dateShown, calendar, jewishDateInfo, sSettingsPreferences, sSharedPreferences);
             Instant next = nextZman == null || nextZman.getZman() == null
                     ? Instant.now().plusSeconds(30)// try again in 30 seconds
                     : nextZman.getZman();
+            if (request != mNextZmanRequest.get()) return;
             // today's visible sunrise was asked for above: tomorrow's is calculated after it, ready for a swipe to the next day
             calendar.setLocalDate(LocalDate.now(calendar.getGeoLocation().getZoneId()).plusDays(1));
             calendar.getHaNetz();
             mHandler.post(() -> {
-                if (request != mNextZmanRequest || binding == null) {
+                if (request != mNextZmanRequest.get() || binding == null) {
                     return;// a newer request replaced this one, or the screen is gone
                 }
                 boolean arrowMoved = !next.equals(sNextUpcomingZman);
@@ -1438,6 +1447,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
     }
 
     private void updateWeeklyZmanim() {
+        mWeekRequest.incrementAndGet();
         LocalDate backup = sCurrentDateShown;
         LocalDate sunday = sCurrentDateShown.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY));
         boolean sameWeek = sunday.equals(mWeeklyListSunday);
@@ -1600,7 +1610,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
         if (sSharedPreferences.getBoolean("isZmanimInHebrew", false)) {
             for (ZmanListEntry zman : zmanim) {
                 if (zman.isNoteworthyZman()) {
-                    String zmanTime = zman.getZman() == null ? "XX:XX" : Utils.formatZmanTime(mContext, zman);
+                    String zmanTime = zman.getZman() == null ? "XX:XX" : Utils.formatZmanTime(mContext, zman, sROZmanimCalendar.getGeoLocation().getZoneId());
                     if (!Utils.isLocaleHebrew(mContext)) {
                         mZmanimForAnnouncements.add(zmanTime + " :" + zman.getTitle().replaceAll("\\(.*\\)", "").trim());
                     } else {
@@ -1612,7 +1622,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
         } else {
             for (ZmanListEntry zman : zmanim) {
                 if (zman.isNoteworthyZman()) {
-                    String zmanTime = zman.getZman() == null ? "XX:XX" : Utils.formatZmanTime(mContext, zman);
+                    String zmanTime = zman.getZman() == null ? "XX:XX" : Utils.formatZmanTime(mContext, zman, sROZmanimCalendar.getGeoLocation().getZoneId());
                     mZmanimForAnnouncements.add(zman.getTitle().replaceAll("\\(.*\\)", "").trim() + ": " + zmanTime);
                     zmansToRemove.add(zman);
                 }
@@ -1624,7 +1634,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
         String[] shortZmanim = new String[zmanim.size()];
         if (sSharedPreferences.getBoolean("isZmanimInHebrew", false)) {
             for (ZmanListEntry zman : zmanim) {
-                String zmanTime = zman.getZman() == null ? "XX:XX" : Utils.formatZmanTime(mContext, zman);
+                String zmanTime = zman.getZman() == null ? "XX:XX" : Utils.formatZmanTime(mContext, zman, sROZmanimCalendar.getGeoLocation().getZoneId());
                 if (!Utils.isLocaleHebrew(mContext)) {
                     shortZmanim[zmanim.indexOf(zman)] = zmanTime + " :" + zman.getTitle()
                             .replace("סוף זמן ", "")
@@ -1644,7 +1654,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
             }
         } else {
             for (ZmanListEntry zman : zmanim) {
-                String zmanTime = zman.getZman() == null ? "XX:XX" : Utils.formatZmanTime(mContext, zman);
+                String zmanTime = zman.getZman() == null ? "XX:XX" : Utils.formatZmanTime(mContext, zman, sROZmanimCalendar.getGeoLocation().getZoneId());
                 shortZmanim[zmanim.indexOf(zman)] = zman.getTitle()
                         .replace("Earliest ", "")
                         .replace("Sof Zeman ", "")
@@ -2194,27 +2204,10 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
 
     private void setCustomThemeColors() {
         if (mLayout != null && mCalendarButton != null && sSharedPreferences != null && binding != null) {
-            if (sSharedPreferences.getBoolean("useImage", false)) {
-                String imagePath = sSharedPreferences.getString("imageLocation", "");
-                if (!imagePath.isEmpty()) {
-                    // Get screen dimensions to use as target width/height
-                    android.util.DisplayMetrics displayMetrics = getResources().getDisplayMetrics();
-                    int reqWidth = displayMetrics.widthPixels;
-                    int reqHeight = displayMetrics.heightPixels;
-
-                    // First decode with inJustDecodeBounds=true to check dimensions without loading into memory
-                    BitmapFactory.Options options = new BitmapFactory.Options();
-                    options.inJustDecodeBounds = true;
-                    BitmapFactory.decodeFile(imagePath, options);
-                    options.inSampleSize = calculateInSampleSize(options, reqWidth, reqHeight);
-                    options.inJustDecodeBounds = false;// Decode bitmap with inSampleSize set
-                    Bitmap bitmap = BitmapFactory.decodeFile(imagePath, options);
-
-                    if (bitmap != null) {
-                        Drawable drawable = new BitmapDrawable(getResources(), bitmap);
-                        mLayout.setBackground(drawable);
-                    }
-                }
+            boolean useImage = sSharedPreferences.getBoolean("useImage", false);
+            if (!useImage) mBackground.clear();
+            if (useImage) {
+                mBackground.load(sSharedPreferences.getString("imageLocation", ""));
             } else if (sSharedPreferences.getBoolean("customBackgroundColor", false) &&
                     !sSharedPreferences.getBoolean("useDefaultBackgroundColor", false)) {
                 int bgColor = sSharedPreferences.getInt("bColor", 0x32312C);
@@ -2273,6 +2266,12 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
 
     @Override
     public void onDestroyView() {
+        mDailyListRequest.incrementAndGet();
+        mWeekRequest.incrementAndGet();
+        mNextZmanRequest.incrementAndGet();
+        if (mBackground != null) mBackground.clear();
+        mBackground = null;
+        mLayout = null;
         super.onDestroyView();
         if (mShowcase != null) {
             mShowcase.cancel();// shown again the next time the list is

@@ -106,7 +106,7 @@ public class ZmanAdapter extends RecyclerView.Adapter<ZmanAdapter.ZmanViewHolder
                 return false;
             }
             if (a.getZman() != null && (a.getZman().equals(shownNext) != b.getZman().equals(next)
-                    || (!a.getZman().equals(b.getZman()) && !Utils.formatZmanTime(context, a).equals(Utils.formatZmanTime(context, b))))) {
+                    || (!a.getZman().equals(b.getZman()) && !Utils.formatZmanTime(context, a, sROZmanimCalendar.getGeoLocation().getZoneId()).equals(Utils.formatZmanTime(context, b, sROZmanimCalendar.getGeoLocation().getZoneId()))))) {
                 return false;
             }
         }
@@ -134,7 +134,7 @@ public class ZmanAdapter extends RecyclerView.Adapter<ZmanAdapter.ZmanViewHolder
             if (zman == null) {
                 zmanTime = "XX:XX";
             } else {
-                zmanTime = Utils.formatZmanTime(context, zmanim.get(position));
+                zmanTime = Utils.formatZmanTime(context, zmanim.get(position), sROZmanimCalendar.getGeoLocation().getZoneId());
             }
             if (zmanim.get(position).isZman()) {
                 if (zmanim.get(position).getZmanListEntryType() == FAST_ENDS_ZMAN ||

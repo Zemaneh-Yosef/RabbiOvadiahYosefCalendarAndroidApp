@@ -608,7 +608,7 @@ public class SiddurFragment extends Fragment {
             }
             // end of dimming code
 
-            String sunset = Utils.formatZmanTime(mContext, currentZmanimCalendar.getSunset() != null ? currentZmanimCalendar.getSunset() : Instant.now(), SecondTreatment.ROUND_EARLIER);
+            String sunset = Utils.formatZmanTime(mContext, currentZmanimCalendar.getSunset() != null ? currentZmanimCalendar.getSunset() : Instant.now(), SecondTreatment.ROUND_EARLIER, currentZmanimCalendar.getGeoLocation().getZoneId());
 
             CustomPreferenceView bh = findPreference("siddur_birchat_hamazon");
             if (bh != null) {

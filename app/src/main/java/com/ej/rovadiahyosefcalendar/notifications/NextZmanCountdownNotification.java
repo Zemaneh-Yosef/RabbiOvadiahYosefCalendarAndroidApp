@@ -232,9 +232,9 @@ public class NextZmanCountdownNotification extends Service {
 
         String text;
         if (mSharedPreferences.getBoolean("isZmanimInHebrew", false)) {
-            text = String.format("%s : %s", Utils.formatZmanTime(this, zman), zman.getTitle());
+            text = String.format("%s : %s", Utils.formatZmanTime(this, zman, mROZmanimCalendar.getGeoLocation().getZoneId()), zman.getTitle());
         } else {
-            text = zman.getTitle() + " is at " + Utils.formatZmanTime(this, zman);
+            text = zman.getTitle() + " is at " + Utils.formatZmanTime(this, zman, mROZmanimCalendar.getGeoLocation().getZoneId());
         }
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)

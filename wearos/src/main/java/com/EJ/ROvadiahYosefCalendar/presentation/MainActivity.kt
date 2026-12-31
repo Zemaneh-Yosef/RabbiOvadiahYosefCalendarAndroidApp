@@ -881,7 +881,7 @@ class MainActivity : ComponentActivity() {
         val hebrew = sharedPref.getBoolean("isZmanimInHebrew", false)
         for (entry in zmanim) {
             if (entry.isZman) {
-                val zmanTime = Utils.formatZmanTime(this, entry)
+                val zmanTime = Utils.formatZmanTime(this, entry, mROZmanimCalendar.geoLocation.zoneId)
                 entry.displayText = if (hebrew) zmanTime + " :" + entry.title else entry.title + ": " + zmanTime
             }
         }
@@ -1301,7 +1301,7 @@ class MainActivity : ComponentActivity() {
                             if (refreshing.not()) {
                                 if (zmanimList[index].isZman) {
                                     val zmanTitleAndTime: String = zmanimList[index].displayText ?: run {
-                                        val zmanTime = Utils.formatZmanTime(context, zmanimList[index])
+                                        val zmanTime = Utils.formatZmanTime(context, zmanimList[index], mROZmanimCalendar.geoLocation.zoneId)
                                         if (sharedPref.getBoolean("isZmanimInHebrew", false)) {
                                             zmanTime + " :" + zmanimList[index].title
                                         } else {

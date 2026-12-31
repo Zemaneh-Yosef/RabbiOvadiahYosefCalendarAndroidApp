@@ -61,7 +61,8 @@ public class CombinedTekufaNotifications extends BroadcastReceiver {
 
         Uri alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
 
-        Instant earlierTekufaTime = findEarlierTekufaTime(jewishDateInfo, LocalDate.now(new LocationResolver(context, null).getZoneID()));
+        java.time.ZoneId zone = new LocationResolver(context, null).getZoneID();
+        Instant earlierTekufaTime = findEarlierTekufaTime(jewishDateInfo, LocalDate.now(zone));
         if (earlierTekufaTime == null) {return;}// it should never be null, but just in case
 
         Duration HALF_HOUR = Duration.ofMinutes(30);
@@ -78,15 +79,15 @@ public class CombinedTekufaNotifications extends BroadcastReceiver {
         String title;
         if (Utils.isLocaleHebrew(context)) {
             contentText = "התקופות משתנות היום ב "
-                    + Utils.formatZmanTime(context, earlierTekufaTime, SecondTreatment.ROUND_LATER) + "/" + Utils.formatZmanTime(context, tekufaTime, SecondTreatment.ROUND_EARLIER) + ". " +
+                    + Utils.formatZmanTime(context, earlierTekufaTime, SecondTreatment.ROUND_LATER, zone) + "/" + Utils.formatZmanTime(context, tekufaTime, SecondTreatment.ROUND_EARLIER, zone) + ". " +
                     "נא לא לשתות מים מ- " +
-                    Utils.formatZmanTime(context, halfHourBefore, SecondTreatment.ROUND_LATER) + " - " + Utils.formatZmanTime(context, halfHourAfterPlus21Minutes, SecondTreatment.ROUND_LATER);
+                    Utils.formatZmanTime(context, halfHourBefore, SecondTreatment.ROUND_LATER, zone) + " - " + Utils.formatZmanTime(context, halfHourAfterPlus21Minutes, SecondTreatment.ROUND_LATER, zone);
             title = "התקופות משתנות";
         } else {
             contentText = "The tekufas (seasons) change today at "
-                    + Utils.formatZmanTime(context, earlierTekufaTime, SecondTreatment.ROUND_LATER) + "/" + Utils.formatZmanTime(context, tekufaTime, SecondTreatment.ROUND_EARLIER) +
+                    + Utils.formatZmanTime(context, earlierTekufaTime, SecondTreatment.ROUND_LATER, zone) + "/" + Utils.formatZmanTime(context, tekufaTime, SecondTreatment.ROUND_EARLIER, zone) +
                     ". Preferably, do not drink water from " +
-                    Utils.formatZmanTime(context, halfHourBefore, SecondTreatment.ROUND_LATER) + " - " + Utils.formatZmanTime(context, halfHourAfterPlus21Minutes, SecondTreatment.ROUND_LATER);
+                    Utils.formatZmanTime(context, halfHourBefore, SecondTreatment.ROUND_LATER, zone) + " - " + Utils.formatZmanTime(context, halfHourAfterPlus21Minutes, SecondTreatment.ROUND_LATER, zone);
             title = "Tekufa/Season Change";
         }
         HebrewDateFormatter hebrewDateFormatter = new HebrewDateFormatter();

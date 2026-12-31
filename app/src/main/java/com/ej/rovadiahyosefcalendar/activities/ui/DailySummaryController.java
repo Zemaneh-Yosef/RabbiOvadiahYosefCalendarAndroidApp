@@ -313,7 +313,7 @@ public class DailySummaryController {
 
             ROZmanimCalendar tomorrow = sROZmanimCalendar.getCopy();
             tomorrow.setLocalDate(tomorrow.getLocalDate().plusDays(1));
-            String alotHashacharForTomorrow = Utils.formatZmanTime(mContext, tomorrow.getAlotHashachar(), SecondTreatment.ROUND_EARLIER);
+            String alotHashacharForTomorrow = Utils.formatZmanTime(mContext, tomorrow.getAlotHashachar(), SecondTreatment.ROUND_EARLIER, sROZmanimCalendar.getGeoLocation().getZoneId());
 
             mBinding.nightOfChanuka.setText(new StringBuilder(mContext.getString(R.string.chanukah_night))
                     .append(" ")
@@ -326,18 +326,18 @@ public class DailySummaryController {
                         .append(" (")
                         .append(mContext.getString(R.string.earliest).toLowerCase())
                         .append(" ")
-                        .append(Utils.formatZmanTime(mContext, sROZmanimCalendar.getPlagHaminchaYalkutYosef(), SecondTreatment.ROUND_LATER))
+                        .append(Utils.formatZmanTime(mContext, sROZmanimCalendar.getPlagHaminchaYalkutYosef(), SecondTreatment.ROUND_LATER, sROZmanimCalendar.getGeoLocation().getZoneId()))
                         .append(")\n")
                         .append(mContext.getString(R.string.leave_enough_oil_to_burn_until))
                         .append(" ")
-                        .append(Utils.formatZmanTime(mContext, getTimeOffset(sROZmanimCalendar.getTzeit(), Duration.of(30, ChronoUnit.MINUTES)), SecondTreatment.ROUND_EARLIER)));
+                        .append(Utils.formatZmanTime(mContext, getTimeOffset(sROZmanimCalendar.getTzeit(), Duration.of(30, ChronoUnit.MINUTES)), SecondTreatment.ROUND_EARLIER, sROZmanimCalendar.getGeoLocation().getZoneId())));
                 mBinding.fullWindowLightingTime.setVisibility(View.GONE);
             } else if (sJewishDateInfo.getJewishCalendar().getDayOfWeek() == Calendar.SATURDAY) {
                 mBinding.lchatchilaLightingTime.setMaxLines(2);
                 mBinding.lchatchilaLightingTime.setPaintFlags(mBinding.fullWindowLightingTime.getPaintFlags());
                 mBinding.lchatchilaLightingTime.setText(new StringBuilder(mContext.getString(R.string.light_after_havdala))
                         .append(" (")
-                        .append(Utils.formatZmanTime(mContext, getShabbatEndsZman(), SecondTreatment.ROUND_LATER))
+                        .append(Utils.formatZmanTime(mContext, getShabbatEndsZman(), SecondTreatment.ROUND_LATER, sROZmanimCalendar.getGeoLocation().getZoneId()))
                         .append(")")
                         .append(mContext.getString(R.string.before_dawn))
                         .append(" (")
@@ -349,13 +349,13 @@ public class DailySummaryController {
                 mBinding.lchatchilaLightingTime.setPaintFlags(mBinding.nightOfChanuka.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);// underline
                 mBinding.lchatchilaLightingTime.setText(new StringBuilder(mContext.getString(R.string.ideal))
                         .append(" ")
-                        .append(Utils.formatZmanTime(mContext, sROZmanimCalendar.getTzeit(), SecondTreatment.ROUND_LATER))
+                        .append(Utils.formatZmanTime(mContext, sROZmanimCalendar.getTzeit(), SecondTreatment.ROUND_LATER, sROZmanimCalendar.getGeoLocation().getZoneId()))
                         .append(" - ")
-                        .append(Utils.formatZmanTime(mContext, getTimeOffset(sROZmanimCalendar.getTzeit(), Duration.of(30, ChronoUnit.MINUTES)), SecondTreatment.ROUND_EARLIER)));
+                        .append(Utils.formatZmanTime(mContext, getTimeOffset(sROZmanimCalendar.getTzeit(), Duration.of(30, ChronoUnit.MINUTES)), SecondTreatment.ROUND_EARLIER, sROZmanimCalendar.getGeoLocation().getZoneId())));
 
                 mBinding.fullWindowLightingTime.setText(new StringBuilder(mContext.getString(R.string.earliest))
                         .append(" ")
-                        .append(Utils.formatZmanTime(mContext, sROZmanimCalendar.getPlagHaminchaYalkutYosef(), SecondTreatment.ROUND_LATER))
+                        .append(Utils.formatZmanTime(mContext, sROZmanimCalendar.getPlagHaminchaYalkutYosef(), SecondTreatment.ROUND_LATER, sROZmanimCalendar.getGeoLocation().getZoneId()))
                         .append(" • ")
                         .append(mContext.getString(R.string.latest))
                         .append(" ")

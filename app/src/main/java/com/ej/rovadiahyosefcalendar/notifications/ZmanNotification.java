@@ -91,7 +91,7 @@ public class ZmanNotification extends BroadcastReceiver {
             //no need to reset the jewish calendar since we are only using it to check if tomorrow is shabbat/yom tov, but keep in mind that the date is set to tomorrow
 
             Instant zmanAsInstant = Instant.ofEpochMilli(Long.parseLong(zmanTime));
-            String time = Utils.formatZmanTime(context, zmanAsInstant, SecondTreatment.values()[secondsTreatment]);
+            String time = Utils.formatZmanTime(context, zmanAsInstant, SecondTreatment.values()[secondsTreatment], zone);
             String displayedText;
             if (mSharedPreferences.getBoolean("isZmanimInHebrew", false)) {
                 displayedText = String.format("%s : %s", time, zmanName);

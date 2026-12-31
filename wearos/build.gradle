@@ -4,6 +4,7 @@ plugins {
 }
 
 android {
+    sourceSets.main.java.srcDir '../shared/src/main/java'
     namespace 'com.EJ.ROvadiahYosefCalendar'
     compileSdk 37
     compileSdkMinor 1

@@ -11,9 +11,10 @@ import android.os.Build;
 
 import com.EJ.ROvadiahYosefCalendar.R;
 
+import com.zemanehyosef.time.ZmanTime;
+
 import java.time.Instant;
 import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
 /**
@@ -29,10 +30,7 @@ public class Utils {
     }
 
     public static String dateFormatPattern(Context context, boolean showSeconds) {
-        return (Utils.isLocaleHebrew(context) ? "H" : "h")
-                + ":mm"
-                + (showSeconds ? ":ss" : "")
-                + (Utils.isLocaleHebrew(context) ? "" : " a");
+        return ZmanTime.pattern(isLocaleHebrew(context), showSeconds);
     }
 
     public static String formatZmanTime(Context context, ZmanListEntry zmanListEntry) {
@@ -67,32 +65,19 @@ public class Utils {
     private static String formatZmanTime(Context context, Instant zman, SecondTreatment secondTreatment, boolean showSeconds) {
         SharedPreferences sharedPreferences = context.getSharedPreferences(SHARED_PREF, MODE_PRIVATE);
         ZoneId timezone = LocationResolver.getLastGeoLocation(sharedPreferences).getZoneId();
-        Locale contextLocale = context
-                .getResources()
-                .getConfiguration()
-                .getLocales()
-                .get(0);
-        DateTimeFormatter noSecondDateFormat = DateTimeFormatter.ofPattern(dateFormatPattern(context,false))
-                .withLocale(contextLocale)
-                .withZone(timezone);
-        DateTimeFormatter yesSecondDateFormat = DateTimeFormatter.ofPattern(dateFormatPattern(context,true))
-                .withLocale(contextLocale)
-                .withZone(timezone);
+        return formatZmanTime(context, zman, secondTreatment, showSeconds, timezone);
+    }
 
-        String zmanTime;
-        if (secondTreatment == SecondTreatment.ALWAYS_DISPLAY || showSeconds) {
-            zmanTime = yesSecondDateFormat.format(zman);
-        } else {
-            Instant zmanInstant = zman;
-            // the seconds within the minute, as on the phone (the epoch second is always over 40, so every zman was a minute late)
-            int second = zman.atZone(timezone).getSecond();
-            if (second > 40 || (second > 20 && secondTreatment == SecondTreatment.ROUND_LATER)) {
-                zmanInstant = Utils.addMinuteToZman(zman);
-            }
+    public static String formatZmanTime(Context context, ZmanListEntry entry, ZoneId timezone) {
+        boolean showSeconds = context.getSharedPreferences(SHARED_PREF, MODE_PRIVATE).getBoolean("ShowSeconds", false);
+        return formatZmanTime(context, entry.getZman(), entry.getSecondTreatment(), showSeconds, timezone);
+    }
 
-            zmanTime = noSecondDateFormat.format(zmanInstant);
-        }
-        return zmanTime;
+    private static String formatZmanTime(Context context, Instant zman, SecondTreatment secondTreatment, boolean showSeconds, ZoneId timezone) {
+        Locale locale = context.getResources().getConfiguration().getLocales().get(0);
+        return ZmanTime.forLocale(locale, isLocaleHebrew(context)).format(zman, timezone,
+                showSeconds || secondTreatment == SecondTreatment.ALWAYS_DISPLAY,
+                secondTreatment == SecondTreatment.ROUND_LATER);
     }
 
     /**

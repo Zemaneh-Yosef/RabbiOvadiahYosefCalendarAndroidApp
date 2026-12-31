@@ -72,7 +72,7 @@ public class ZmanimAppWidget extends AppWidgetProvider {
             String zman = nextUpcomingZman.getTitle()
                 .replace(zmanimNames.getHalachaBerurahString(), zmanimNames.getAbbreviatedHalachaBerurahString()
                 .replace(zmanimNames.getYalkutYosefString(), zmanimNames.getAbbreviatedYalkutYosefString()));
-            String time = Utils.formatZmanTime(context, nextUpcomingZman);
+            String time = Utils.formatZmanTime(context, nextUpcomingZman, mROZmanimCalendar.getGeoLocation().getZoneId());
             String tachanun = mJewishDateInfo.getIsTachanunSaid()
                 .replace("No Tachanun today", "No Tachanun")
                 .replace("Tachanun only in the morning", "Tachanun morning only")
