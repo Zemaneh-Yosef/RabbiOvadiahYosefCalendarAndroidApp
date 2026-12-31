@@ -44,6 +44,26 @@ class HorizonMemoryTest {
     }
 
     @Test
+    fun pressureKeepsActiveDataAndStoredHorizonsUsable() {
+        val geo = GeoLocation("Test", 31.0, 35.0, 10.0, ZoneOffset.UTC)
+        val stored = RefractionRepository.load(31.0, 35.0)
+        val live = RefractionSupport.calculatorFor(stored, geo)
+        val date = LocalDate.of(2027, 1, 1)
+        val before = live.getUTCSunrise(date, geo, 90.0, true)
+        RefractionSupport.releaseUnusedMemory()
+        RefractionSupport.releaseUnusedMemory()
+        val again = RefractionRepository.cached(31.0, 35.0)
+        assertSame(stored.horizon, again?.horizon)
+        assertEquals(before, live.getUTCSunrise(date, geo, 90.0, true), 0.0)
+        val rebuilt = RefractionSupport.calculatorFor(stored, geo)
+        assertNotSame(live, rebuilt)
+        assertEquals(before, rebuilt.getUTCSunrise(date, geo, 90.0, true), 0.0)
+        data.relaunch()
+        assertNotNull(RefractionRepository.cached(31.0, 35.0)?.horizon)
+        assertEquals(1, downloads)
+    }
+
+    @Test
     fun placesInOneAreaShareItsHorizon() {
         val first = RefractionRepository.load(31.0, 35.0).horizon
         assertNotNull(first)

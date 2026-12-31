@@ -325,6 +325,9 @@ class TerrainTiles @JvmOverloads constructor(
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ShortArray>?) = size > DECODED_KEPT
         }
 
+        /** Active renders own their fetched arrays. The files remain available offline. */
+        internal fun releaseDecodedTiles() = synchronized(decoded) { decoded.clear() }
+
         /** A packed pixel that holds no height (it reads as -500 m, lower than any ground). */
         private const val NO_HEIGHT: Short = 0
         /** The Terrarium height of an empty pixel (R, G and B all 0), m. */

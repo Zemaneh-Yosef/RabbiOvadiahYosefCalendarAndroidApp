@@ -116,6 +116,9 @@ object RefractionRepository {
             if (last.size > 2) last.removeAt(0)
         }
 
+        // Live calendars still share their data through the weak index.
+        @Synchronized fun releaseRecent() { last.clear() }
+
         @Synchronized fun clear() { inUse.clear(); last.clear() }
     }
 
@@ -133,6 +136,7 @@ object RefractionRepository {
 
     @Volatile private var dir: File? = null
     private val memory = RecentData()
+    internal fun releaseRecentData() = memory.releaseRecent()
     private val referenceHaze = ConcurrentHashMap<String, HazeData>()
     private val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "refraction-loader").apply { isDaemon = true } }
     private val listeners = java.util.concurrent.CopyOnWriteArrayList<(Double, Double) -> Unit>()

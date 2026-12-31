@@ -423,7 +423,8 @@ class NetzActivity : AppCompatActivity() {
             val vantage = NetzCountdown.vantageFor(horizonSet, riseAltAz?.get(1) ?: 90.0)
             val renderW = NetzScene.renderWidth(wPx)
             val renderH = NetzScene.renderHeight(wPx, hPx)
-            // (for typical air: the day's only changes the haze, redrawn below in milliseconds)
+            // Keep the geometry stable across changes in air. Only the haze needs repainting.
+            val latestAir by rememberUpdatedState(skyAir ?: SkyAir.TYPICAL)
             val view = if (riseAltAz == null) null else
                 NetzScene.view(lat, lon, horizonSet, vantage, riseAltAz[0], riseAltAz[1], wPx, hPx)
             // The sky in every direction on the screen (see PhysicalSky), for the Sun at skyTime, the day's air, the light pollution
@@ -474,7 +475,6 @@ class NetzActivity : AppCompatActivity() {
             val groundColour by animateFloatAsState(skyImage?.third ?: 0f, tween(SKY_FADE_MS), label = "groundColour")
 
             var panorama by remember { mutableStateOf<Panorama?>(null) }
-            var image by remember { mutableStateOf<ImageBitmap?>(null) }
             LaunchedEffect(view) {
                 if (view == null) return@LaunchedEffect // (the last picture, if any, stays up until the next is ready)
                 // offline with nothing cached: no terrain or Sun, and try again now and then. A picture drawn partly from AWS
@@ -483,7 +483,7 @@ class NetzActivity : AppCompatActivity() {
                 suspend fun renderOnce(preview: Boolean): Panorama? = try {
                     withContext(Dispatchers.IO) {
                         val t0 = SystemClock.elapsedRealtime()
-                        PanoramaRenderer.render(TerrainTiles(cacheDir, terrainKey = view.terrainKey), view, preview) { !isActive }
+                        PanoramaRenderer.render(TerrainTiles(cacheDir, terrainKey = view.terrainKey), view.copy(air = latestAir), preview) { !isActive }
                             ?.also { p ->
                                 val t1 = SystemClock.elapsedRealtime()
                                 p.bitmap // its bitmap made here, off the main thread
@@ -527,13 +527,18 @@ class NetzActivity : AppCompatActivity() {
                 }
             }
 
-            // the picture with the day's haze
-            LaunchedEffect(panorama, skyAir) {
-                val p = panorama ?: return@LaunchedEffect
-                image = withContext(Dispatchers.Default) { (skyAir?.let { PanoramaRenderer.retint(p, it) } ?: p).bitmap.asImageBitmap() }
-            }
-
+            // Keep just the displayed panorama. A retint carries the same skyline and spans as the original.
             val pano = panorama
+            LaunchedEffect(pano, skyAir) {
+                val air = skyAir ?: SkyAir.TYPICAL
+                if (pano == null || pano.view.air == air) return@LaunchedEffect
+                val tinted = withContext(Dispatchers.Default) {
+                    PanoramaRenderer.retint(pano, air)?.also { it.bitmap }
+                }
+                // A full render may have replaced the preview while the haze was being painted.
+                if (tinted != null && panorama === pano && latestAir == air) panorama = tinted
+            }
+            val image = remember(pano) { pano?.bitmap?.asImageBitmap() }
             val scale = wPx.toFloat() / renderW
             // The countdown's sunrise comes from the server's horizon and the traced air, the picture from the tiles and a
             // standard refraction, so they can disagree by a little: shift the drawn Sun by the difference, so that at the

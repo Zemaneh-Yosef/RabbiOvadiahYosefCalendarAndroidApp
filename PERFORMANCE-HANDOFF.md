@@ -1,8 +1,8 @@
 # Calendar performance handoff
 
-Branch `perf/calendar-rendering` starts at `c28d4ede`. Batch 1 covers only formatter and timezone reuse, obsolete calendar work, and custom backgrounds. No device timings or memory savings have been measured. Keep the selected-location date behavior, the 20/40-second display thresholds, and the Israel Motzaeh Shabbat exception. See [calculation invariants](app/CALCULATION-INVARIANTS.md) before changing any calculator cache.
+Branch `perf/calendar-rendering` starts at `c28d4ede`. Batch 1 covers only formatter and timezone reuse, obsolete calendar work, and custom backgrounds. Keep the selected-location date behavior, the 20/40-second display thresholds, and the Israel Motzaeh Shabbat exception. See [calculation invariants](app/CALCULATION-INVARIANTS.md) before changing any calculator cache.
 
-After Batch 2 both debug modules compiled and the phone debug APK assembled. The phone suite passed 262 tests, with 3 skipped and no failures. D8 emitted Kotlin metadata rewriting warnings during packaging. No device or emulator was connected. Batch 3 remains open.
+After Batch 3 both debug modules compiled and the phone debug and instrumentation APKs assembled. The phone suite passed 264 unit tests with 3 skipped. Both new Android tests passed on a disposable emulator. The measurements below cover controlled workloads. Interactive device checks remain open.
 
 ## Verify Batch 1 on a device
 
@@ -32,21 +32,23 @@ Run `./gradlew :app:testDebugUnitTest :wearos:testDebugUnitTest` from the reposi
 
 **Device check** — Compare disk walks and frame times for preview and full renders with cold and warm caches, simultaneous requests, a terrain version change and offline reuse. Check that cache usage returns below the cap after the worker drains.
 
-## Batch 3 — memory
+## Batch 3 — implemented on top of `6d65a676`
 
-### 4. Panorama buffers
+### Panorama buffers
 
-In `classes/netz/HorizonPanorama.kt`, a panorama retains an ARGB pixel array and a lazy bitmap. Each buffer costs roughly width × height × 4 bytes. Inspect preview, full render and retint lifetimes together.
+`Panorama` drops the source ARGB array as soon as Android successfully creates its immutable bitmap. It keeps the skyline and spans for projection and retinting. `NetzActivity` renders with the latest available air and replaces the displayed panorama when haze changes. A late retint cannot replace a newer render. Bitmaps are left to Android to reclaim when no longer displayed.
 
-- Separate the production bitmap owner from raw pixel access used in `NetzTest`. Release redundant storage once the bitmap is ready. Preserve spans for retinting and skyline data for projection. Never recycle a bitmap still being displayed.
-- Compare peak Java and native graphics memory while panning, dragging the time slider, rotating and exiting. Verify transparent sky, horizon alignment and pixel parity for full and retinted renders.
+A temporary emulator probe kept three synthetic 1008 × 1280 panoramas alive and measured Java heap growth after garbage collection. Growth fell from 15,503,360 to 12,288 bytes. Bitmap allocations stayed at 15,482,880 bytes in both runs. This saves roughly 4.9 MiB per retained image at this size. The source and bitmap still overlap during conversion. `PanoramaBitmapTest` checks transparency, terrain color, reuse, retinting and continued access to the previous bitmap.
 
-### 5. Atmospheric caches and memory pressure
+**Device check** — Measure peak Java and graphics memory while panning, scrubbing time, rotating and exiting. Check preview-to-full transitions, changing haze and alignment of the sun with the ridge. Compare frames against the parent commit.
 
-Profile `RefractionSupport.kt`, `RefractionRepository.kt`, `Atmosphere.kt` and `ROYSPACalculator.kt` under `classes/royzmanim`. Existing caches use bounds and weak references. Measure retained bytes, hit rates and recomputation time before changing limits.
+### Atmospheric caches and decoded terrain
 
-- Repeat a fixed route across several saved cities and weeks. Capture a heap dump after returning to the first city. Check retained media, horizons, calculator keys, pending work and listener lifetimes.
-- If justified, release rebuildable caches on memory pressure. Protect active computations and persisted offline data. Re-run horizon memory, atmospheric parity and sunrise tests and measure warm navigation after eviction.
+On `TRIM_MEMORY_BACKGROUND` or higher, the application releases decoded tiles, cached calculators, recent atmospheric media and the repository's strong references to recent data. Ordinary UI hiding keeps the caches warm. Active owners, weak lookups and offline files remain usable. Normal cache limits are unchanged. `MemoryTrimTest`, `TerrainTilesTest` and `HorizonMemoryTest` cover the callback threshold, repeated trimming, active results and offline reuse.
+
+A temporary JVM probe replayed 14 days per city with recorded data for Jerusalem → Lakewood → London → Jerusalem. The baseline live heap dump included three calculators, six path media and one horizon set. The route ended with 252 result keys, no pending work and no listeners. Counting repeated lookups produced 84 hits in 84 requests on each warm pass. This measures immediate reuse of identical inputs.
+
+In the changed build, used JVM heap after garbage collection fell from 24,810,720 to 15,505,184 bytes after explicit trimming (8.9 MiB). Reopening Jerusalem produced the same checksum. In that run the first calculation pass after trimming took 132 ms and its warm repeat took 1.6 ms. These are single desktop JVM observations. A return after eviction can incur recomputation. Profile navigation on a phone before tuning cache sizes.
 
 ## Reporting
 

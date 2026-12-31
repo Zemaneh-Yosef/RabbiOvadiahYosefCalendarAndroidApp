@@ -55,7 +55,7 @@ data class RenderTimes(val columnsMs: Long, val tilesMs: Long, val heightTiles: 
 class Panorama(
     val view: PanoramaView,
     /** view.width x view.height ARGB pixels, row-major; sky pixels fully transparent. */
-    val pixels: IntArray,
+    pixels: IntArray,
     val skylineY: FloatArray,    // per column: y (px) of the top of the terrain; `height` where no terrain was hit
     val eyeM: Double,            // the eye height actually used
     /** All heights came from the server's terrain; false: some from AWS (the server slow or unreachable), worth redrawing. */
@@ -68,8 +68,15 @@ class Panorama(
 ) {
     private val f = (view.width / 2.0) / tan(Math.toRadians(view.hFovDeg) / 2)
 
-    /** The picture as a bitmap (ARGB_8888), made the first time the screen asks for it. */
-    val bitmap: Bitmap by lazy { Bitmap.createBitmap(pixels, view.width, view.height, Bitmap.Config.ARGB_8888) }
+    // Only the renderer and JVM pixel tests need the array. Retinting uses spans, not the original pixels.
+    internal var pendingPixels: IntArray? = pixels
+        private set
+
+    /** The synchronized lazy publishes one bitmap. Only relinquish its source after a successful copy. */
+    val bitmap: Bitmap by lazy {
+        Bitmap.createBitmap(checkNotNull(pendingPixels), view.width, view.height, Bitmap.Config.ARGB_8888)
+            .also { pendingPixels = null }
+    }
 
     /** The apparent altitude (degrees) of the drawn ridge toward [azDeg]; null outside the image or where no terrain was hit. */
     fun skylineAltAt(azDeg: Double): Double? {

@@ -2,6 +2,7 @@ package com.ej.rovadiahyosefcalendar
 
 import android.app.Activity
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
@@ -15,6 +16,7 @@ import com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity
 import com.ej.rovadiahyosefcalendar.activities.ZmanimAppWidget
 import com.ej.rovadiahyosefcalendar.activities.ZmanimDetailedWidget
 import com.ej.rovadiahyosefcalendar.classes.WatchZmanimSync
+import com.ej.rovadiahyosefcalendar.classes.netz.TerrainTiles
 import com.ej.rovadiahyosefcalendar.notifications.ZmanimNotifications
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.RefractionRepository
 import com.ej.rovadiahyosefcalendar.classes.royzmanim.RefractionSupport
@@ -24,6 +26,15 @@ import com.ej.rovadiahyosefcalendar.classes.royzmanim.RefractionSupport
  * build ROZmanimCalendar objects, which read the stored weather / terrain / haze data for their place).
  */
 class ZemanehYosefApplication : Application() {
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Retain warm results on a brief switch to another screen. Reclaim them when the process is expendable.
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            TerrainTiles.releaseDecodedTiles()
+            RefractionSupport.releaseUnusedMemory()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         DynamicColors.applyToActivitiesIfAvailable(this)
