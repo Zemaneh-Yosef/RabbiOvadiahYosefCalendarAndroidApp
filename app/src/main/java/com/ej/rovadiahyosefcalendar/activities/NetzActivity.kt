@@ -265,6 +265,12 @@ class NetzActivity : AppCompatActivity() {
         super.onStop()
     }
 
+    override fun onDestroy() {
+        // the tiles stay on disk: only decoding them again is left for the next time (not when just recreated, e.g. for the theme)
+        if (isFinishing) TerrainTiles.releaseDecodedTiles()
+        super.onDestroy()
+    }
+
     private fun newCalendar() = ROZmanimCalendar(
         GeoLocation(
             MainFragmentManagerActivity.sCurrentLocationName,

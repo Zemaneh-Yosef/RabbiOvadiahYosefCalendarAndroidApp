@@ -80,6 +80,7 @@ import com.kosherjava.zmanim.util.GeoLocation;
 
 import java.time.Instant;
 import com.ej.rovadiahyosefcalendar.classes.LocationResolver;
+import com.ej.rovadiahyosefcalendar.classes.ZmanListEntry;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -619,11 +620,16 @@ public class MainFragmentManagerActivity extends AppCompatActivity {
     }
 
     public static void refreshSidebar() {
+        refreshSidebar(null);
+    }
+
+    /** @param entries the entries of the date shown if they were just calculated (see {@link DailyEntriesBuilder#build}), else null */
+    public static void refreshSidebar(@Nullable List<ZmanListEntry> entries) {
         if (sSidebar == null || (sLatitude == 0 && sLongitude == 0)) {// no sidebar, or the location is not known yet
             return;
         }
         sSidebar.setLocationName(sCurrentLocationName);
-        sSidebar.refresh(DailyEntriesBuilder.infoOnly(DailyEntriesBuilder.build(sSidebar.getContext(), false)));
+        sSidebar.refresh(DailyEntriesBuilder.infoOnly(entries != null ? entries : DailyEntriesBuilder.build(sSidebar.getContext(), false)));
         sSidebar.applyThemeColors();
     }
 

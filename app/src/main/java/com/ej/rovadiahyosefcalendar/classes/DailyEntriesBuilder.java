@@ -1,7 +1,6 @@
 package com.ej.rovadiahyosefcalendar.classes;
 
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sCurrentDateShown;
-import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sCurrentTimeZoneID;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sElevation;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sJewishDateInfo;
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sROZmanimCalendar;
@@ -56,7 +55,6 @@ import java.time.zone.ZoneOffsetTransition;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
-import java.util.TimeZone;
 
 /**
  * Builds the list of entries shown for the current day (sROZmanimCalendar / sJewishDateInfo): the info rows
@@ -69,35 +67,44 @@ public class DailyEntriesBuilder {
     private DailyEntriesBuilder() {}
 
     public static List<ZmanListEntry> build(Context context, boolean add66MisheyakirZman) {
+        return build(context, sROZmanimCalendar, sJewishDateInfo, sCurrentDateShown, add66MisheyakirZman);
+    }
+
+    /**
+     * The same from the calendar and date info given. Neither is changed, so with copies of the shared ones this can run on a
+     * background thread while the screen moves the shared ones to another date.
+     */
+    public static List<ZmanListEntry> build(Context context, ROZmanimCalendar calendar, JewishDateInfo dateInfo, LocalDate dateShown,
+                                            boolean add66MisheyakirZman) {
         List<ZmanListEntry> zmanim = new ArrayList<>();
 
         if (sSettingsPreferences.getBoolean("showShabbatMevarchim", false)) {
-            if (sJewishDateInfo.getJewishCalendar().isShabbosMevorchim()) {
+            if (dateInfo.getJewishCalendar().isShabbosMevorchim()) {
                 zmanim.add(new ZmanListEntry("שבת מברכים", SHABBAT_MEVARCHIM));
             }
         }
 
-        String day = sJewishDateInfo.getSpecialDay(false);
+        String day = dateInfo.getSpecialDay(false);
         if (!day.isEmpty()) {
             zmanim.add(new ZmanListEntry(day, SPECIAL_DAY));
         }
 
-        if (sJewishDateInfo.isEruvTavshilimMadeToday()) {
+        if (dateInfo.isEruvTavshilimMadeToday()) {
             zmanim.add(new ZmanListEntry(context.getString(R.string.eruv_tavshilin), ERUV_TAVSHILIN));
         }
 
-        String dayOfOmer = sJewishDateInfo.addDayOfOmer("");
+        String dayOfOmer = dateInfo.addDayOfOmer("");
         if (!dayOfOmer.isEmpty()) {
             zmanim.add(new ZmanListEntry(dayOfOmer, DAY_OF_OMER));
         }
 
-        if (sJewishDateInfo.getJewishCalendar().isRoshHashana() && sJewishDateInfo.isShmitaYear()) {
+        if (dateInfo.getJewishCalendar().isRoshHashana() && dateInfo.isShmitaYear()) {
             zmanim.add(new ZmanListEntry(context.getString(R.string.this_year_is_a_shmita_year), SHMITA_YEAR));
         }
 
-        if (sJewishDateInfo.is3Weeks()) {
-            if (sJewishDateInfo.is9Days()) {
-                if (sJewishDateInfo.isShevuahShechalBo()) {
+        if (dateInfo.is3Weeks()) {
+            if (dateInfo.is9Days()) {
+                if (dateInfo.isShevuahShechalBo()) {
                     zmanim.add(new ZmanListEntry(context.getString(R.string.shevuah_shechal_bo), SHEVUA_SHECHAL_BO));
                 } else {
                     zmanim.add(new ZmanListEntry(context.getString(R.string.nine_days), NINE_DAYS));
@@ -107,97 +114,97 @@ public class DailyEntriesBuilder {
             }
         }
 
-        String isOKToListenToMusic = sJewishDateInfo.isOKToListenToMusic();
+        String isOKToListenToMusic = dateInfo.isOKToListenToMusic();
         if (!isOKToListenToMusic.isEmpty()) {
             zmanim.add(new ZmanListEntry(isOKToListenToMusic, MUSIC));
         }
 
-        String hallel = sJewishDateInfo.getHallelOrChatziHallel();
+        String hallel = dateInfo.getHallelOrChatziHallel();
         if (!hallel.isEmpty()) {
             zmanim.add(new ZmanListEntry(hallel, HALLEL_OR_CHATZI_HALLEL));
         }
 
-        String ulChaparatPesha = sJewishDateInfo.getIsUlChaparatPeshaSaid();
+        String ulChaparatPesha = dateInfo.getIsUlChaparatPeshaSaid();
         if (!ulChaparatPesha.isEmpty()) {
             zmanim.add(new ZmanListEntry(ulChaparatPesha, ULCHAPARAT_PESHA));
         }
 
-        zmanim.add(new ZmanListEntry(sJewishDateInfo.getIsTachanunSaid(), TACHANUN));
+        zmanim.add(new ZmanListEntry(dateInfo.getIsTachanunSaid(), TACHANUN));
 
-        if (sJewishDateInfo.isPurimMeshulash()) {
+        if (dateInfo.isPurimMeshulash()) {
             zmanim.add(new ZmanListEntry(context.getString(R.string.no_tachanun_in_yerushalayim), PURIM_MESHULASH));
         }
 
-        String birchatLevana = sJewishDateInfo.getBirchatLevana(sROZmanimCalendar.getGeoLocation().getZoneId());
+        String birchatLevana = dateInfo.getBirchatLevana(calendar.getGeoLocation().getZoneId());
         if (!birchatLevana.isEmpty()) {
             zmanim.add(new ZmanListEntry(birchatLevana, BIRCHAT_HALEVANA));
 
-            ZoneId zone = sROZmanimCalendar.getGeoLocation().getZoneId();
-            Instant nightStart = sROZmanimCalendar.getTzeit();
+            ZoneId zone = calendar.getGeoLocation().getZoneId();
+            Instant nightStart = calendar.getTzeit();
             if (nightStart == null) {
-                nightStart = sROZmanimCalendar.getSunset();
+                nightStart = calendar.getSunset();
             }
             if (nightStart == null) {// no sunset at this latitude
-                nightStart = sCurrentDateShown.atTime(18, 0).atZone(zone).toInstant();
+                nightStart = dateShown.atTime(18, 0).atZone(zone).toInstant();
             }
-            ROZmanimCalendar tomorrow = sROZmanimCalendar.getCopy();
-            tomorrow.setLocalDate(sCurrentDateShown.plusDays(1));
+            ROZmanimCalendar tomorrow = calendar.getCopy();
+            tomorrow.setLocalDate(dateShown.plusDays(1));
             Instant dawn = tomorrow.getAlotHashachar();
             if (dawn == null || !dawn.isAfter(nightStart)) {
                 dawn = nightStart.plus(12, ChronoUnit.HOURS);
             }
-            String moonSummary = Utils.getMoonSummary(context, sROZmanimCalendar.getGeoLocation(), nightStart, dawn);
+            String moonSummary = Utils.getMoonSummary(context, calendar.getGeoLocation(), nightStart, dawn);
             if (!moonSummary.isEmpty()) {
                 zmanim.add(new ZmanListEntry(moonSummary, MOON_STATUS));
             }
         }
 
-        if (sJewishDateInfo.getJewishCalendar().isBirkasHachamah()) {
+        if (dateInfo.getJewishCalendar().isBirkasHachamah()) {
             zmanim.add(new ZmanListEntry(context.getString(R.string.birchat_hachamah_is_said_today), BIRKAT_HACHAMAH));
         }
 
-        if (sJewishDateInfo.tomorrow().getJewishCalendar().getDayOfWeek() == Calendar.SATURDAY
-                && sJewishDateInfo.tomorrow().getJewishCalendar().getYomTovIndex() == JewishCalendar.EREV_PESACH) {
+        if (dateInfo.tomorrow().getJewishCalendar().getDayOfWeek() == Calendar.SATURDAY
+                && dateInfo.tomorrow().getJewishCalendar().getYomTovIndex() == JewishCalendar.EREV_PESACH) {
             zmanim.add(new ZmanListEntry(context.getString(R.string.burn_your_ametz_today), BURN_CHAMETZ));
         }
 
         String tekufaOpinions = sSettingsPreferences.getString("TekufaOpinions", "1");
         switch (tekufaOpinions) {
             case "1":
-                addTekufaTime(context, zmanim, false, sSettingsPreferences.getBoolean("LuachAmudeiHoraah", false));
+                addTekufaTime(context, calendar, dateInfo, zmanim, false, sSettingsPreferences.getBoolean("LuachAmudeiHoraah", false));
                 break;
             case "2":
-                addTekufaTime(context, zmanim, false, false);
+                addTekufaTime(context, calendar, dateInfo, zmanim, false, false);
                 break;
             case "3":
-                addTekufaTime(context, zmanim, false, true);
+                addTekufaTime(context, calendar, dateInfo, zmanim, false, true);
                 break;
             default:// 4
-                addTekufaTime(context, zmanim, false, true);
-                addTekufaTime(context, zmanim, false, false);
+                addTekufaTime(context, calendar, dateInfo, zmanim, false, true);
+                addTekufaTime(context, calendar, dateInfo, zmanim, false, false);
                 break;
         }
-        addTekufaLength(context, zmanim, tekufaOpinions, sSettingsPreferences.getBoolean("LuachAmudeiHoraah", false));
+        addTekufaLength(context, calendar, dateInfo, zmanim, tekufaOpinions, sSettingsPreferences.getBoolean("LuachAmudeiHoraah", false));
 
-        addZmanim(zmanim, false, sSettingsPreferences, sSharedPreferences, sROZmanimCalendar, sJewishDateInfo, add66MisheyakirZman);
+        addZmanim(zmanim, false, sSettingsPreferences, sSharedPreferences, calendar, dateInfo, add66MisheyakirZman);
 
-        zmanim.add(new ZmanListEntry(getSeasonalPrayerChanges(), SEASONAL_PRAYER_CHANGES));
+        zmanim.add(new ZmanListEntry(getSeasonalPrayerChanges(dateInfo), SEASONAL_PRAYER_CHANGES));
 
-        zmanim.add(new ZmanListEntry(context.getString(R.string.shaah_zmanit_gr_a) + " " + formatDuration(sROZmanimCalendar.getShaahZmanisGRA()), SHAAH_ZMANIT_GRA));
+        zmanim.add(new ZmanListEntry(context.getString(R.string.shaah_zmanit_gr_a) + " " + formatDuration(calendar.getShaahZmanisGRA()), SHAAH_ZMANIT_GRA));
         zmanim.add(new ZmanListEntry(context.getString(R.string.mg_a)
-                + " (" + context.getString(sROZmanimCalendar.isUseAmudehHoraah() ? R.string.amudei_horaah : R.string.ohr_hachaim) + ") "
-                + formatDuration(sROZmanimCalendar.getShaahZmanis72MinutesZmanis()), SHAAH_ZMANIT_MGA));
+                + " (" + context.getString(calendar.isUseAmudehHoraah() ? R.string.amudei_horaah : R.string.ohr_hachaim) + ") "
+                + formatDuration(calendar.getShaahZmanis72MinutesZmanis()), SHAAH_ZMANIT_MGA));
 
         if (sSettingsPreferences.getBoolean("ShowLeapYear", false)) {
-            zmanim.add(new ZmanListEntry(sJewishDateInfo.isJewishLeapYear(), LEAP_YEAR));
+            zmanim.add(new ZmanListEntry(dateInfo.isJewishLeapYear(), LEAP_YEAR));
         }
 
         if (sSettingsPreferences.getBoolean("ShowDST", false)) {
-            zmanim.add(new ZmanListEntry(getDSTStatus(context), DST));
+            zmanim.add(new ZmanListEntry(getDSTStatus(context, calendar), DST));
         }
 
         if (sSettingsPreferences.getBoolean("ShowShmitaYear", false)) {
-            switch (sJewishDateInfo.getYearOfShmitaCycle()) {
+            switch (dateInfo.getYearOfShmitaCycle()) {
                 case 1:
                     zmanim.add(new ZmanListEntry(context.getString(R.string.first_year_of_shmita), SHMITA_YEAR));
                     break;
@@ -262,9 +269,9 @@ public class DailyEntriesBuilder {
     }
 
     @NonNull
-    private static String getDSTStatus(Context context) {
-        ZoneId zoneId = sROZmanimCalendar.getGeoLocation().getZoneId();
-        LocalDate currentDate = sROZmanimCalendar.getLocalDate();
+    private static String getDSTStatus(Context context, ROZmanimCalendar calendar) {
+        ZoneId zoneId = calendar.getGeoLocation().getZoneId();
+        LocalDate currentDate = calendar.getLocalDate();
 
         // atStartOfDay() safely handles edge cases where 00:00 is skipped due to a DST gap
         ZonedDateTime startOfDay = currentDate.atStartOfDay(zoneId);
@@ -299,20 +306,20 @@ public class DailyEntriesBuilder {
     }
 
     @NonNull
-    private static String getSeasonalPrayerChanges() {
+    private static String getSeasonalPrayerChanges(JewishDateInfo dateInfo) {
         TefilaRules rules = new TefilaRules();
-        if (rules.isMashivHaruachEndDate(sJewishDateInfo.getJewishCalendar())) {
+        if (rules.isMashivHaruachEndDate(dateInfo.getJewishCalendar())) {
             return "במוסף מוריד הטל / ברכנו";
         }
-        if (rules.isMashivHaruachStartDate(sJewishDateInfo.getJewishCalendar())) {
+        if (rules.isMashivHaruachStartDate(dateInfo.getJewishCalendar())) {
             return "במוסף משיב הרוח / ברכנו";
         }
-        if (rules.isVeseinTalUmatarStartDate(sJewishDateInfo.tomorrow().getJewishCalendar())) {
+        if (rules.isVeseinTalUmatarStartDate(dateInfo.tomorrow().getJewishCalendar())) {
             return "בערבית משיב הרוח / ברך עלינו";
         }
-        return sJewishDateInfo.getIsMashivHaruchOrMoridHatalSaid()
+        return dateInfo.getIsMashivHaruchOrMoridHatalSaid()
                 + " / " +
-                sJewishDateInfo.getIsBarcheinuOrBarechAleinuSaid();
+                dateInfo.getIsBarcheinuOrBarechAleinuSaid();
     }
 
     /**
@@ -323,7 +330,7 @@ public class DailyEntriesBuilder {
     private static boolean isTekufaToday(ROZmanimCalendar zmanimCalendarCopy, Instant tekufaDate) {
         if (tekufaDate == null) return false;
         LocalDate localDate = zmanimCalendarCopy.getLocalDate();
-        LocalDate localDate2 = tekufaDate.atZone(ZoneId.of(sCurrentTimeZoneID)).toLocalDate();
+        LocalDate localDate2 = tekufaDate.atZone(zmanimCalendarCopy.getGeoLocation().getZoneId()).toLocalDate();
         return localDate.equals(localDate2);
     }
 
@@ -333,16 +340,16 @@ public class DailyEntriesBuilder {
      * @param shortStyle if the tekufa should be added as "Tekufa Nissan : 4:30" or "Tekufa Nissan is today at 4:30"
      * @param amudeiHoraah method JewishCalendar::getTekufaAsDate or JewishCalendar::getAmudeiHoraahTekufaAsDate
      */
-    public static void addTekufaTime(Context context, List<ZmanListEntry> list, boolean shortStyle, boolean amudeiHoraah) {
+    public static void addTekufaTime(Context context, ROZmanimCalendar calendar, JewishDateInfo dateInfo, List<ZmanListEntry> list, boolean shortStyle, boolean amudeiHoraah) {
         DateTimeFormatter noSecondDateFormat = DateTimeFormatter.ofPattern(Utils.dateFormatPattern(context,false))
                 .withLocale(context
                         .getResources()
                         .getConfiguration()
                         .getLocales()
                         .get(0))
-                .withZone(TimeZone.getTimeZone(sCurrentTimeZoneID).toZoneId());
-        ROZmanimCalendar zmanimCalendarCopy = sROZmanimCalendar.getCopy();
-        JewishDateInfo jewishDateInfoCopy = sJewishDateInfo.getCopy();
+                .withZone(calendar.getGeoLocation().getZoneId());
+        ROZmanimCalendar zmanimCalendarCopy = calendar.getCopy();
+        JewishDateInfo jewishDateInfoCopy = dateInfo.getCopy();
 
         // Check tomorrow first (tekufa can land a day earlier than expected), then today.
         for (int dayOffset : new int[]{1, 0}) {
@@ -369,17 +376,17 @@ public class DailyEntriesBuilder {
         }
     }
 
-    private static void addTekufaLength(Context context, List<ZmanListEntry> zmanim, String opinion, boolean amudeiHoraah) {
+    private static void addTekufaLength(Context context, ROZmanimCalendar calendar, JewishDateInfo dateInfo, List<ZmanListEntry> zmanim, String opinion, boolean amudeiHoraah) {
         DateTimeFormatter noSecondDateFormat = DateTimeFormatter.ofPattern(Utils.dateFormatPattern(context,false))
                 .withLocale(context
                         .getResources()
                         .getConfiguration()
                         .getLocales()
                         .get(0))
-                .withZone(TimeZone.getTimeZone(sCurrentTimeZoneID).toZoneId());
+                .withZone(calendar.getGeoLocation().getZoneId());
 
-        Instant tekufa = findTodayTekufaDate(false);
-        Instant aHTekufa = findTodayTekufaDate(true);
+        Instant tekufa = findTodayTekufaDate(calendar, dateInfo, false);
+        Instant aHTekufa = findTodayTekufaDate(calendar, dateInfo, true);
 
         if (tekufa == null || aHTekufa == null) return;
 
@@ -412,9 +419,9 @@ public class DailyEntriesBuilder {
     }
 
     /** Same tomorrow-then-today walk as addTekufaTimeUnified, but returns the Date instead of appending a ZmanListEntry. */
-    private static Instant findTodayTekufaDate(boolean amudeiHoraah) {
-        ROZmanimCalendar zmanimCalendarCopy = sROZmanimCalendar.getCopy();
-        JewishDateInfo jewishDateInfoCopy = sJewishDateInfo.getCopy();
+    private static Instant findTodayTekufaDate(ROZmanimCalendar calendar, JewishDateInfo dateInfo, boolean amudeiHoraah) {
+        ROZmanimCalendar zmanimCalendarCopy = calendar.getCopy();
+        JewishDateInfo jewishDateInfoCopy = dateInfo.getCopy();
 
         for (int dayOffset : new int[]{1, 0}) {
             zmanimCalendarCopy.setLocalDate(zmanimCalendarCopy.getLocalDate().plusDays(dayOffset));
