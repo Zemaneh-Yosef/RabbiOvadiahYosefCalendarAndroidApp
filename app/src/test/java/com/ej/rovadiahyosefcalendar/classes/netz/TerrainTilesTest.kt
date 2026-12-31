@@ -27,6 +27,8 @@ class TerrainTilesTest {
     @get:Rule val folder = TemporaryFolder()
     private lateinit var dir: File
 
+    @org.junit.After fun finishDiskWork() { TileMaintenance.awaitIdle() }
+
     @Before fun makeDir() { dir = folder.newFolder("netz-tiles-test") }
 
     private val k = Triple(12, 2449, 1666)
@@ -144,6 +146,7 @@ class TerrainTilesTest {
             f.writeBytes(terrariumPng(1.0))
         }
         using(FakeTransport { ok(2.0) }) { tiles().heights(k.first, k.second, k.third) }
+        TileMaintenance.awaitIdle()
         assertFalse(old.exists())
         assertFalse(latest.exists())
     }

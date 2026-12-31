@@ -30,7 +30,7 @@ public final class AppLog {
     public static final Set<String> APP_TAGS = Collections.unmodifiableSet(new LinkedHashSet<>(List.of(
             "NetzPanorama", "NetzSky", "NetzActivity", "HorizonViewActivity", "RefractionRepository", "RefractionSupport", "OwnBases",
             "AtmosphereGuard", "ROYSPACalculator", "RefractionRefreshJob", "VisibleSunriseJob", "WatchZmanimSync",
-            "ZmanimFragment", "LimudFragment", "From main app", "Exception")));
+            "ZmanimFragment", "NextZman", "LimudFragment", "From main app", "Exception")));
 
     /** A line of `logcat -v threadtime`: date, time, process, thread, level, then the tag up to ": ". */
     private static final Pattern THREADTIME = Pattern.compile("^\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d\\.\\d+\\s+\\d+\\s+\\d+ [VDIWEFA] (.*?)\\s*: ");

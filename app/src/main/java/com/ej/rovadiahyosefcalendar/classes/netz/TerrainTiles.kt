@@ -50,8 +50,8 @@ class TerrainTiles @JvmOverloads constructor(
     )
 
     private val root = File(cacheDir, "netz-tiles")
-    private val trimmed = AtomicBoolean(false)
-    private val pruned = AtomicBoolean(false)
+    private val maintenance = TileMaintenance.forRoot(root)
+    private val version = terrainKey?.let { "v-$it" }
     private val demServer = DEM_SERVER + "/" + (terrainKey?.let { "v-$it" } ?: LATEST)
 
     /** Consecutive network (not HTTP-status) failures; after a few we stop waiting on that host. */
@@ -77,6 +77,7 @@ class TerrainTiles @JvmOverloads constructor(
         isCancelled: () -> Boolean = { false },
     ): Fetched? {
         val pool = Executors.newFixedThreadPool(POOL) { r -> Thread(r, "netz-tiles").apply { isDaemon = true } }
+        maintenance.begin(version)
         try {
             val dem = demKeys.map { k ->
                 k to pool.submit(Callable { if (isCancelled()) null else heights(k.first, k.second, k.third) })
@@ -97,6 +98,7 @@ class TerrainTiles @JvmOverloads constructor(
             return if (isCancelled()) null else Fetched(h, p, !substituted.get())
         } finally {
             pool.shutdownNow()
+            maintenance.end()
         }
     }
 
@@ -153,7 +155,15 @@ class TerrainTiles @JvmOverloads constructor(
      * [serverOnly]: never AWS (null instead), so the caller knows the height is not the server's ([ground]).
      */
     private fun loadDem(z: Int, x: Int, y: Int, serverOnly: Boolean = false): ShortArray? {
-        pruneOldVersions()
+        maintenance.begin(version)
+        try {
+            return readHeight(z, x, y, serverOnly)
+        } finally {
+            maintenance.end()
+        }
+    }
+
+    private fun readHeight(z: Int, x: Int, y: Int, serverOnly: Boolean): ShortArray? {
         val serves = z in SERVER_ZOOMS
         if (serves) {
             readDem(file(demServer, z, x, y, "png"), false)?.let { return it }
@@ -195,17 +205,6 @@ class TerrainTiles @JvmOverloads constructor(
         val h = try { decodeDem(f.readBytes(), aws) } catch (e: Exception) { null }
         if (h == null) f.delete() else remember(f, h)
         return h
-    }
-
-    /** Once per instance, when the version is known: drop the server tiles of other terrain versions (and the unversioned ones). */
-    private fun pruneOldVersions() {
-        if (terrainKey == null || !pruned.compareAndSet(false, true)) return
-        try {
-            val keep = File(root, demServer).name
-            File(root, DEM_SERVER).listFiles()?.forEach { if (it.name != keep) it.deleteRecursively() }
-        } catch (e: Exception) {
-            // best-effort
-        }
     }
 
     /**
@@ -298,30 +297,11 @@ class TerrainTiles @JvmOverloads constructor(
             dest.parentFile?.mkdirs()
             val tmp = File(dest.parentFile, "${dest.name}.${Thread.currentThread().id}.tmp")
             tmp.writeBytes(bytes)
-            if (!tmp.renameTo(dest)) tmp.delete()
-            if (trimmed.compareAndSet(false, true)) trim()
+            if (tmp.renameTo(dest)) maintenance.written(bytes.size) else tmp.delete()
         } catch (e: Exception) {
             // cache is best-effort
         }
     }
-
-    /** Once per instance: drop the oldest tiles beyond [CACHE_CAP_BYTES]. */
-    private fun trim() {
-        try {
-            val files = root.walkTopDown().filter { it.isFile }.toMutableList()
-            var total = files.sumOf { it.length() }
-            if (total <= CACHE_CAP_BYTES) return
-            files.sortBy { it.lastModified() }
-            for (f in files) {
-                if (total <= CACHE_CAP_BYTES * 9 / 10) break
-                val len = f.length()
-                if (f.delete()) total -= len
-            }
-        } catch (e: Exception) {
-            // best-effort
-        }
-    }
-
 
     private fun packColours(argb: IntArray) = ShortArray(argb.size) { i ->
         val c = argb[i]
@@ -372,7 +352,6 @@ class TerrainTiles @JvmOverloads constructor(
         private const val GROUND_ZOOM = 14
         private const val POOL = 6
         private const val MAX_FAILS = 3
-        private const val CACHE_CAP_BYTES = 150L * 1024 * 1024
         private const val DEM_SERVER = "dem-server"
         private const val DEM_AWS = "dem-aws"
         private const val LATEST = "latest"

@@ -187,7 +187,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                     // This calculation replaces any still running, including the first one when the screen opens (the stored data
                     // are read in the background, so they can land while it runs). The replaced one leaves revealing the list to
                     // this one, so this has to hide the loading shimmer too.
-                    showDailyZmanimWhenReady(true, () -> {
+                    showDailyZmanimWhenReady(() -> {
                         if (binding != null && binding.shimmerLayout.getVisibility() == View.VISIBLE) {
                             binding.shimmerLayout.setVisibility(View.GONE);
                             setWeeklyViewVisibility(false);
@@ -266,8 +266,6 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
     private static final ExecutorService BACKGROUND_EXECUTOR = Executors.newSingleThreadExecutor();
     private final AtomicInteger mNextZmanRequest = new AtomicInteger();// only the latest request's result is used
     private final AtomicInteger mDailyListRequest = new AtomicInteger();// same for the zmanim list
-    private boolean mDailyListMustRedraw = true;// something besides the data changed since the list was drawn (a setting, the date)
-    private Instant mDailyListNextZman;// the next zman marked in the list as drawn
     private int mLatestBackgroundDailyListRequest;// the newest request calculated in the background, see showDailyZmanimWhenReady
 
     //android views:
@@ -288,6 +286,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
     // The day and week the lists show. The lists are rebuilt each time more is known (elevation, weather, visible sunrise...):
     // for the same day or week they stay where the user scrolled, and only a different one starts at the top.
     private LocalDate mDailyListDate;
+    private LocalDate mExpandedDate;
     private LocalDate mWeeklyListSunday;
     private final TextView[] mSunday = new TextView[6];
     private final TextView[] mMonday = new TextView[6];
@@ -1003,7 +1002,6 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
     @SuppressLint("NotifyDataSetChanged")
     private void updateDailyZmanim() {
         mDailyListRequest.incrementAndGet();// a list still being calculated in the background (see showDailyZmanimWhenReady) is now out of date
-        mDailyListMustRedraw = true;
         updateDailyZmanim(null);
     }
 
@@ -1017,21 +1015,11 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
      *                summary are filled in.
      */
     private void showDailyZmanimWhenReady(Runnable onShown) {
-        showDailyZmanimWhenReady(false, onShown);
-    }
-
-    /**
-     * @param onlyNewData only the place or the data the times are calculated from may have changed (not a setting, such as the colors): the rows shown are
-     *                    left alone when every one of them would look the same
-     */
-    private void showDailyZmanimWhenReady(boolean onlyNewData, Runnable onShown) {
-        if (!onlyNewData) {
-            mDailyListMustRedraw = true;// also if a request for new data replaces this one
-        }
         int request = mDailyListRequest.incrementAndGet();
         mLatestBackgroundDailyListRequest = request;
         LocalDate dateShown = sCurrentDateShown;
         ROZmanimCalendar calendar = sROZmanimCalendar;
+        boolean expanded = dateShown != null && dateShown.equals(mExpandedDate);
         Context context = mContext;
         Handler handler = mHandler;
         BACKGROUND_EXECUTOR.execute(() -> {
@@ -1039,7 +1027,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
             List<ZmanListEntry> zmanim = null;
             if (request == mDailyListRequest.get()) {
                 try {
-                    zmanim = DailyEntriesBuilder.build(context, false);
+                    zmanim = DailyEntriesBuilder.build(context, expanded);
                 } catch (RuntimeException e) {// e.g. the shared calendar changed while it was being read
                     Log.w("ZmanimFragment", "Background list build failed", e);
                 }
@@ -1071,28 +1059,21 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
             boolean sameDay = Objects.equals(sCurrentDateShown, mDailyListDate);
             mDailyListDate = sCurrentDateShown;
             int scrollY = mNestedScrollView != null ? mNestedScrollView.getScrollY() : 0;
-            List<ZmanListEntry> zmanim = prebuiltZmanim != null ? finishZmanimList(prebuiltZmanim) : getZmanimList(false);
-            boolean mustRedraw = mDailyListMustRedraw;
-            Instant shownNextZman = mDailyListNextZman;
-            mDailyListMustRedraw = false;
-            mDailyListNextZman = sNextUpcomingZman;
-            if (!mustRedraw && sameDay && mMainRecyclerView.getAdapter() instanceof ZmanAdapter shown
-                    && shown.replaceIfLooksSame(zmanim, sNextUpcomingZman, shownNextZman)) {
-                MainFragmentManagerActivity.refreshSidebar();
-                startShowcaseIfNeeded();
-                return;
+            if (!sameDay) mExpandedDate = null;
+            boolean expanded = mExpandedDate != null;
+            List<ZmanListEntry> zmanim = prebuiltZmanim != null ? finishZmanimList(prebuiltZmanim) : getZmanimList(expanded);
+            if (mMainRecyclerView.getAdapter() instanceof ZmanAdapter adapter) {
+                adapter.setZmanim(zmanim);
+            } else {
+                mMainRecyclerView.setAdapter(new ZmanAdapter(mContext, zmanim, () -> {
+                    if (mMainRecyclerView.getAdapter() instanceof ZmanAdapter current) {
+                        mDailyListRequest.incrementAndGet();
+                        mExpandedDate = sCurrentDateShown;
+                        current.setZmanim(getZmanimList(true));
+                        if (mShowcase != null) mShowcase.onTalitTefilinExpanded(mMainRecyclerView);
+                    }
+                }));
             }
-            mMainRecyclerView.setAdapter(new ZmanAdapter(mContext, zmanim,
-                    () -> {
-                        ZmanAdapter zmanAdapter = (ZmanAdapter) mMainRecyclerView.getAdapter();
-                        if (zmanAdapter != null) {
-                            zmanAdapter.setZmanim(getZmanimList(true));
-                            mMainRecyclerView.getAdapter().notifyDataSetChanged();
-                            if (mShowcase != null) {
-                                mShowcase.onTalitTefilinExpanded(mMainRecyclerView);
-                            }
-                        }
-                    }));
             if (mNestedScrollView != null) {
                 if (sameDay) {
                     NestedScrollView scrollView = mNestedScrollView;
@@ -1301,9 +1282,8 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                 } else if (arrowMoved) {
                     if (weeklyMode) {
                         updateWeeklyZmanim();
-                    } else if (mMainRecyclerView != null && mMainRecyclerView.getAdapter() != null) {
-                        mMainRecyclerView.getAdapter().notifyDataSetChanged();// the rows draw the arrow next to sNextUpcomingZman
-                        mDailyListNextZman = next;
+                    } else if (mMainRecyclerView != null && mMainRecyclerView.getAdapter() instanceof ZmanAdapter adapter) {
+                        adapter.moveArrow(next);
                     }
                 }
                 createBackgroundThreadForNextUpcomingZman();
@@ -2272,6 +2252,9 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
         if (mBackground != null) mBackground.clear();
         mBackground = null;
         mLayout = null;
+        if (mMainRecyclerView != null) mMainRecyclerView.setAdapter(null);
+        mMainRecyclerView = null;
+        mExpandedDate = null;
         super.onDestroyView();
         if (mShowcase != null) {
             mShowcase.cancel();// shown again the next time the list is
@@ -2467,7 +2450,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                                     }
                                 } else {// the shimmer keeps animating while the zmanim are calculated in the background
                                     // often the same place as shown already: the list then stays as it is, where the user scrolled it to
-                                    showDailyZmanimWhenReady(true, () -> {
+                                    showDailyZmanimWhenReady(() -> {
                                         if (mNestedScrollView != null && binding != null && binding.shimmerLayout.getVisibility() == View.VISIBLE) {
                                             mNestedScrollView.scrollTo(0, mCurrentPosition);
                                         }

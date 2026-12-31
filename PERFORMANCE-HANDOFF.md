@@ -2,7 +2,7 @@
 
 Branch `perf/calendar-rendering` starts at `c28d4ede`. Batch 1 covers only formatter and timezone reuse, obsolete calendar work, and custom backgrounds. No device timings or memory savings have been measured. Keep the selected-location date behavior, the 20/40-second display thresholds, and the Israel Motzaeh Shabbat exception. See [calculation invariants](app/CALCULATION-INVARIANTS.md) before changing any calculator cache.
 
-Both debug modules compiled. The phone suite passed 255 tests with 3 skipped and no failures, including both new formatter tests. The following device checks are still outstanding.
+After Batch 2 both debug modules compiled and the phone debug APK assembled. The phone suite passed 262 tests, with 3 skipped and no failures. D8 emitted Kotlin metadata rewriting warnings during packaging. No device or emulator was connected. Batch 3 remains open.
 
 ## Verify Batch 1 on a device
 
@@ -12,29 +12,25 @@ Run `./gradlew :app:testDebugUnitTest :wearos:testDebugUnitTest` from the reposi
 - Change dates rapidly as refraction data arrives, switch between weekly and daily, then rotate or leave the screen. Verify the final date, next-zeman arrow, and loading indicator. Queued work is skipped when superseded. An already running daily calculation can finish. Synchronous navigation paths still exist.
 - Set a large custom background and resume several times. Check for one successful decode per unchanged file and screen size while the view survives. Replace the file, rotate, disable the background during loading, and try a missing file. Check that stale results never replace the new theme. The drawable belongs to the view and should be released on destruction.
 
-## Batch 2 — battery and responsiveness
+## Batch 2 — implemented on top of `fb5e9890`
 
-### 1. Countdown notification
+### Countdown notification
 
-Start in `notifications/NextZmanCountdownNotification.java` under the phone package. The current one-second handler rebuilds a notification, formats the title, and calls the foreground-service API on each tick. It also polls every second when no next time exists.
+`NextZmanCountdownNotification` now uses Android's countdown chronometer. The system controls the presentation of seconds instead of the old fixed hours/minutes/seconds text. The app refreshes the progress bar at most once a minute during steady operation, with additional updates for rollover, screen wake, clock, settings, location or calculation changes. The service promotes itself at startup and reuses its pending intent. Next-zeman calculation runs on a serial worker. Missing events retry after a minute. `CountdownTimingTest` checks scheduling and progress bounds.
 
-- Prototype a system countdown chronometer anchored at the next zeman. Keep the initial foreground-service promotion. Refresh the title, target and pending intent only when needed. Decide on a lower progress-bar update frequency and document any change to the visible countdown format.
-- Update on target rollover, clock, location, settings and calculation changes. Back off when there is no event. Check dismissal, repeated starts, screen-off behavior and service restart.
-- Measure notification posts and CPU time during identical 30-minute screen-off runs, including a rollover. Verify no extra alerts or stale targets.
+**Device check** — Compare 30-minute screen-off runs against `fb5e9890`. Record notification posts and CPU time. Cross a rollover, wake the screen, switch places, change the clock, disable the feature and restart. Confirm the new timer is legible, the target is current, and updates remain silent. Handler wakeups can be delayed during deep sleep.
 
-### 2. Daily list updates
+### Daily list
 
-Inspect `activities/ui/zmanim/ZmanimFragment.java` and `classes/ZmanAdapter.java`. The current fast path preserves identical rows. Other changes replace the adapter or trigger a full rebind.
+`ZmanAdapter` keeps immutable row snapshots for DiffUtil, updates the live entries even when displayed times match, and uses partial binds for times and arrows. The daily and information lists retain their adapters. The expanded Misheyakir row stays expanded for same-day refreshes. `ZmanRowTest` covers duplicate labels, changing instants, arrows and a fast-day subtitle.
 
-- Keep one adapter per view. Diff immutable row snapshots with stable identity, including non-zeman rows and duplicate labels. Use payloads for arrow movement and changes to a displayed time. Update precise timestamps even if the rounded labels match.
-- Verify scroll position, expanded Misheyakir, click actions, appearance changes, Hebrew layout and accessibility focus. Count bound rows and slow frames on weather refresh and date navigation.
+**Device check** — Count row binds and dropped frames during a weather refresh and a change of date. Check scroll position, focus and click targets, especially on a fast day, in Hebrew, after expanding Misheyakir, and after changing custom colors.
 
-### 3. Terrain disk maintenance
+### Terrain disk maintenance
 
-Inspect `classes/netz/TerrainTiles.kt` and its callers in `NetzActivity.kt` and `HorizonViewActivity.kt`. Trim and prune guards are per instance. Preview and full renders construct separate instances.
+`TileMaintenance` shares the 150 MiB disk budget by cache root. Maintenance runs on a serial worker, defers cleanup during active terrain requests, skips temporary files and estimates when another scan is needed based on bytes written. It retires old version directories before deleting them. The cache remains best effort. `TileMaintenanceTest` covers overlapping users, coalescing, pruning retries and temporary files.
 
-- Coordinate maintenance by cache directory and terrain version, off the render path. Avoid simultaneous scans and protect versions still in use. Preserve disk limits, negative-cache expiration, offline reads and retry after failure.
-- Count directory walks, file metadata calls and render latency on cold and warm caches. Run `TerrainTilesTest` and simulate concurrent renders with a version change.
+**Device check** — Compare disk walks and frame times for preview and full renders with cold and warm caches, simultaneous requests, a terrain version change and offline reuse. Check that cache usage returns below the cap after the worker drains.
 
 ## Batch 3 — memory
 

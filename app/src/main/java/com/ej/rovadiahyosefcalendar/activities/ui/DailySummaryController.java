@@ -368,7 +368,11 @@ public class DailySummaryController {
             mBinding.chanukaCard.setVisibility(View.GONE);
         }
         if (mShowInfoRows && infoEntries != null) {
-            mBinding.infoRV.setAdapter(new ZmanAdapter(mContext, infoEntries, () -> {}));
+            if (mBinding.infoRV.getAdapter() instanceof ZmanAdapter adapter) {
+                adapter.setZmanim(infoEntries);
+            } else {
+                mBinding.infoRV.setAdapter(new ZmanAdapter(mContext, infoEntries, () -> {}));
+            }
             mBinding.infoCard.setVisibility(infoEntries.isEmpty() ? View.GONE : View.VISIBLE);
         }
     }

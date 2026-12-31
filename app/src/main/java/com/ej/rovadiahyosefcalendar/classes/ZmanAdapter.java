@@ -7,15 +7,12 @@ import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivit
 import static com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity.sROZmanimCalendar;
 import static com.ej.rovadiahyosefcalendar.activities.ui.zmanim.ZmanimFragment.sNextUpcomingZman;
 import static com.ej.rovadiahyosefcalendar.activities.ui.zmanim.ZmanimFragment.sShabbatMode;
-import static com.ej.rovadiahyosefcalendar.classes.ZmanListEntryType.ALOT_HASHACHAR_ZMAN;
 import static com.ej.rovadiahyosefcalendar.classes.ZmanListEntryType.FAST_ENDS_ZMAN;
 import static com.ej.rovadiahyosefcalendar.classes.ZmanListEntryType.FAST_STARTS_NON_TISHA_BAV_ZMAN;
 import static com.ej.rovadiahyosefcalendar.classes.ZmanListEntryType.FAST_STARTS_TISHA_BAV_ZMAN;
 import static com.ej.rovadiahyosefcalendar.classes.ZmanListEntryType.MISHEYAKIR_66_ZMAN;
 import static com.ej.rovadiahyosefcalendar.classes.ZmanListEntryType.PLAG_HAMINCHA_HB_ZMAN;
 import static com.ej.rovadiahyosefcalendar.classes.ZmanListEntryType.PLAG_HAMINCHA_YY_ZMAN;
-import static com.ej.rovadiahyosefcalendar.classes.ZmanListEntryType.SUNSET_ZMAN;
-import static com.ej.rovadiahyosefcalendar.classes.ZmanListEntryType.TZET_HAKOKHAVIM_LCHUMRA_ZMAN;
 
 import android.content.Context;
 import android.content.Intent;
@@ -37,6 +34,7 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.content.res.AppCompatResources;
 import androidx.core.text.HtmlCompat;
 import androidx.preference.PreferenceManager;
+import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.ej.rovadiahyosefcalendar.R;
@@ -53,7 +51,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
-import java.util.Objects;
+import java.time.ZoneId;
 
 public class ZmanAdapter extends RecyclerView.Adapter<ZmanAdapter.ZmanViewHolder> {
 
@@ -68,50 +66,92 @@ public class ZmanAdapter extends RecyclerView.Adapter<ZmanAdapter.ZmanViewHolder
     public ZmanAdapter(Context context, List<ZmanListEntry> zmanim,
                        OnClickListeners.OnZmanClickListener onZmanClickListener) {
         this.zmanim = zmanim;
+        wasTalitTefilinZmanClicked = zmanim.stream().anyMatch(e -> e.getZmanListEntryType() == MISHEYAKIR_66_ZMAN);
         this.onZmanClickListener = onZmanClickListener;
         this.context = context;
         mSharedPreferences = this.context.getSharedPreferences(SHARED_PREF, MODE_PRIVATE);
-        isZmanimInHebrew = mSharedPreferences.getBoolean("isZmanimInHebrew", false);
+        style = readStyle();
+        isZmanimInHebrew = style.hebrew();
+        rows = snapshot(zmanim);
         dialogBuilder = new MaterialAlertDialogBuilder(context);
         dialogBuilder.setNegativeButton(context.getString(R.string.dismiss), (dialog, which) -> dialog.dismiss());
         dialogBuilder.create();
     }
 
-    public void setZmanim(List<ZmanListEntry> zmanim) {
-        this.zmanim = zmanim;
+    private static final Object TIME_ONLY = new Object();
+    private record Style(boolean hebrew, Integer background, Integer text) {}
+    private Style style;
+    private List<ZmanRow> rows;
+
+    private Style readStyle() {
+        Integer background = !mSharedPreferences.getBoolean("useImage", false)
+                && mSharedPreferences.getBoolean("customBackgroundColor", false)
+                && !mSharedPreferences.getBoolean("useDefaultBackgroundColor", false)
+                ? mSharedPreferences.getInt("bColor", 0x32312C) : null;
+        Integer text = mSharedPreferences.getBoolean("customTextColor", false)
+                ? mSharedPreferences.getInt("tColor", 0xFFFFFFFF) : null;
+        return new Style(mSharedPreferences.getBoolean("isZmanimInHebrew", false), background, text);
     }
 
-    public List<ZmanListEntry> getZmanim() {
-        return zmanim;
+    private List<ZmanRow> snapshot(List<ZmanListEntry> entries) {
+        ZoneId zone = sROZmanimCalendar.getGeoLocation().getZoneId();
+        return ZmanRow.snapshot(entries, sNextUpcomingZman, entry -> Utils.formatZmanTime(context, entry, zone));
     }
 
-    /**
-     * Takes a newly calculated list if every row would look the same as now, so the rows on the screen can stay as they are.
-     * @param next the zman marked as the next one in the new list
-     * @param shownNext the one marked in the rows shown now
-     * @return false if any row differs: the list must be drawn again (nothing was changed here)
-     */
-    public boolean replaceIfLooksSame(List<ZmanListEntry> newZmanim, Instant next, Instant shownNext) {
-        if (zmanim == null || newZmanim == null || zmanim.size() != newZmanim.size()
-                || isZmanimInHebrew != mSharedPreferences.getBoolean("isZmanimInHebrew", false)) {
-            return false;
-        }
-        for (int i = 0; i < zmanim.size(); i++) {
-            ZmanListEntry a = zmanim.get(i);
-            ZmanListEntry b = newZmanim.get(i);
-            if (!Objects.equals(a.getTitle(), b.getTitle()) || a.getZmanListEntryType() != b.getZmanListEntryType()
-                    || a.isNoteworthyZman() != b.isNoteworthyZman() || a.isShouldBeDimmed() != b.isShouldBeDimmed()
-                    || a.getSecondTreatment() != b.getSecondTreatment() || !Objects.equals(a.getNotificationKey(), b.getNotificationKey())
-                    || (a.getZman() == null) != (b.getZman() == null)) {
-                return false;
+    public List<ZmanListEntry> getZmanim() { return zmanim; }
+
+    public void setZmanim(List<ZmanListEntry> entries) {
+        List<ZmanRow> before = rows;
+        List<ZmanRow> after = snapshot(entries);
+        Style newStyle = readStyle();
+        boolean restyle = !style.equals(newStyle);
+        // Always accept exact times, even when both would round to the same minute.
+        zmanim = entries;
+        wasTalitTefilinZmanClicked = entries.stream().anyMatch(e -> e.getZmanListEntryType() == MISHEYAKIR_66_ZMAN);
+        if (!restyle && before.equals(after)) return;
+        style = newStyle;
+        isZmanimInHebrew = style.hebrew();
+        rows = after;
+        DiffUtil.calculateDiff(new DiffUtil.Callback() {
+            @Override public int getOldListSize() { return before.size(); }
+            @Override public int getNewListSize() { return after.size(); }
+            @Override public boolean areItemsTheSame(int i, int j) {
+                return before.get(i).key().equals(after.get(j).key());
             }
-            if (a.getZman() != null && (a.getZman().equals(shownNext) != b.getZman().equals(next)
-                    || (!a.getZman().equals(b.getZman()) && !Utils.formatZmanTime(context, a, sROZmanimCalendar.getGeoLocation().getZoneId()).equals(Utils.formatZmanTime(context, b, sROZmanimCalendar.getGeoLocation().getZoneId()))))) {
-                return false;
+            @Override public boolean areContentsTheSame(int i, int j) {
+                return !restyle && before.get(i).equals(after.get(j));
+            }
+            @Override public Object getChangePayload(int i, int j) {
+                return !restyle && before.get(i).sameLabels(after.get(j)) ? TIME_ONLY : null;
+            }
+        }, false).dispatchUpdatesTo(this);
+    }
+
+    public void moveArrow(Instant next) {
+        for (int i = 0; i < rows.size(); i++) {
+            ZmanRow row = rows.get(i);
+            boolean marked = next != null && next.equals(zmanim.get(i).getZman());
+            if (row.next() != marked) {
+                rows.set(i, new ZmanRow(row.key(), row.title(), row.subtitle(), row.dimmed(), row.time(), marked));
+                notifyItemChanged(i, TIME_ONLY);
             }
         }
-        zmanim = newZmanim;// the exact times (a fraction of a second may differ): what the arrow is matched with
-        return true;
+    }
+
+    @Override public int getItemViewType(int position) {
+        // The expanded row has different font sizing. Keep its holders separate.
+        ZmanListEntry entry = zmanim.get(position);
+        return !entry.isZman() ? 0 : entry.getZmanListEntryType() == MISHEYAKIR_66_ZMAN ? 2 : 1;
+    }
+
+    private void bindTime(ZmanViewHolder holder, ZmanRow row) {
+        if (isZmanimInHebrew) holder.mLeftTextView.setText(row.time() + (row.next() ? "◄" : ""));
+        else holder.mRightTextView.setText((row.next() ? "➤" : "") + row.time());
+    }
+
+    @Override public void onBindViewHolder(@NonNull ZmanViewHolder holder, int position, @NonNull List<Object> payloads) {
+        if (!payloads.isEmpty() && payloads.stream().allMatch(p -> p == TIME_ONLY)) bindTime(holder, rows.get(position));
+        else onBindViewHolder(holder, position);
     }
 
     @NotNull
@@ -124,292 +164,224 @@ public class ZmanAdapter extends RecyclerView.Adapter<ZmanAdapter.ZmanViewHolder
     @Override
     public void onBindViewHolder(@NonNull @NotNull ZmanViewHolder holder, int position) {
         holder.itemView.setOnKeyListener(Utils::moveFocusToNeighbourRow);// D-pad up/down go row by row
-        holder.setIsRecyclable(false);
-        holder.mLeftTextViewSmall.setVisibility(View.GONE);
-        holder.mRightTextViewSmall.setVisibility(View.GONE);
-        String title = zmanim.get(position).getTitle();
-        Instant zman = zmanim.get(position).getZman();
-        if (zmanim.get(position) != null) {
-            String zmanTime;
-            if (zman == null) {
-                zmanTime = "XX:XX";
+        holder.reset();
+        ZmanRow row = rows.get(position);
+        String title = row.title();
+        if (zmanim.get(position).isZman()) {
+            if (zmanim.get(position).getZmanListEntryType() == FAST_ENDS_ZMAN ||
+                    zmanim.get(position).getZmanListEntryType() == FAST_STARTS_NON_TISHA_BAV_ZMAN ||
+                    zmanim.get(position).getZmanListEntryType() == FAST_STARTS_TISHA_BAV_ZMAN) {
+                holder.itemView.setVisibility(View.GONE);
+                holder.itemView.setLayoutParams(new RecyclerView.LayoutParams(0, 0));
             } else {
-                zmanTime = Utils.formatZmanTime(context, zmanim.get(position), sROZmanimCalendar.getGeoLocation().getZoneId());
+                holder.itemView.setVisibility(View.VISIBLE);
+                holder.itemView.setLayoutParams(new RecyclerView.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                ));
             }
-            if (zmanim.get(position).isZman()) {
-                if (zmanim.get(position).getZmanListEntryType() == FAST_ENDS_ZMAN ||
-                        zmanim.get(position).getZmanListEntryType() == FAST_STARTS_NON_TISHA_BAV_ZMAN ||
-                        zmanim.get(position).getZmanListEntryType() == FAST_STARTS_TISHA_BAV_ZMAN) {
-                    holder.itemView.setVisibility(View.GONE);
-                    holder.itemView.setLayoutParams(new RecyclerView.LayoutParams(0, 0));
+            TextView label = isZmanimInHebrew ? holder.mRightTextView : holder.mLeftTextView;
+            label.setTypeface(Typeface.DEFAULT_BOLD);
+            label.setText(title);
+            bindTime(holder, row);
+            if (zmanim.get(position).getZmanListEntryType() == MISHEYAKIR_66_ZMAN) {
+                holder.itemView.setAlpha(0f);
+                holder.itemView.setTranslationY(holder.itemView.getHeight());
+                holder.itemView.animate()
+                        .alpha(1f)
+                        .translationY(0)
+                        .setDuration(300)
+                        .start();
+                if (isZmanimInHebrew) {
+                    holder.mRightTextView.setTypeface(Typeface.DEFAULT);
                 } else {
-                    holder.itemView.setVisibility(View.VISIBLE);
-                    holder.itemView.setLayoutParams(new RecyclerView.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                    ));
+                    holder.mLeftTextView.setTypeface(Typeface.DEFAULT);
+                }
+                holder.mLeftTextView.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);
+                holder.mRightTextView.setTextSize(18);
+                holder.mLeftTextView.setTextSize(18);
+            }
+            if (zmanim.get(position).getZmanListEntryType() == PLAG_HAMINCHA_HB_ZMAN ||
+                    zmanim.get(position).getZmanListEntryType() == PLAG_HAMINCHA_YY_ZMAN) {
+                SpannableStringBuilder spannable = new SpannableStringBuilder(title);
+                int startIndex = title.indexOf("(");
+                if (startIndex != -1) {// Set smaller font size for the text inside parenthesis
+                    spannable.setSpan(new AbsoluteSizeSpan(16, true), startIndex, title.indexOf(")") + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
                 if (isZmanimInHebrew) {
-                    holder.mRightTextView.setTypeface(Typeface.DEFAULT_BOLD);
-                    holder.mRightTextView.setText(title);//zman name
-
-                    if (zman != null && zman.equals(sNextUpcomingZman)) {
-                        zmanTime += "◄";
-                    }
-                    holder.mLeftTextView.setText(zmanTime);
-                } else {//switch the views for english
-                    holder.mLeftTextView.setTypeface(Typeface.DEFAULT_BOLD);
-                    holder.mLeftTextView.setText(title);//zman name
-
-                    if (zman != null && zman.equals(sNextUpcomingZman)) {
-                        zmanTime = "➤" + zmanTime;//add arrow
-                    }
-                    holder.mRightTextView.setText(zmanTime);
+                    holder.mRightTextView.setText(spannable);
+                } else {
+                    holder.mLeftTextView.setText(spannable);
                 }
-                if (zmanim.get(position).getZmanListEntryType() == MISHEYAKIR_66_ZMAN) {
-                    holder.itemView.setAlpha(0f);
-                    holder.itemView.setTranslationY(holder.itemView.getHeight());
-                    holder.itemView.animate()
-                            .alpha(1f)
-                            .translationY(0)
-                            .setDuration(300)
-                            .start();
-                    if (isZmanimInHebrew) {
-                        holder.mRightTextView.setTypeface(Typeface.DEFAULT);
-                    } else {
-                        holder.mLeftTextView.setTypeface(Typeface.DEFAULT);
-                    }
-                    holder.mLeftTextView.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);
-                    holder.mRightTextView.setTextSize(18);
-                    holder.mLeftTextView.setTextSize(18);
-                }
-                if (zmanim.get(position).getZmanListEntryType() == PLAG_HAMINCHA_HB_ZMAN ||
-                        zmanim.get(position).getZmanListEntryType() == PLAG_HAMINCHA_YY_ZMAN) {
-                    SpannableStringBuilder spannable = new SpannableStringBuilder(title);
-                    int startIndex = title.indexOf("(");
-                    if (startIndex != -1) {// Set smaller font size for the text inside parenthesis
-                        spannable.setSpan(new AbsoluteSizeSpan(16, true), startIndex, title.indexOf(")") + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    }
-                    if (isZmanimInHebrew) {
-                        holder.mRightTextView.setText(spannable);
-                    } else {
-                        holder.mLeftTextView.setText(spannable);
-                    }
-                }
-            } else {// not a zman
-                holder.mMiddleTextView.setText(title);
             }
+        } else {// not a zman
+            holder.mMiddleTextView.setText(title);
+        }
 
-            holder.itemView.setOnClickListener(v -> {
-                if (!sShabbatMode && PreferenceManager.getDefaultSharedPreferences(context).getBoolean("showZmanDialogs", true)) {
+        holder.itemView.setOnClickListener(v -> {
+            if (!sShabbatMode && PreferenceManager.getDefaultSharedPreferences(context).getBoolean("showZmanDialogs", true)) {
 
-                    switch (zmanim.get(position).getZmanListEntryType()) {
-                        case THREE_WEEKS:
-                        case NINE_DAYS:
-                        case SHEVUA_SHECHAL_BO:
-                            showThreeWeeksDialog(title);
-                            break;
-                        case ULCHAPARAT_PESHA:
-                            showUlChaparatPeshaDialog();
-                            break;
-                        case BIRCHAT_HALEVANA:
-                            showBirchatLevanaDialog();
-                            break;
-                        case TEKUFA_TIME:
-                        case TEKUFA_LENGTH:
-                            showTekufaDialog();
-                            break;
-                        case DAY_OF_OMER:
-                            showOmerDialog();
-                            break;
-                        case TACHANUN:
-                            showTachanunDialog();
-                            break;
-                        case PURIM_MESHULASH:
-                            showPurimMeshulashDialog();
-                            break;
-                        case HALLEL_OR_CHATZI_HALLEL:
-                            showHallelDialog();
-                            break;
-                        case ERUV_TAVSHILIN:
-                            showEruvTavshilinDialog();
-                            break;
-                        case SEASONAL_PRAYER_CHANGES:
-                            showSeasonalPrayerChangesDialog(title);
-                            break;
-                        case SHAAH_ZMANIT_GRA:
-                            showShaahZmanitGRADialog();
-                            break;
-                        case SHAAH_ZMANIT_MGA:
-                            showShaahZmanitMGADialog();
-                            break;
-                        case SHMITA_YEAR:
-                            showShmitaDialog();
-                            break;
-                        case ELEVATION_VALUE:
-                            showElevationDialog();
-                            break;
-                        case DST:
-                            showDSTDialog();
-                            break;
-                            //Zmanim start here
-                        case ALOT_HASHACHAR_ZMAN:
-                            if (zmanim.stream().anyMatch(entry -> entry.getZmanListEntryType() == FAST_STARTS_NON_TISHA_BAV_ZMAN)) {
-                                showFastStartsChooserDialog(false);
-                            } else {
-                                showDawnDialog();
-                            }
-                            break;
-                        case MISHEYAKIR_60_ZMAN:
-                        case MISHEYAKIR_66_ZMAN:
-                            if (wasTalitTefilinZmanClicked) {
-                                showEarliestTalitTefilinDialog();
-                            } else {
-                                wasTalitTefilinZmanClicked = true;
-                                if (onZmanClickListener != null) {
-                                    onZmanClickListener.onItemClick();// request a new set of data
-                                }
-                            }
-                            break;
-                        case HANETZ_ZMAN:
-                            showSunriseDialog();
-                            break;
-                        case SOF_ZMAN_ACHILAT_CHAMETZ_ZMAN:
-                            showAchilatChametzDialog();
-                            break;
-                        case SOF_ZMAN_BIUR_CHAMETZ_ZMAN:
-                            showBiurChametzDialog();
-                            break;
-                        case SOF_ZMAN_SHMA_MGA_ZMAN:
-                            showShemaMGADialog();
-                            break;
-                        case SOF_ZMAN_SHMA_GRA_ZMAN:
-                            showShmaGRADialog();
-                            break;
-                        case BIRKAT_HACHMAH_ZMAN:
-                        case BIRKAT_HACHAMAH:
-                            showBirchatHachamahDialog();
-                            break;
-                        case SOF_ZMAN_BERACHOT_SHMA_ZMAN:
-                            showBrachotShmaDialog();
-                            break;
-                        case CHATZOT_ZMAN:
-                            showChatzotDialog();
-                            break;
-                        case MINCHA_GEDOLAH_ZMAN:
-                            showMinchaGedolaDialog();
-                            break;
-                        case MINCHA_KETANA_ZMAN:
-                            showMinchaKetanaDialog();
-                            break;
-                        case PLAG_HAMINCHA_HB_ZMAN:
-                        case PLAG_HAMINCHA_YY_ZMAN:
-                            showPlagDialog();
-                            break;
-                        case CANDLELIGHTING_ZMAN:
-                            showCandleLightingDialog();
-                            break;
-                        case SUNSET_ZMAN:
-                            if (zmanim.stream().anyMatch(entry -> entry.getZmanListEntryType() == FAST_STARTS_TISHA_BAV_ZMAN)) {
-                                showFastStartsChooserDialog(true);
-                            } else {
-                                showShkiaDialog();
-                            }
-                            break;
-                        case TZET_HAKOKHAVIM_ZMAN:
-                            showTzaitDialog();
-                            break;
-                        case TZET_HAKOKHAVIM_LCHUMRA_ZMAN:
-                            if (zmanim.stream().anyMatch(entry -> entry.getZmanListEntryType() == FAST_ENDS_ZMAN)) {
-                                showFastEndsChooserDialog();
-                            } else {
-                                showTzaitLChumraDialog();
-                            }
-                            break;
-                        case FAST_ENDS_ZMAN:
-                            showTzaitTaanitDialog();
-                            break;
-                        case SHABBAT_CHAG_ENDS_ZMAN:
-                            showTzaitShabbatDialog();
-                            break;
-                        case RABBENU_TAM_ZMAN:
-                            showRTDialog();
-                            break;
-                        case CHATZOT_LAYLA_ZMAN:
-                            showChatzotLaylaDialog();
-                            break;
-                    }
-                }
-            });
-
-            if (mSharedPreferences.getBoolean("useImage", false)) {
-                holder.itemView.setBackgroundResource(0);
-            } else if (mSharedPreferences.getBoolean("customBackgroundColor", false) &&
-                    !mSharedPreferences.getBoolean("useDefaultBackgroundColor", false)) {
-                holder.itemView.setBackgroundColor(mSharedPreferences.getInt("bColor", 0x32312C));
-            }
-
-            if (mSharedPreferences.getBoolean("customTextColor", false)) {
-                holder.mLeftTextView.setTextColor(mSharedPreferences.getInt("tColor", 0xFFFFFFFF));
-                holder.mMiddleTextView.setTextColor(mSharedPreferences.getInt("tColor", 0xFFFFFFFF));
-                holder.mRightTextView.setTextColor(mSharedPreferences.getInt("tColor", 0xFFFFFFFF));
-            }
-
-            if (zmanim.get(position).isShouldBeDimmed()) {
-                holder.mLeftTextView.setTextColor(context.getResources().getColor(R.color.disabled_gray, context.getTheme()));
-                holder.mRightTextView.setTextColor(context.getResources().getColor(R.color.disabled_gray, context.getTheme()));
-            }
-
-            if (zmanim.get(position).getZmanListEntryType() == ALOT_HASHACHAR_ZMAN) {
-                for (ZmanListEntry listEntry : zmanim) {
-                    if (listEntry.getZmanListEntryType() == FAST_STARTS_NON_TISHA_BAV_ZMAN) {
-                        if (isZmanimInHebrew) {
-                            holder.mRightTextViewSmall.setText(listEntry.getTitle());
-                            holder.mRightTextViewSmall.setVisibility(View.VISIBLE);
-                        } else {//switch the views for english
-                            holder.mLeftTextViewSmall.setText(listEntry.getTitle());
-                            holder.mLeftTextViewSmall.setVisibility(View.VISIBLE);
+                int current = holder.getBindingAdapterPosition();
+                if (current == RecyclerView.NO_POSITION) return;
+                switch (zmanim.get(current).getZmanListEntryType()) {
+                    case THREE_WEEKS:
+                    case NINE_DAYS:
+                    case SHEVUA_SHECHAL_BO:
+                        showThreeWeeksDialog(title);
+                        break;
+                    case ULCHAPARAT_PESHA:
+                        showUlChaparatPeshaDialog();
+                        break;
+                    case BIRCHAT_HALEVANA:
+                        showBirchatLevanaDialog();
+                        break;
+                    case TEKUFA_TIME:
+                    case TEKUFA_LENGTH:
+                        showTekufaDialog();
+                        break;
+                    case DAY_OF_OMER:
+                        showOmerDialog();
+                        break;
+                    case TACHANUN:
+                        showTachanunDialog();
+                        break;
+                    case PURIM_MESHULASH:
+                        showPurimMeshulashDialog();
+                        break;
+                    case HALLEL_OR_CHATZI_HALLEL:
+                        showHallelDialog();
+                        break;
+                    case ERUV_TAVSHILIN:
+                        showEruvTavshilinDialog();
+                        break;
+                    case SEASONAL_PRAYER_CHANGES:
+                        showSeasonalPrayerChangesDialog(title);
+                        break;
+                    case SHAAH_ZMANIT_GRA:
+                        showShaahZmanitGRADialog();
+                        break;
+                    case SHAAH_ZMANIT_MGA:
+                        showShaahZmanitMGADialog();
+                        break;
+                    case SHMITA_YEAR:
+                        showShmitaDialog();
+                        break;
+                    case ELEVATION_VALUE:
+                        showElevationDialog();
+                        break;
+                    case DST:
+                        showDSTDialog();
+                        break;
+                        //Zmanim start here
+                    case ALOT_HASHACHAR_ZMAN:
+                        if (zmanim.stream().anyMatch(entry -> entry.getZmanListEntryType() == FAST_STARTS_NON_TISHA_BAV_ZMAN)) {
+                            showFastStartsChooserDialog(false);
+                        } else {
+                            showDawnDialog();
                         }
                         break;
-                    }
-                }
-            }
-
-            if (zmanim.get(position).getZmanListEntryType() == SUNSET_ZMAN) {
-                for (ZmanListEntry listEntry : zmanim) {
-                    if (listEntry.getZmanListEntryType() == FAST_STARTS_TISHA_BAV_ZMAN) {
-                        if (isZmanimInHebrew) {
-                            holder.mRightTextViewSmall.setText(listEntry.getTitle());
-                            holder.mRightTextViewSmall.setVisibility(View.VISIBLE);
-                        } else {//switch the views for english
-                            holder.mLeftTextViewSmall.setText(listEntry.getTitle());
-                            holder.mLeftTextViewSmall.setVisibility(View.VISIBLE);
+                    case MISHEYAKIR_60_ZMAN:
+                    case MISHEYAKIR_66_ZMAN:
+                        if (wasTalitTefilinZmanClicked) {
+                            showEarliestTalitTefilinDialog();
+                        } else {
+                            wasTalitTefilinZmanClicked = true;
+                            if (onZmanClickListener != null) {
+                                onZmanClickListener.onItemClick();// request a new set of data
+                            }
                         }
                         break;
-                    }
-                }
-            }
-
-            if (zmanim.get(position).getZmanListEntryType() == TZET_HAKOKHAVIM_LCHUMRA_ZMAN) {
-                for (ZmanListEntry listEntry : zmanim) {
-                    if (listEntry.getZmanListEntryType() == FAST_ENDS_ZMAN) {
-                        if (isZmanimInHebrew) {
-                            holder.mRightTextViewSmall.setText(listEntry.getTitle());
-                            holder.mRightTextViewSmall.setVisibility(View.VISIBLE);
-                        } else {//switch the views for english
-                            holder.mLeftTextViewSmall.setText(listEntry.getTitle());
-                            holder.mLeftTextViewSmall.setVisibility(View.VISIBLE);
+                    case HANETZ_ZMAN:
+                        showSunriseDialog();
+                        break;
+                    case SOF_ZMAN_ACHILAT_CHAMETZ_ZMAN:
+                        showAchilatChametzDialog();
+                        break;
+                    case SOF_ZMAN_BIUR_CHAMETZ_ZMAN:
+                        showBiurChametzDialog();
+                        break;
+                    case SOF_ZMAN_SHMA_MGA_ZMAN:
+                        showShemaMGADialog();
+                        break;
+                    case SOF_ZMAN_SHMA_GRA_ZMAN:
+                        showShmaGRADialog();
+                        break;
+                    case BIRKAT_HACHMAH_ZMAN:
+                    case BIRKAT_HACHAMAH:
+                        showBirchatHachamahDialog();
+                        break;
+                    case SOF_ZMAN_BERACHOT_SHMA_ZMAN:
+                        showBrachotShmaDialog();
+                        break;
+                    case CHATZOT_ZMAN:
+                        showChatzotDialog();
+                        break;
+                    case MINCHA_GEDOLAH_ZMAN:
+                        showMinchaGedolaDialog();
+                        break;
+                    case MINCHA_KETANA_ZMAN:
+                        showMinchaKetanaDialog();
+                        break;
+                    case PLAG_HAMINCHA_HB_ZMAN:
+                    case PLAG_HAMINCHA_YY_ZMAN:
+                        showPlagDialog();
+                        break;
+                    case CANDLELIGHTING_ZMAN:
+                        showCandleLightingDialog();
+                        break;
+                    case SUNSET_ZMAN:
+                        if (zmanim.stream().anyMatch(entry -> entry.getZmanListEntryType() == FAST_STARTS_TISHA_BAV_ZMAN)) {
+                            showFastStartsChooserDialog(true);
+                        } else {
+                            showShkiaDialog();
                         }
                         break;
-                    }
+                    case TZET_HAKOKHAVIM_ZMAN:
+                        showTzaitDialog();
+                        break;
+                    case TZET_HAKOKHAVIM_LCHUMRA_ZMAN:
+                        if (zmanim.stream().anyMatch(entry -> entry.getZmanListEntryType() == FAST_ENDS_ZMAN)) {
+                            showFastEndsChooserDialog();
+                        } else {
+                            showTzaitLChumraDialog();
+                        }
+                        break;
+                    case FAST_ENDS_ZMAN:
+                        showTzaitTaanitDialog();
+                        break;
+                    case SHABBAT_CHAG_ENDS_ZMAN:
+                        showTzaitShabbatDialog();
+                        break;
+                    case RABBENU_TAM_ZMAN:
+                        showRTDialog();
+                        break;
+                    case CHATZOT_LAYLA_ZMAN:
+                        showChatzotLaylaDialog();
+                        break;
                 }
             }
+        });
 
-            if (zmanim.get(position).getZmanListEntryType() == ZmanListEntryType.BIRKAT_HACHMAH_ZMAN) {// it only happens every twenty-eight years, so we should highlight it
-                holder.itemView.setBackground(AppCompatResources.getDrawable(context, R.drawable.colorful_gradient_square));
-                holder.mLeftTextView.setTextColor(context.getResources().getColor(R.color.black, context.getTheme()));
-                holder.mRightTextView.setTextColor(context.getResources().getColor(R.color.black, context.getTheme()));
-            }
+        if (style.background() != null) holder.itemView.setBackgroundColor(style.background());
+        if (style.text() != null) {
+            holder.mLeftTextView.setTextColor(style.text());
+            holder.mMiddleTextView.setTextColor(style.text());
+            holder.mRightTextView.setTextColor(style.text());
+        }
+        if (zmanim.get(position).isShouldBeDimmed()) {
+            holder.mLeftTextView.setTextColor(context.getResources().getColor(R.color.disabled_gray, context.getTheme()));
+            holder.mRightTextView.setTextColor(context.getResources().getColor(R.color.disabled_gray, context.getTheme()));
+        }
+
+        if (row.subtitle() != null) {
+            TextView small = isZmanimInHebrew ? holder.mRightTextViewSmall : holder.mLeftTextViewSmall;
+            small.setText(row.subtitle());
+            small.setVisibility(View.VISIBLE);
+        }
+        if (zmanim.get(position).getZmanListEntryType() == ZmanListEntryType.BIRKAT_HACHMAH_ZMAN) {// it only happens every twenty-eight years, so we should highlight it
+            holder.itemView.setBackground(AppCompatResources.getDrawable(context, R.drawable.colorful_gradient_square));
+            holder.mLeftTextView.setTextColor(context.getResources().getColor(R.color.black, context.getTheme()));
+            holder.mRightTextView.setTextColor(context.getResources().getColor(R.color.black, context.getTheme()));
         }
     }
 
@@ -426,14 +398,33 @@ public class ZmanAdapter extends RecyclerView.Adapter<ZmanAdapter.ZmanViewHolder
         TextView mLeftTextView;
         TextView mLeftTextViewSmall;
 
+        private final android.content.res.ColorStateList defaultColors;
+        private final Typeface leftFace, rightFace;
+
+        void reset() {
+            itemView.animate().cancel();
+            itemView.setAlpha(1f);
+            itemView.setTranslationY(0f);
+            itemView.setBackground(null);
+            mLeftTextViewSmall.setVisibility(View.GONE);
+            mRightTextViewSmall.setVisibility(View.GONE);
+            mLeftTextView.setTypeface(leftFace);
+            mRightTextView.setTypeface(rightFace);
+            mLeftTextView.setTextColor(defaultColors);
+            mMiddleTextView.setTextColor(defaultColors);
+            mRightTextView.setTextColor(defaultColors);
+        }
+
         public ZmanViewHolder(@NonNull @NotNull View itemView) {
             super(itemView);
-            setIsRecyclable(false);
             mLeftTextView = itemView.findViewById(R.id.zmanLeftTextView);
             mLeftTextViewSmall = itemView.findViewById(R.id.zmanLeftTextViewSmall);
             mMiddleTextView = itemView.findViewById(R.id.zmanMiddleTextView);
             mRightTextView = itemView.findViewById(R.id.zmanRightTextView);
             mRightTextViewSmall = itemView.findViewById(R.id.zmanRightTextViewSmall);
+            defaultColors = mLeftTextView.getTextColors();
+            leftFace = mLeftTextView.getTypeface();
+            rightFace = mRightTextView.getTypeface();
         }
     }
 
