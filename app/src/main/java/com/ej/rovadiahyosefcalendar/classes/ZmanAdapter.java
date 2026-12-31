@@ -154,6 +154,13 @@ public class ZmanAdapter extends RecyclerView.Adapter<ZmanAdapter.ZmanViewHolder
         else onBindViewHolder(holder, position);
     }
 
+    /** The list's own animations would cancel the 66 minute row's slide (see onBindViewHolder) and leave the row out of its place. */
+    @Override
+    public void onAttachedToRecyclerView(@NonNull RecyclerView recyclerView) {
+        super.onAttachedToRecyclerView(recyclerView);
+        recyclerView.setItemAnimator(null);
+    }
+
     @NotNull
     @Override
     public ZmanViewHolder onCreateViewHolder(@NonNull @NotNull ViewGroup parent, int viewType) {

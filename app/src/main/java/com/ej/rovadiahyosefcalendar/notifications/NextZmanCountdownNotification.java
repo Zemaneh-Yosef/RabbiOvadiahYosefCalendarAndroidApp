@@ -70,10 +70,7 @@ public class NextZmanCountdownNotification extends Service {
         else requestRefresh();
     };
     private final SharedPreferences.OnSharedPreferenceChangeListener placeListener = (prefs, key) -> {
-        if (key == null || key.equals("Lat") || key.equals("Long") || key.equals("Zipcode") || key.equals("oldLat") || key.equals("oldLong")
-                || key.startsWith("useLocation") || (key.startsWith("location") && !key.equals("locationNameFN"))
-                || key.startsWith("advanced") || key.startsWith("savedZipcodeTimezone")
-                || key.equals("useAdvanced") || key.equals("useZipcode") || key.startsWith("elevation")) {
+        if (changesPlace(key)) {
             selectLocation(false);
         } else if (key.equals("inIsrael") || key.startsWith("isZmanim")) {
             requestRefresh();
@@ -115,6 +112,18 @@ public class NextZmanCountdownNotification extends Service {
         filter.addAction(Intent.ACTION_SCREEN_ON);
         filter.addAction(Intent.ACTION_LOCALE_CHANGED);
         ContextCompat.registerReceiver(this, changes, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+    }
+
+    /**
+     * Whether a change of this preference (null: all were cleared) can change the stored place. "name" is written after "Lat" and
+     * "Long", once the geocoder answers, and the place's elevation is stored under it.
+     */
+    static boolean changesPlace(String key) {
+        return key == null || key.equals("Lat") || key.equals("Long") || key.equals("name")
+                || key.equals("Zipcode") || key.equals("oldLat") || key.equals("oldLong") || key.equals("oldLocationName")
+                || key.startsWith("useLocation") || (key.startsWith("location") && !key.equals("locationNameFN"))
+                || key.startsWith("advanced") || key.startsWith("savedZipcodeTimezone")
+                || key.equals("useAdvanced") || key.equals("useZipcode") || key.startsWith("elevation");
     }
 
     private boolean enabled() {
