@@ -209,9 +209,9 @@ public class SiddurFragment extends Fragment {
         private void initView() {
             if (mActivity == null || mContext == null) return;
             currentZmanimCalendar = new ROZmanimCalendar(new LocationResolver(mContext, mActivity).getRealtimeNotificationData(null, true));// the logic here is that because isForWidget returns right away. It is better than getting a callback for the current location and therefore causing the UI to delay. Besides, the location was already gotten by the Zmanim Fragment and saved when the user started the app, so there is no need to get it again.
-            currentZmanimCalendar.setLocalDate(LocalDate.now());// make sure the date is for right now when the user gets back to the page
             currentZmanimCalendar.setAmudehHoraah(PreferenceManager.getDefaultSharedPreferences(mContext).getBoolean("LuachAmudeiHoraah", false));
             currentJewishDateInfo = new JewishDateInfo(sJewishDateInfo.getJewishCalendar().getInIsrael());
+            currentZmanimCalendar.setToday(currentJewishDateInfo, Instant.now());
             currentJewishDateInfo.resetLocale(mContext);
             isAfterSunset = currentZmanimCalendar.getListedSunset() != null && Instant.now().isAfter(currentZmanimCalendar.getListedSunset());
             Preference seeMoreTitle = findPreference("siddur_see_more_title");
@@ -219,7 +219,7 @@ public class SiddurFragment extends Fragment {
             if (seeMore != null) {
                 seeMore.setOnPreferenceClickListener(v -> {
                     showAllPrayers = !showAllPrayers;
-                    sCurrentDateShown = LocalDate.now();
+                    sCurrentDateShown = LocalDate.now(currentZmanimCalendar.getGeoLocation().getZoneId());
                     sROZmanimCalendar.setLocalDate(sCurrentDateShown);
                     sJewishDateInfo.setLocalDate(sCurrentDateShown);
                     initView();
@@ -241,7 +241,7 @@ public class SiddurFragment extends Fragment {
                     .getConfiguration()
                     .getLocales()
                     .get(0));
-            if (sJewishDateInfo.getJewishCalendar().getLocalDate().equals(LocalDate.now())) {
+            if (sJewishDateInfo.getJewishCalendar().getLocalDate().equals(LocalDate.now(currentZmanimCalendar.getGeoLocation().getZoneId()))) {
                 dateAndSpecialDay += " (" + mContext.getString(R.string.today) + ")";
             }
             dateAndSpecialDay += "\n" + sJewishDateInfo.getJewishCalendar().toString();
@@ -339,7 +339,7 @@ public class SiddurFragment extends Fragment {
                     .getConfiguration()
                     .getLocales()
                     .get(0));
-            if (sJewishDateInfo.getJewishCalendar().getLocalDate().equals(LocalDate.now())) {
+            if (sJewishDateInfo.getJewishCalendar().getLocalDate().equals(LocalDate.now(currentZmanimCalendar.getGeoLocation().getZoneId()))) {
                 nextDateAndSpecialDay += " (" + mContext.getString(R.string.today) + ")";
             }
             nextDateAndSpecialDay += "\n" + mContext.getString(R.string.after_sunset) + "\n" + sJewishDateInfo.tomorrow().getJewishCalendar().toString();
@@ -873,7 +873,7 @@ public class SiddurFragment extends Fragment {
                 currentJewishDateInfo.forward();
             }
             JewishDateInfo jdi = showAllPrayers ? sJewishDateInfo.getCopy() : currentJewishDateInfo.getCopy();
-            currentJewishDateInfo.setLocalDate(LocalDate.now());
+            currentJewishDateInfo.setLocalDate(currentZmanimCalendar.getLocalDate());
             return jdi;
         }
 

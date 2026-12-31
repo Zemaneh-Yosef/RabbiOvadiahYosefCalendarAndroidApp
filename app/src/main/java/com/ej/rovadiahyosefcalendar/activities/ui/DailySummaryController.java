@@ -235,7 +235,7 @@ public class DailySummaryController {
                 ", " +
                 sROZmanimCalendar.getLocalDate().getYear();
 
-        if (sROZmanimCalendar.getLocalDate().equals(LocalDate.now())) {
+        if (sROZmanimCalendar.getLocalDate().equals(LocalDate.now(sROZmanimCalendar.getGeoLocation().getZoneId()))) {
             mBinding.dailyCard.setStrokeColor(MaterialColors.getColor(mContext, R.attr.colorPrimary,
                     ContextCompat.getColor(mContext, R.color.light_blue)));
             mBinding.dailyCard.setStrokeWidth(6);

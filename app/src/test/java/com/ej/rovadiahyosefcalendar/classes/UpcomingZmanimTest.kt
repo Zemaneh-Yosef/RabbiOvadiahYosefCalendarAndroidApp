@@ -22,6 +22,19 @@ class UpcomingZmanimTest {
         GeoLocation("London", 51.57, -0.2, 50.0, ZoneId.of("Europe/London")),
     )
 
+    @Test fun selectedPlaceDeterminesBothDatesAcrossMidnight() {
+        val info = JewishDateInfo(false)
+        // At one instant it is already January in Jerusalem and still December in New York.
+        val instant = Instant.parse("2026-12-31T22:30:00Z")
+        for ((geo, expected) in listOf(places[0] to LocalDate.of(2027, 1, 1), places[1] to LocalDate.of(2026, 12, 31))) {
+            val cal = ROZmanimCalendar(geo, null)
+            cal.setToday(info, instant)
+            assertEquals(expected, cal.localDate)
+            assertEquals(expected, info.jewishCalendar.localDate)
+            assertEquals(expected.plusDays(1), info.tomorrow().jewishCalendar.localDate)
+        }
+    }
+
     private fun check(amudeiHoraah: Boolean, seed: Int) {
         val settings = prefs(mapOf("LuachAmudeiHoraah" to amudeiHoraah, "ShowWhenShabbatChagEnds" to true, "AlwaysShowRT" to true,
             "displayRTOrShabbatRegTime" to setOf("Show Regular Minutes", "Show Rabbeinu Tam")))

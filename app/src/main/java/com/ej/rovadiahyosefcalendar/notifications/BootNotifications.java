@@ -111,6 +111,8 @@ public class BootNotifications extends BroadcastReceiver {
     private void setDailyNotifications(Context context, ROZmanimCalendar zmanimCalendar) {
         AlarmManager am = (AlarmManager) context.getSystemService(ALARM_SERVICE);
         zmanimCalendar.setAmudehHoraah(PreferenceManager.getDefaultSharedPreferences(context).getBoolean("LuachAmudeiHoraah", false));
+        JewishDateInfo today = new JewishDateInfo(context.getSharedPreferences(SHARED_PREF, MODE_PRIVATE).getBoolean("inIsrael", false));
+        zmanimCalendar.setToday(today, Instant.now());
         ROZmanimCalendar tomorrow = zmanimCalendar.getCopy();
         tomorrow.setLocalDate(tomorrow.getLocalDate().plusDays(1));
         Instant sunrise = zmanimCalendar.getSunriseBasedOnElevationSetting();
@@ -142,6 +144,6 @@ public class BootNotifications extends BroadcastReceiver {
         PendingIntent omerPendingIntent = PendingIntent.getBroadcast(context.getApplicationContext(),
                 0, new Intent(context, OmerNotifications.class), PendingIntent.FLAG_IMMUTABLE);
         NotificationUtils.setExactAndAllowWhileIdle(am, tzeit.toEpochMilli(), omerPendingIntent);
-        DailyNotifications.setTekufaNotification(context, new JewishDateInfo(context.getSharedPreferences(SHARED_PREF, MODE_PRIVATE).getBoolean("inIsrael", false)));
+        DailyNotifications.setTekufaNotification(context, today);
     }
 }

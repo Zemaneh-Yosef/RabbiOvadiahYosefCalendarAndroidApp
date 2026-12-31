@@ -79,6 +79,7 @@ import com.kosherjava.zmanim.hebrewcalendar.JewishDate;
 import com.kosherjava.zmanim.util.GeoLocation;
 
 import java.time.Instant;
+import com.ej.rovadiahyosefcalendar.classes.LocationResolver;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -216,7 +217,7 @@ public class MainFragmentManagerActivity extends AppCompatActivity {
             sSharedPreferences.edit().putBoolean("RYYHaskamaNotShown", false).apply();// do not check again
         }
 
-        sJewishDateInfo.setLocalDate(LocalDate.now());
+        sJewishDateInfo.setLocalDate(LocalDate.now(new LocationResolver(this, this).getZoneID()));
         sJewishDateInfo.resetLocale(this);
         sJewishDateInfo.getJewishCalendar().setInIsrael(sSharedPreferences.getBoolean("inIsrael", false));
         initSetupResult();

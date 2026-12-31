@@ -392,7 +392,7 @@ public class ZmanimFactory {
     /** onlyUpcoming: of yesterday, only what may still be to come ({@link #addLastNight}). */
     private static List<ZmanListEntry> zmanimFromYesterdayToTomorrow(LocalDate mCurrentDateShown, ROZmanimCalendar roZmanimCalendar, JewishDateInfo mJewishDateInfo, SharedPreferences mSharedPreferences, boolean onlyUpcoming) {
         List<ZmanListEntry> zmanim = new ArrayList<>();
-        LocalDate today = LocalDate.now();
+        LocalDate today = LocalDate.now(roZmanimCalendar.getGeoLocation().getZoneId());
         ROZmanimCalendar mROZmanimCalendar = roZmanimCalendar.getCopy();
 
         today = today.minusDays(1);

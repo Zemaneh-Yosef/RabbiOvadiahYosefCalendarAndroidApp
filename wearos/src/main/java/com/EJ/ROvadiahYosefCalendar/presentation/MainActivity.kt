@@ -187,7 +187,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private lateinit var sharedPref: SharedPreferences
-    private var mCurrentDateShown = LocalDate.now()
+    private var lastToday = LocalDate.now()
+    private var mCurrentDateShown = lastToday
     private lateinit var locationResolver: LocationResolver
     private var zmanim: CopyOnWriteArrayList<ZmanListEntry> = CopyOnWriteArrayList()
     private var mROZmanimCalendar = ROZmanimCalendar(GeoLocation(), null)
@@ -500,7 +501,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         MainTileService.requestUpdates(applicationContext)
         if (System.currentTimeMillis() - mLastTimeUserWasInApp.time > 120_000) {
-            mCurrentDateShown = LocalDate.now()
+            lastToday = LocalDate.now(mROZmanimCalendar.geoLocation.zoneId)
+            mCurrentDateShown = lastToday
             sharedPref = getSharedPreferences(SHARED_PREF, MODE_PRIVATE) //sharedPref could be null if the app was not used for a while
             syncCalendars()
             updateAppContents()
@@ -609,7 +611,10 @@ class MainActivity : ComponentActivity() {
         ) {
             mROZmanimCalendar.ateretTorahSunsetOffset = 30.0
         }
-        mROZmanimCalendar.localDate = mCurrentDateShown
+        val today = LocalDate.now(mROZmanimCalendar.geoLocation.zoneId)
+        if (mCurrentDateShown == lastToday) mCurrentDateShown = today
+        lastToday = today
+        syncCalendars()
     }
 
     private fun resolveElevation() {
@@ -651,7 +656,7 @@ class MainActivity : ComponentActivity() {
         sb.append(", ")
         sb.append(mROZmanimCalendar.localDate.year)
 
-        if (mROZmanimCalendar.localDate.equals(LocalDate.now())) {
+        if (mROZmanimCalendar.localDate.equals(LocalDate.now(mROZmanimCalendar.geoLocation.zoneId))) {
             sb.append("\n   ▼   \n") //add a down arrow to indicate that this is the current day
         } else {
             sb.append("\n")
@@ -1206,7 +1211,8 @@ class MainActivity : ComponentActivity() {
             }
             // Resume on main — all Compose / UI calls must stay here.
             initZmanimCalendar()
-            mCurrentDateShown = LocalDate.now()
+            lastToday = LocalDate.now(mROZmanimCalendar.geoLocation.zoneId)
+            mCurrentDateShown = lastToday
             syncCalendars()
             updateZmanimList()
             setNextUpcomingZman()

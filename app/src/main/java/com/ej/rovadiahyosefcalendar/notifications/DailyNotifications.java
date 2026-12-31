@@ -78,6 +78,7 @@ public class DailyNotifications extends BroadcastReceiver implements Consumer<Lo
     }
 
     private void init(JewishDateInfo jewishDateInfo, ROZmanimCalendar calendar) {
+        calendar.setToday(jewishDateInfo, Instant.now());
         jewishDateInfo.resetLocale(context);
         String specialDay = jewishDateInfo.getSpecialDay(false);
         if (BuildConfig.DEBUG) {

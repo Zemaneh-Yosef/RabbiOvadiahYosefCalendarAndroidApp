@@ -71,7 +71,7 @@ public class NextZmanCountdownNotification extends Service {
         sharedPrefListener = (prefs, key) -> {
             if (key != null && (key.equals("isZmanimInHebrew") || key.equals("isZmanimEnglishTranslated"))) {
                 nextZman = ZmanimFactory.getNextUpcomingZman(
-                        LocalDate.now(),
+                        LocalDate.now(mROZmanimCalendar.getGeoLocation().getZoneId()),
                         mROZmanimCalendar,
                         mJewishDateInfo,
                         mSettingsPreferences,
@@ -197,7 +197,7 @@ public class NextZmanCountdownNotification extends Service {
                         if (nextZman == null || nextZman.getZman() == null || remainingTime <= 0) {
                             // If countdown is finished, get the next zman
                             nextZman = ZmanimFactory.getNextUpcomingZman(
-                                    LocalDate.now(),
+                                    LocalDate.now(mROZmanimCalendar.getGeoLocation().getZoneId()),
                                     mROZmanimCalendar,
                                     mJewishDateInfo,
                                     mSettingsPreferences,

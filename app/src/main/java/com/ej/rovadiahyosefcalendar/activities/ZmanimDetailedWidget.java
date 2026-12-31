@@ -57,6 +57,7 @@ public class ZmanimDetailedWidget extends AppWidgetProvider {
 
         applyOffsets(mROZmanimCalendar);
         mJewishDateInfo = new JewishDateInfo(mSharedPreferences.getBoolean("inIsrael", false));
+        mROZmanimCalendar.setToday(mJewishDateInfo, Instant.now());
         mJewishDateInfo.resetLocale(context);
 
         boolean isHebrewLocale = Utils.isLocaleHebrew(context);
@@ -66,7 +67,7 @@ public class ZmanimDetailedWidget extends AppWidgetProvider {
                 mSharedPreferences.getBoolean("isZmanimAmericanized", false));
 
         // Gregorian date
-        LocalDate today = LocalDate.now();
+        LocalDate today = mROZmanimCalendar.getLocalDate();
         DateTimeFormatter gregorianFormat = DateTimeFormatter.ofPattern("d MMMM", isHebrewLocale ? Locale.forLanguageTag("he") : Locale.getDefault());
         String gregorianDate = today.format(gregorianFormat);
 
@@ -117,7 +118,7 @@ public class ZmanimDetailedWidget extends AppWidgetProvider {
         mROZmanimCalendar.setAmudehHoraah(mSettingsPreferences.getBoolean("LuachAmudeiHoraah", false));
         int rows = rowsThatFit(appWidgetManager.getAppWidgetOptions(appWidgetId));
         views.removeAllViews(R.id.detailed_zmanim_list);
-        for (ZmanListEntry zman : ZmanimFactory.getUpcomingZmanim(LocalDate.now(), mROZmanimCalendar, mJewishDateInfo, mSettingsPreferences, mSharedPreferences, rows)) {
+        for (ZmanListEntry zman : ZmanimFactory.getUpcomingZmanim(mROZmanimCalendar.getLocalDate(), mROZmanimCalendar, mJewishDateInfo, mSettingsPreferences, mSharedPreferences, rows)) {
             RemoteViews row = new RemoteViews(context.getPackageName(), R.layout.zmanim_detailed_widget_row);
             row.setTextViewText(R.id.detailed_zman_title, zman.getTitle()
                     .replace(zmanimNames.getHalachaBerurahString(), zmanimNames.getAbbreviatedHalachaBerurahString())
@@ -288,7 +289,7 @@ public class ZmanimDetailedWidget extends AppWidgetProvider {
             mSharedPreferences = context.getSharedPreferences(SHARED_PREF, MODE_PRIVATE);
             mSettingsPreferences = PreferenceManager.getDefaultSharedPreferences(context);
         }
-        ZmanListEntry nextZman = ZmanimFactory.getNextUpcomingZman(LocalDate.now(), mROZmanimCalendar, mJewishDateInfo, mSettingsPreferences, mSharedPreferences);
+        ZmanListEntry nextZman = ZmanimFactory.getNextUpcomingZman(mROZmanimCalendar.getLocalDate(), mROZmanimCalendar, mJewishDateInfo, mSettingsPreferences, mSharedPreferences);
         if (nextZman == null || nextZman.getZman() == null) {
             nextZman = new ZmanListEntry("", Instant.now().plusSeconds(300), SecondTreatment.ROUND_EARLIER, ZmanListEntryType.UNSPECIFIED, "");
         }

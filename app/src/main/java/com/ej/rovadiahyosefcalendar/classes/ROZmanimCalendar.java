@@ -181,6 +181,13 @@ public class ROZmanimCalendar extends ZmanimCalendar {
     /** Set once the constructor has run (the superclass constructor calls setGeoLocation before the fields exist). */
     private boolean constructed = false;
 
+    /** Use one instant for both calendars, even when the device and the selected place are on different days. */
+    public void setToday(JewishDateInfo info, Instant now) {
+        LocalDate today = now.atZone(getGeoLocation().getZoneId()).toLocalDate();
+        setLocalDate(today);
+        info.setLocalDate(today);
+    }
+
     /** A calendar with the refraction data stored for the place (none until they have been loaded once). */
     public ROZmanimCalendar(GeoLocation location) {
         this(location, RefractionSupport.dataFor(location));

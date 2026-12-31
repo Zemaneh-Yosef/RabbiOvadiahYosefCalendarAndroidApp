@@ -16,6 +16,7 @@ import android.content.SharedPreferences;
 
 import com.kosherjava.zmanim.util.GeoLocation;
 
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Date;
@@ -113,7 +114,7 @@ public class ZmanimNotifications extends BroadcastReceiver {
     }
 
     private void setAlarms(ROZmanimCalendar c, JewishDateInfo jDateInfo) {
-        jDateInfo.setLocalDate(jDateInfo.getJewishCalendar().getLocalDate().minusDays(1));
+        jDateInfo.setLocalDate(LocalDate.now(c.getGeoLocation().getZoneId()).minusDays(1));
         c.setLocalDate(jDateInfo.getJewishCalendar().getLocalDate());// set the calendars to the previous day
         ArrayList<ZmanListEntry> zmanimOver3Days = new ArrayList<>();
         addLastNight(zmanimOver3Days, mSharedPreferences, c);

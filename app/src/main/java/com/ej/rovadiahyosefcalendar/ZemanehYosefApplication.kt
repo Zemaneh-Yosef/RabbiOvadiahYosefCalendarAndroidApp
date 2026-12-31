@@ -39,8 +39,8 @@ class ZemanehYosefApplication : Application() {
         }
         // A visible sunrise finished computing: only one the notifications or the widget use (yesterday to tomorrow) sets them
         // again. One for another date, e.g. a day the user went to in the app, changes nothing there.
-        RefractionSupport.addVisibleSunriseListener { _, _, date ->
-            val today = LocalDate.now()
+        RefractionSupport.addVisibleSunriseListener { geo, date ->
+            val today = LocalDate.now(geo.zoneId)
             if (!date.isBefore(today.minusDays(1)) && !date.isAfter(today.plusDays(1))) scheduleNotificationsAndWidgetUpdate()
         }
         val settings = PreferenceManager.getDefaultSharedPreferences(this)

@@ -108,14 +108,15 @@ open class MainTileService : TileService() {
     /** Today's listed sunset, where the Hebrew date changes (null: none today). */
     protected fun todaysSunset(): Instant? {
         val cal = mROZmanimCalendar.copy
-        cal.localDate = LocalDate.now()
+        cal.localDate = LocalDate.now(mROZmanimCalendar.geoLocation.zoneId)
         return try { cal.listedSunset } catch (e: Exception) { null }
     }
 
     /** The day's special day (Chanukah, Rosh Chodesh...), else the Hebrew date; after sunset, the next day's. */
     protected fun title(): String {
         val sunset = todaysSunset()
-        val date = if (sunset != null && Instant.now().isAfter(sunset)) LocalDate.now().plusDays(1) else LocalDate.now()
+        val today = LocalDate.now(mROZmanimCalendar.geoLocation.zoneId)
+        val date = if (sunset != null && Instant.now().isAfter(sunset)) today.plusDays(1) else today
         mJewishDateInfo.setLocalDate(date)
         val day = try { mJewishDateInfo.getSpecialDay(false) } catch (e: Exception) { "" }
         return day.ifEmpty { mJewishDateInfo.jewishCalendar.toString() }
@@ -265,7 +266,7 @@ open class MainTileService : TileService() {
         mJewishDateInfo.resetLocale(context)
         mJewishDateInfo.jewishCalendar.inIsrael = sharedPref.getBoolean("inIsrael", false)
 
-        return ZmanimFactory.getPreviousAndNextZman(LocalDate.now(), mROZmanimCalendar, mJewishDateInfo, sharedPref)
+        return ZmanimFactory.getPreviousAndNextZman(LocalDate.now(mROZmanimCalendar.geoLocation.zoneId), mROZmanimCalendar, mJewishDateInfo, sharedPref)
     }
 
 }

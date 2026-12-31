@@ -114,7 +114,7 @@ public class LimudFragment extends Fragment {
         View root = binding.getRoot();
         mIsTwoPane = getResources().getBoolean(R.bool.is_two_pane);
         if (sCurrentDateShown == null) {
-            sCurrentDateShown = LocalDate.now();
+            sCurrentDateShown = LocalDate.now(sROZmanimCalendar.getGeoLocation().getZoneId());
         }
         setDate();
         setupRecyclerViews();
@@ -124,7 +124,7 @@ public class LimudFragment extends Fragment {
     }
 
     private boolean isToday() {
-        return sCurrentDateShown.equals(LocalDate.now());
+        return sCurrentDateShown.equals(LocalDate.now(sROZmanimCalendar.getGeoLocation().getZoneId()));
     }
 
     /**
@@ -339,7 +339,7 @@ public class LimudFragment extends Fragment {
             if (!hillulot.isEmpty()) {
                 String label = day.getDayOfWeek().getDisplayName(TextStyle.SHORT, locale) + " " + day.getDayOfMonth()
                         + "\n" + dayInfo.getJewishCalendar().toShortString();
-                days.add(new WeeklyHillulotAdapter.Day(label, day.equals(LocalDate.now()), dayInfo, hillulot));
+                days.add(new WeeklyHillulotAdapter.Day(label, day.equals(LocalDate.now(sROZmanimCalendar.getGeoLocation().getZoneId())), dayInfo, hillulot));
             }
         }
         sJewishDateInfo.setLocalDate(sCurrentDateShown);

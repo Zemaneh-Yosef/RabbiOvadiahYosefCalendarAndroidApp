@@ -168,11 +168,11 @@ object RefractionSupport {
 
     // ------------------------------------------------------------------------------------------- visible sunrise
 
-    private val visibleSunriseListeners = java.util.concurrent.CopyOnWriteArrayList<(Double, Double, LocalDate) -> Unit>()
+    private val visibleSunriseListeners = java.util.concurrent.CopyOnWriteArrayList<(GeoLocation, LocalDate) -> Unit>()
 
     /** Called (on the visible sunrise thread) with the place and date of each visible sunrise computed in the background. */
     @JvmStatic
-    fun addVisibleSunriseListener(l: (Double, Double, LocalDate) -> Unit) { visibleSunriseListeners.add(l) }
+    fun addVisibleSunriseListener(l: (GeoLocation, LocalDate) -> Unit) { visibleSunriseListeners.add(l) }
 
     private val visibleCache = ROYSPACalculator.lru<String, Double>(512)
     private val pending = HashSet<String>()
@@ -249,7 +249,7 @@ object RefractionSupport {
             visibleExecutor.execute {
                 try { compute() } finally { synchronized(pending) { pending.remove(key + date) } }
                 RefractionRepository.notifyListeners(geo.latitude, geo.longitude)
-                visibleSunriseListeners.forEach { try { it(geo.latitude, geo.longitude, date) } catch (e: Exception) { Log.e(TAG, "listener failed", e) } }
+                visibleSunriseListeners.forEach { try { it(geo, date) } catch (e: Exception) { Log.e(TAG, "listener failed", e) } }
                 RefractionStatus.visibleSunriseEnded(geo.latitude, geo.longitude, date)
             }
         }

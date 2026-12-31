@@ -67,7 +67,7 @@ abstract class BaseZmanComplicationService : SuspendingTimelineComplicationDataS
         mJewishDateInfo.resetLocale(baseContext)
         mJewishDateInfo.jewishCalendar.inIsrael = sharedPref.getBoolean("inIsrael", false)
 
-        return ZmanimFactory.getUpcomingZmanim(LocalDate.now(), mROZmanimCalendar, mJewishDateInfo, sharedPref)
+        return ZmanimFactory.getUpcomingZmanim(LocalDate.now(mROZmanimCalendar.geoLocation.zoneId), mROZmanimCalendar, mJewishDateInfo, sharedPref)
     }
 
     /**

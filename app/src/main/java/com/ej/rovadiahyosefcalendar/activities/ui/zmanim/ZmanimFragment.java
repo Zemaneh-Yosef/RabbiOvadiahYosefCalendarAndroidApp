@@ -362,8 +362,8 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
         if (sLastTimeUserWasInApp == null) {// first time the user sees this page in this process
             // The process may have been started earlier by a notification, the widget or a reboot, which set sCurrentDateShown to the date at
             // that time (possibly yesterday). Always start on today, before anything (like the location callbacks) uses the stale date.
-            ZoneId zone = sCurrentTimeZoneID == null ? ZoneId.systemDefault() : ZoneId.of(sCurrentTimeZoneID);
-            sCurrentDateShown = LocalDate.now(zone);
+            sCurrentDateShown = LocalDate.now(mLocationResolver.getZoneID());
+            sLastTodayDate = sCurrentDateShown;
             sROZmanimCalendar.setLocalDate(sCurrentDateShown);
             sJewishDateInfo.setLocalDate(sCurrentDateShown);
         }
@@ -621,7 +621,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
             });
             if (sCurrentDateShown != null && sROZmanimCalendar != null && mMainRecyclerView != null) {
                 mActivity.runOnUiThread(() -> {
-                    sCurrentDateShown = LocalDate.now();
+                    sCurrentDateShown = LocalDate.now(ZoneId.of(sCurrentTimeZoneID));
                     sJewishDateInfo.setLocalDate(sCurrentDateShown);
                 });
                 mLocationResolver.getFullLocationName(true, locationName -> {
@@ -902,6 +902,14 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                 sLongitude,
                 sElevation,
                 ZoneId.of(sCurrentTimeZoneID)));
+        // A place can resolve after onResume. Follow today's date across zones only while viewing today.
+        LocalDate today = LocalDate.now(sROZmanimCalendar.getGeoLocation().getZoneId());
+        if (sCurrentDateShown == null || sCurrentDateShown.equals(sLastTodayDate)) {
+            sCurrentDateShown = today;
+        }
+        sLastTodayDate = today;
+        sROZmanimCalendar.setLocalDate(sCurrentDateShown);
+        sJewishDateInfo.setLocalDate(sCurrentDateShown);
         String candles = sSettingsPreferences.getString("CandleLightingOffset", "20");
         sROZmanimCalendar.setCandleLightingOffset(Utils.parseDoubleOrDefault(candles, 20));
         String shabbat = sSettingsPreferences.getString("EndOfShabbatOffset", sSharedPreferences.getBoolean("inIsrael", false) ? "30" : "40");
@@ -938,7 +946,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
     }
 
     private static void setAllNotifications(Context mContext, ROZmanimCalendar roZmanimCalendar) {
-        roZmanimCalendar.setLocalDate(LocalDate.now()); // do this in order to always set the notifications on the current date
+        roZmanimCalendar.setLocalDate(LocalDate.now(roZmanimCalendar.getGeoLocation().getZoneId())); // do this in order to always set the notifications on the current date
         ROZmanimCalendar tomorrow = roZmanimCalendar.getCopy();
         tomorrow.setLocalDate(tomorrow.getLocalDate().plusDays(1));
         Instant sunrise = roZmanimCalendar.getSunriseBasedOnElevationSetting();
@@ -1148,7 +1156,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
                 return true;
             } else if (itemId == R.id.shabbat_mode) {
                 if (!sShabbatMode && sROZmanimCalendar != null && mMainRecyclerView != null) {
-                    sCurrentDateShown = LocalDate.now();
+                    sCurrentDateShown = LocalDate.now(ZoneId.of(sCurrentTimeZoneID));
                     sJewishDateInfo.setLocalDate(sCurrentDateShown);
                     sROZmanimCalendar.setLocalDate(sCurrentDateShown);
                     startShabbatMode();
@@ -1465,7 +1473,7 @@ public class ZmanimFragment extends Fragment implements Consumer<Location> {
 
         for (int i = 0; i < 7; i++) {
             TextView englishDay = weeklyInfo.get(i)[4];
-            if (sROZmanimCalendar.getLocalDate().equals(LocalDate.now())) {
+            if (sROZmanimCalendar.getLocalDate().equals(LocalDate.now(sROZmanimCalendar.getGeoLocation().getZoneId()))) {
                 englishDay.setBackgroundColor(MaterialColors.getColor(mContext, R.attr.colorPrimary,
                         mContext.getColor(R.color.light_blue)));
                 englishDay.setTextColor(todayTextColor);

@@ -92,6 +92,7 @@ public class OmerNotifications extends BroadcastReceiver implements Consumer<Loc
     }
 
     private void init(JewishDateInfo jewishDateInfo, ROZmanimCalendar c) {
+        c.setToday(jewishDateInfo, Instant.now());
         jewishDateInfo.resetLocale(context);
         c.setAmudehHoraah(PreferenceManager.getDefaultSharedPreferences(context).getBoolean("LuachAmudeiHoraah", false));
         int night = jewishDateInfo.tomorrow().getJewishCalendar().getDayOfOmer();//the count that is said tonight

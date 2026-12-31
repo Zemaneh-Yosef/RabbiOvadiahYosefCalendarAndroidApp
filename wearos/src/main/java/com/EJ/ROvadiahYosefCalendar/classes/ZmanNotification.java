@@ -24,6 +24,7 @@ import com.EJ.ROvadiahYosefCalendar.R;
 import com.EJ.ROvadiahYosefCalendar.presentation.MainActivity;
 import com.kosherjava.zmanim.hebrewcalendar.JewishCalendar;
 
+import java.time.LocalDate;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.Date;
@@ -74,9 +75,11 @@ public class ZmanNotification extends BroadcastReceiver {
             boolean afterShabbatYomTovZman = "RT".equals(zmanKey) || "ShabbatEnd".equals(zmanKey) || "NightChatzot".equals(zmanKey);
             boolean nightZman = afterShabbatYomTovZman || "TzeitHacochavim".equals(zmanKey) || "TzeitHacochavimLChumra".equals(zmanKey);
 
+            ZoneId zone = LocationResolver.getLastGeoLocation(mSharedPreferences).getZoneId();
+            jewishCalendar.setGregorianDate(LocalDate.now(zone));
             if ("NightChatzot".equals(zmanKey)) {// chatzot layla after 00:00 belongs to the night before
                 jewishCalendar.setGregorianDate(Instant.ofEpochMilli(Long.parseLong(zmanTime) - 43_200_000L)
-                        .atZone(ZoneId.of(mSharedPreferences.getString("currentTimezone", ZoneId.systemDefault().getId()))));
+                        .atZone(zone));
             }
             if ((jewishCalendar.isAssurBemelacha() && !afterShabbatYomTovZman && !notifyOnShabbatYomTov)) {
                 return;//if the user does not want to be notified on shabbat/yom tov, then return

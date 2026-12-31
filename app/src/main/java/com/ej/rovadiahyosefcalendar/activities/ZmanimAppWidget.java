@@ -36,7 +36,6 @@ import com.kosherjava.zmanim.hebrewcalendar.HebrewDateFormatter;
 import com.kosherjava.zmanim.util.GeoLocation;
 
 import java.time.Instant;
-import java.time.LocalDate;
 import java.util.Map;
 
 /**
@@ -58,6 +57,7 @@ public class ZmanimAppWidget extends AppWidgetProvider {
         if (!mROZmanimCalendar.getGeoLocation().equals(new GeoLocation())) {// if using location, default GeoLocation will be returned. Avoid that
             applyOffsets(mROZmanimCalendar);
             mJewishDateInfo = new JewishDateInfo(mSharedPreferences.getBoolean("inIsrael", false));
+            mROZmanimCalendar.setToday(mJewishDateInfo, Instant.now());
             mJewishDateInfo.resetLocale(context);
 
             String jewishDate = mJewishDateInfo.getJewishCalendar().currentToString(mROZmanimCalendar);
@@ -146,7 +146,7 @@ public class ZmanimAppWidget extends AppWidgetProvider {
             mSharedPreferences = context.getSharedPreferences(SHARED_PREF, MODE_PRIVATE);
             mSettingsPreferences = PreferenceManager.getDefaultSharedPreferences(context);
         }
-        ZmanListEntry nextZman = ZmanimFactory.getNextUpcomingZman(LocalDate.now(), mROZmanimCalendar, mJewishDateInfo, mSettingsPreferences, mSharedPreferences);
+        ZmanListEntry nextZman = ZmanimFactory.getNextUpcomingZman(mROZmanimCalendar.getLocalDate(), mROZmanimCalendar, mJewishDateInfo, mSettingsPreferences, mSharedPreferences);
         if (nextZman == null || nextZman.getZman() == null) {
             nextZman = new ZmanListEntry("", Instant.now().plusSeconds(300), SecondTreatment.ROUND_EARLIER, ZmanListEntryType.UNSPECIFIED, "");// try again in 5 minutes
         }

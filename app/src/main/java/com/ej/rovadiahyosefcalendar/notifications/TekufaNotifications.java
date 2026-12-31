@@ -28,6 +28,7 @@ import com.kosherjava.zmanim.hebrewcalendar.HebrewDateFormatter;
 
 import java.time.Duration;
 import java.time.Instant;
+import com.ej.rovadiahyosefcalendar.classes.LocationResolver;
 import java.time.LocalDate;
 
 public class TekufaNotifications extends BroadcastReceiver {
@@ -60,7 +61,7 @@ public class TekufaNotifications extends BroadcastReceiver {
 
         Uri alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
 
-        Instant tekufaTime = findTekufaTime(jewishDateInfo);
+        Instant tekufaTime = findTekufaTime(jewishDateInfo, LocalDate.now(new LocationResolver(context, null).getZoneID()));
         if (tekufaTime == null) {return;}// it should never be null, but just in case
         Duration HALF_HOUR = Duration.ofMinutes(30);
         Instant halfHourBefore = tekufaTime.minus(HALF_HOUR);
@@ -114,9 +115,9 @@ public class TekufaNotifications extends BroadcastReceiver {
         };
     }
 
-    private Instant findTekufaTime(JewishDateInfo jewishDateInfo) {
+    private Instant findTekufaTime(JewishDateInfo jewishDateInfo, LocalDate today) {
         // this code should be called on the day that the tekufa falls out, however, since the tekufa could be on a different gregorian date, go back 2 days and keep going forward until you find the tekufa.
-        jewishDateInfo.setLocalDate(LocalDate.now().minusDays(2));
+        jewishDateInfo.setLocalDate(today.minusDays(2));
         Instant result = jewishDateInfo.getJewishCalendar().getTekufaAsInstant(false);
         while (result == null) {
             jewishDateInfo.setLocalDate(jewishDateInfo.getJewishCalendar().getLocalDate().plusDays(1));
