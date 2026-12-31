@@ -32,9 +32,6 @@ import com.ej.rovadiahyosefcalendar.R;
 import com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity;
 import com.kosherjava.zmanim.util.GeoLocation;
 
-import net.iakovlev.timeshape.TimeZoneEngine;
-
-
 import java.io.IOException;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -52,13 +49,7 @@ import java.util.function.Consumer;
 
 public class LocationResolver {
 
-    public interface EngineInitializationCallback {
-        void onInitialized();
-    }
-    private static final List<EngineInitializationCallback> callbacks = new ArrayList<>();
-    public static TimeZoneEngine ENGINE = null;
     private static final ExecutorService GEOCODER_EXECUTOR = Executors.newSingleThreadExecutor();
-    private static boolean sTimeZoneEngineHasBeenInitialized = false;
     private final Context mContext;
     private final Activity mActivity;
     private final Geocoder mGeocoder;
@@ -438,53 +429,16 @@ public class LocationResolver {
     }
 
     /**
-     * Async method to initialize the TimeZoneEngine and let all callbacks know it has been initialized.
-     * @param callback to run after the engine has been initialized. Should not be null.
-     */
-    public static void getTimeshapeEngineAsync(EngineInitializationCallback callback) {
-        if (ENGINE != null) {
-            callback.onInitialized();
-            return;
-        }
-
-        synchronized (callbacks) {
-            callbacks.add(callback);
-        }
-
-        if (!sTimeZoneEngineHasBeenInitialized) {
-            sTimeZoneEngineHasBeenInitialized = true;
-            new Thread(() -> {
-                try {
-                    ENGINE = TimeZoneEngine.initialize();
-                } catch (Throwable t) {
-                    t.printStackTrace();
-                    sTimeZoneEngineHasBeenInitialized = false; // allow a retry
-                }
-
-                // Notify all listeners once initialization is complete
-                synchronized (callbacks) {
-                    for (EngineInitializationCallback cb : callbacks) {
-                        cb.onInitialized();
-                    }
-                    callbacks.clear();
-                }
-            }).start();
-        }
-    }
-
-    /**
-     * Returns the TimeZoneEngine object. It is by default null until it is initialized.
-     * @return The TimeZoneEngine or null if it has not been initialized.
-     */
-    @Nullable
-    public static TimeZoneEngine getTimeshapeEngine() {
-        return ENGINE;
-    }
-
-    /**
-     * This method will try to find the timezone of the location set. It uses the TimeZoneMap to get the current timezone ID when using a zipcode
+     * This method will try to find the timezone of the location set. It uses {@link TimeZoneLookup} to get the current timezone ID when using a zipcode
      */
     public void setTimeZoneID() {
+        setTimeZoneID(() -> {});
+    }
+
+    /**
+     * @param whenKnown runs once the timezone is final: before this method returns, or on another thread if a new zipcode's has to be looked up
+     */
+    public void setTimeZoneID(@NonNull Runnable whenKnown) {
         if (mSharedPreferences.getBoolean("useAdvanced", false)) {
             mTimeZone = ZoneId.of(mSharedPreferences.getString("advancedTimezone", TimeZone.getDefault().getID()));
         } else if (mSharedPreferences.getBoolean("useLocation1", false)) {
@@ -503,80 +457,64 @@ public class LocationResolver {
                     mTimeZone = ZoneId.of(mSharedPreferences.getString("savedZipcodeTimezone" + mSharedPreferences.getString("Zipcode", ""), TimeZone.getDefault().getID()));
                     sCurrentTimeZoneID = mTimeZone.getId();
                 } else {// we never set a timezone for this zipcode before
-                    try {
-                        double latitude = sLatitude != 0.0 && sLongitude != 0.0 ? sLatitude : mLatitude;
-                        double longitude = sLatitude != 0.0 && sLongitude != 0.0 ? sLongitude : mLongitude;
-                        if (latitude != 0.0 && longitude != 0.0) {
-                            getTimeshapeEngineAsync(() -> {
-                                String zoneID = TimeZone.getDefault().getID();
-                                if (getTimeshapeEngine() != null) {
-                                    List<ZoneId> allZones = getTimeshapeEngine().queryAll(latitude, longitude);// first query all possible time zones in the area. There could be multiple due to border disputes
-                                    if (allZones.size() > 1) {// if there are multiple
-                                        for (ZoneId zone : allZones) {
-                                            zoneID = zone.toString();
-                                            if (zone.toString().equals(TimeZone.getDefault().getID())) {// if the zone is the device default, assumingly use that
-                                                break;
-                                            }
-                                        }
-                                    } else if (allZones.size() == 1) {// if there is only one
-                                        zoneID = allZones.get(0).toString();
-                                    }
-                                    mTimeZone = ZoneId.of(zoneID);
-                                    sCurrentTimeZoneID = mTimeZone.getId();// need to set this for the saveLocationInformation method
-                                    mSharedPreferences.edit().putString("savedZipcodeTimezone" + mSharedPreferences.getString("Zipcode", ""), zoneID).apply();
+                    double latitude = sLatitude != 0.0 && sLongitude != 0.0 ? sLatitude : mLatitude;
+                    double longitude = sLatitude != 0.0 && sLongitude != 0.0 ? sLongitude : mLongitude;
+                    if (latitude != 0.0 && longitude != 0.0) {
+                        mTimeZone = withoutGazaZones(mTimeZone);
+                        sCurrentTimeZoneID = mTimeZone.getId();// until the answer comes
+                        String zipcode = mSharedPreferences.getString("Zipcode", "");
+                        TimeZoneLookup.find(latitude, longitude, zones -> {
+                            if (zipcode.equals(mSharedPreferences.getString("Zipcode", ""))) {// not if another place was searched for meanwhile
+                                mTimeZone = chooseTimeZone(zones);
+                                sCurrentTimeZoneID = mTimeZone.getId();// need to set this for the saveLocationInformation method
+                                if (zones != null) {
+                                    mSharedPreferences.edit().putString("savedZipcodeTimezone" + zipcode, sCurrentTimeZoneID).apply();
                                     saveLocationInformation();// only want to use this when people search their location
-                                } else {
-                                    mTimeZone = ZoneId.systemDefault();
-                                    sCurrentTimeZoneID = mTimeZone.getId();
                                 }
-                            });
-                        }
-                    } catch (IllegalArgumentException e) {
-                        mTimeZone = ZoneId.systemDefault();
+                            }
+                            whenKnown.run();
+                        });
+                        return;
                     }
                 }
             } else {// using device location
                 mTimeZone = ZoneId.systemDefault();
             }
         }
-        if (mTimeZone.getId().equals("Asia/Gaza") || mTimeZone.getId().equals("Asia/Hebron")) {
-            mTimeZone = ZoneId.of("Asia/Jerusalem");
-        }
+        mTimeZone = withoutGazaZones(mTimeZone);
         sCurrentTimeZoneID = mTimeZone.getId();
+        whenKnown.run();
     }
 
     /**
      * Convenience method to get the timezone of a place when the user selects a place on the map. AKA advancedLocation
+     * @param whenKnown runs on another thread once the timezone is saved
      */
-    public void acquireTimeZoneID() {
-        getTimeshapeEngineAsync(() -> {
-            if (getTimeshapeEngine() != null) {
-                try {
-                    String zoneID = TimeZone.getDefault().getID();
-                    List<ZoneId> allZones = getTimeshapeEngine().queryAll(sLatitude, sLongitude);// first query all possible time zones in the area. There could be multiple due to border disputes
-                    if (allZones.size() > 1) {// if there are multiple
-                        for (ZoneId zone : allZones) {
-                            zoneID = zone.toString();
-                            if (zone.toString().equals(TimeZone.getDefault().getID())) {// if the zone is the device default, assumingly use that
-                                break;
-                            }
-                        }
-                    } else if (allZones.size() == 1) {// if there is only one
-                        zoneID = allZones.get(0).toString();
-                    }
-                    mTimeZone = ZoneId.of(zoneID);
-                } catch (IllegalArgumentException e) {
-                    mTimeZone = ZoneId.systemDefault();
-                }
-            } else {
-                mTimeZone = ZoneId.systemDefault();
-            }
-            if (mTimeZone.getId().equals("Asia/Gaza") || mTimeZone.getId().equals("Asia/Hebron")) {
-                mTimeZone = ZoneId.of("Asia/Jerusalem");
-            }
+    public void acquireTimeZoneID(@NonNull Runnable whenKnown) {
+        TimeZoneLookup.find(sLatitude, sLongitude, zones -> {
+            mTimeZone = chooseTimeZone(zones);
             sCurrentTimeZoneID = mTimeZone.getId();
             mSharedPreferences.edit().putString("advancedTimezone", sCurrentTimeZoneID).apply();
+            whenKnown.run();
         });
+    }
+
+    /**
+     * @param zones all the zones that claim a place. There could be multiple due to border disputes. Null if they could not be read.
+     * @return the device's zone if it is one of them or if there are none, otherwise the last of them
+     */
+    @NonNull
+    static ZoneId chooseTimeZone(@Nullable List<? extends ZoneId> zones) {
+        ZoneId device = ZoneId.systemDefault();
+        if (zones == null || zones.isEmpty() || zones.contains(device)) {
+            return withoutGazaZones(device);
+        }
+        return withoutGazaZones(zones.get(zones.size() - 1));
+    }
+
+    @NonNull
+    private static ZoneId withoutGazaZones(@NonNull ZoneId zone) {
+        return zone.getId().equals("Asia/Gaza") || zone.getId().equals("Asia/Hebron") ? ZoneId.of("Asia/Jerusalem") : zone;
     }
 
     private void saveLocationInformation() {

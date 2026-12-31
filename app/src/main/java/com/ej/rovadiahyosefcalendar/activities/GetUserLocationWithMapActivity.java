@@ -209,8 +209,8 @@ public class GetUserLocationWithMapActivity extends AppCompatActivity implements
                 binding.searchView.clearFocus();
                 mLocationResolver = new LocationResolver(GetUserLocationWithMapActivity.this, GetUserLocationWithMapActivity.this);
                 mLocationResolver.getLatitudeAndLongitudeFromSearchQuery();
-                showProgressDialogIfTimeshapeNull();
-                mLocationResolver.setTimeZoneID();
+                Runnable dismissProgress = showTimeZoneProgress();
+                mLocationResolver.setTimeZoneID(() -> runOnUiThread(dismissProgress));
                 setChosenLocation(new LatLng(sLatitude, sLongitude));
                 if (mMap != null) {
                     mLocationResolver.getFullLocationName(true, locationName -> {
@@ -252,16 +252,19 @@ public class GetUserLocationWithMapActivity extends AppCompatActivity implements
                 binding.confirmLocation.setEnabled(false);
                 Runnable finish = () -> {
                     if (mSharedPreferences.getBoolean("useAdvanced", false)) {
-                        showProgressDialogIfTimeshapeNull();
-                        mLocationResolver.acquireTimeZoneID();
-                        LocationResolver.getTimeshapeEngineAsync(() -> runOnUiThread(() -> {
+                        Runnable dismissProgress = showTimeZoneProgress();
+                        mLocationResolver.acquireTimeZoneID(() -> runOnUiThread(() -> {
+                            dismissProgress.run();
                             configureSettingsBasedOnLocation();
                             finish();
                         }));
                     } else {// using regular location services, or zipcode
-                        mLocationResolver.setTimeZoneID();
-                        configureSettingsBasedOnLocation();
-                        finish();
+                        Runnable dismissProgress = showTimeZoneProgress();
+                        mLocationResolver.setTimeZoneID(() -> runOnUiThread(() -> {
+                            dismissProgress.run();
+                            configureSettingsBasedOnLocation();
+                            finish();
+                        }));
                     }
                 };
                 if (ElevationSetting.isEnabled(GetUserLocationWithMapActivity.this)) {
@@ -483,30 +486,41 @@ public class GetUserLocationWithMapActivity extends AppCompatActivity implements
         });
     }
 
-    private void showProgressDialogIfTimeshapeNull() {
-        if (LocationResolver.getTimeshapeEngine() == null) {
-            LinearLayout layout = new LinearLayout(this);
-            layout.setOrientation(LinearLayout.HORIZONTAL);
-            layout.setGravity(Gravity.CENTER_VERTICAL);
-            int pad = dpToPx(24);
-            layout.setPadding(pad, pad, pad, pad);
+    /**
+     * Keeps the user on this screen while a time zone is looked up.
+     * @return closes the dialog. Run on the main thread; the dialog never shows if that is before the lookup had to wait.
+     */
+    private Runnable showTimeZoneProgress() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.HORIZONTAL);
+        layout.setGravity(Gravity.CENTER_VERTICAL);
+        int pad = dpToPx(24);
+        layout.setPadding(pad, pad, pad, pad);
 
-            ProgressBar progressBar = new ProgressBar(this);
-            layout.addView(progressBar);
+        ProgressBar progressBar = new ProgressBar(this);
+        layout.addView(progressBar);
 
-            TextView textView = new TextView(this);
-            textView.setText(R.string.determining_time_zone_this_can_take_up_to_20_seconds_the_first_time);
-            textView.setPadding(dpToPx(16), 0, 0, 0);
-            layout.addView(textView);
+        TextView textView = new TextView(this);
+        textView.setText(R.string.determining_time_zone);
+        textView.setPadding(dpToPx(16), 0, 0, 0);
+        layout.addView(textView);
 
-            AlertDialog dialog = new MaterialAlertDialogBuilder(this)
-                    .setView(layout)
-                    .setCancelable(false)
-                    .create();
-            dialog.show();
-
-            LocationResolver.getTimeshapeEngineAsync(() -> runOnUiThread(dialog::dismiss));
-        }
+        AlertDialog dialog = new MaterialAlertDialogBuilder(this)
+                .setView(layout)
+                .setCancelable(false)
+                .create();
+        AtomicBoolean known = new AtomicBoolean();
+        new Handler(getMainLooper()).post(() -> {
+            if (!known.get() && !isFinishing() && !isDestroyed()) {
+                dialog.show();
+            }
+        });
+        return () -> {
+            known.set(true);
+            if (dialog.isShowing() && !isDestroyed()) {
+                dialog.dismiss();
+            }
+        };
     }
 
     private int dpToPx(int dp) {
@@ -609,10 +623,13 @@ public class GetUserLocationWithMapActivity extends AppCompatActivity implements
                                 .apply();
                         mLocationResolver = new LocationResolver(this, this);
                         mLocationResolver.getLatitudeAndLongitudeFromSearchQuery();
-                        mLocationResolver.setTimeZoneID();
                         Runnable finish = () -> {
-                            configureSettingsBasedOnLocation();
-                            finish();
+                            Runnable dismissProgress = showTimeZoneProgress();
+                            mLocationResolver.setTimeZoneID(() -> runOnUiThread(() -> {
+                                dismissProgress.run();
+                                configureSettingsBasedOnLocation();
+                                finish();
+                            }));
                         };
                         if (ElevationSetting.isEnabled(GetUserLocationWithMapActivity.this)) {
                             if (ElevationSetting.hasElevation(mSharedPreferences, sCurrentLocationName)
