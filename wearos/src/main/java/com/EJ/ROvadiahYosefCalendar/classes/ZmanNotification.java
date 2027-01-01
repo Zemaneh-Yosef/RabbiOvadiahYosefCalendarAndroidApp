@@ -27,25 +27,67 @@ import com.kosherjava.zmanim.hebrewcalendar.JewishCalendar;
 import java.time.LocalDate;
 import java.time.Instant;
 import java.time.ZoneId;
-import java.util.Date;
 
 public class ZmanNotification extends BroadcastReceiver {
 
+    public static final String EXTRA_ZMAN_NAME = "zmanName";
+    public static final String EXTRA_ZMAN_TIME = "zmanTime";
+    public static final String EXTRA_ZMAN_KEY = "zmanKey";
+    public static final String EXTRA_SECONDS_TREATMENT = "secondsTreatment";
+    private static final String LEGACY_EXTRA_ZMAN = "zman";
+
     private static final long MINUTE_MILLI = 60_000;
     private SharedPreferences mSharedPreferences;
+
+    static final class ParsedZman {
+        final String name;
+        final long timeMillis;
+
+        ParsedZman(String name, long timeMillis) {
+            this.name = name;
+            this.timeMillis = timeMillis;
+        }
+    }
+
+    static ParsedZman parseZmanExtras(String zmanName, long zmanTime, String legacyZman) {
+        if (zmanName != null && !zmanName.isEmpty() && zmanTime > 0) {
+            return new ParsedZman(zmanName, zmanTime);
+        }
+        if (legacyZman != null) {
+            int separator = legacyZman.lastIndexOf(':');
+            if (separator > 0 && separator < legacyZman.length() - 1) {
+                try {
+                    long parsedMillis = Long.parseLong(legacyZman.substring(separator + 1));
+                    if (parsedMillis > 0) {
+                        return new ParsedZman(legacyZman.substring(0, separator), parsedMillis);
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return null;
+    }
 
     @Override
     public void onReceive(Context context, Intent intent) {
         mSharedPreferences = context.getSharedPreferences(SHARED_PREF, MODE_PRIVATE);
         if (mSharedPreferences.getBoolean("zmanim_notifications", false)) {
+            ParsedZman parsed = parseZmanExtras(
+                    intent.getStringExtra(EXTRA_ZMAN_NAME),
+                    intent.getLongExtra(EXTRA_ZMAN_TIME, -1L),
+                    intent.getStringExtra(LEGACY_EXTRA_ZMAN));
+            if (parsed == null) {
+                return;
+            }
             JewishCalendar jewishCalendar = new JewishCalendar();
             jewishCalendar.setInIsrael(mSharedPreferences.getBoolean("inIsrael", false));
-            notifyUser(context, jewishCalendar, intent.getStringExtra("zman"), intent.getStringExtra("zmanKey"), intent.getIntExtra("secondsTreatment", 0));
+            notifyUser(context, jewishCalendar, parsed.name, parsed.timeMillis, intent.getStringExtra(EXTRA_ZMAN_KEY), intent.getIntExtra(EXTRA_SECONDS_TREATMENT, 0));
         }
     }
 
-    private void notifyUser(Context context, JewishCalendar jewishCalendar, String zman, String zmanKey, int secondsTreatment) {
+    private void notifyUser(Context context, JewishCalendar jewishCalendar, String zmanName, long zmanMillis, String zmanKey, int secondsTreatment) {
         NotificationManager notificationManager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (notificationManager == null) { return; }
         NotificationChannel channel = new NotificationChannel("Zmanim", "Daily Zmanim Notifications", NotificationManager.IMPORTANCE_HIGH);
         channel.setDescription("This notification will display when zmanim are about to begin.");
         channel.enableLights(true);
@@ -60,17 +102,7 @@ public class ZmanNotification extends BroadcastReceiver {
 
         notificationManager.deleteNotificationChannel("ZmanimAlarms");// the old alarm channel, replaced by ZmanAlarmService
 
-        Intent notificationIntent = new Intent(context, MainActivity.class);
-
-        PendingIntent pendingIntent = PendingIntent.getActivity(context, 0,
-                notificationIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-
         try {
-            String[] zmanSeparated = zman.split(":");//zman is in the format "zmanName:zmanTime" e.g. "Alot Hashachar:538383388"
-            String zmanName = zmanSeparated[0];
-            String zmanTime = zmanSeparated[1];
-
-            Date zmanAsDate = new Date(Long.parseLong(zmanTime));
             boolean notifyOnShabbatYomTov = mSharedPreferences.getBoolean("zmanim_notifications_on_shabbat", false);
             boolean afterShabbatYomTovZman = "RT".equals(zmanKey) || "ShabbatEnd".equals(zmanKey) || "NightChatzot".equals(zmanKey);
             boolean nightZman = afterShabbatYomTovZman || "TzeitHacochavim".equals(zmanKey) || "TzeitHacochavimLChumra".equals(zmanKey);
@@ -78,7 +110,7 @@ public class ZmanNotification extends BroadcastReceiver {
             ZoneId zone = LocationResolver.getLastGeoLocation(mSharedPreferences).getZoneId();
             jewishCalendar.setGregorianDate(LocalDate.now(zone));
             if ("NightChatzot".equals(zmanKey)) {// chatzot layla after 00:00 belongs to the night before
-                jewishCalendar.setGregorianDate(Instant.ofEpochMilli(Long.parseLong(zmanTime) - 43_200_000L)
+                jewishCalendar.setGregorianDate(Instant.ofEpochMilli(zmanMillis - 43_200_000L)
                         .atZone(zone));
             }
             if ((jewishCalendar.isAssurBemelacha() && !afterShabbatYomTovZman && !notifyOnShabbatYomTov)) {
@@ -93,8 +125,12 @@ public class ZmanNotification extends BroadcastReceiver {
             }
             //no need to reset the jewish calendar since we are only using it to check if tomorrow is shabbat/yom tov, but keep in mind that the date is set to tomorrow
 
-            Instant zmanAsInstant = Instant.ofEpochMilli(Long.parseLong(zmanTime));
-            String time = Utils.formatZmanTime(context, zmanAsInstant, SecondTreatment.values()[secondsTreatment]);
+            Instant zmanAsInstant = Instant.ofEpochMilli(zmanMillis);
+            SecondTreatment[] treatments = SecondTreatment.values();
+            SecondTreatment treatment = (secondsTreatment >= 0 && secondsTreatment < treatments.length)
+                    ? treatments[secondsTreatment]
+                    : SecondTreatment.ALWAYS_DISPLAY;
+            String time = Utils.formatZmanTime(context, zmanAsInstant, treatment);
             String displayedText;
             if (mSharedPreferences.getBoolean("isZmanimInHebrew", false)) {
                 displayedText = String.format("%s : %s", time, zmanName);
@@ -102,7 +138,6 @@ public class ZmanNotification extends BroadcastReceiver {
                 displayedText = zmanName + " is at " + time;
             }
 
-            long zmanMillis = Long.parseLong(zmanTime);
             String notified = mSharedPreferences.getString(ZmanReminders.NOTIFIED, "");
             long[] earlier = ZmanReminders.find(notified, zmanKey, zmanName, zmanMillis);
             if (earlier != null && earlier[0] == zmanMillis) {
@@ -129,9 +164,9 @@ public class ZmanNotification extends BroadcastReceiver {
                 }
                 // rings and vibrates like an alarm clock until dismissed (a notification can't, on Wear OS)
                 Bundle extras = new Bundle();
-                extras.putString("zmanName", zmanName);
-                extras.putString("zmanTime", zmanTime);
-                extras.putInt("secondsTreatment", secondsTreatment);
+                extras.putString(EXTRA_ZMAN_NAME, zmanName);
+                extras.putLong(EXTRA_ZMAN_TIME, zmanMillis);
+                extras.putInt(EXTRA_SECONDS_TREATMENT, secondsTreatment);
                 extras.putString("text", displayedText);
                 ZmanAlarmService.start(context, extras);
                 return;

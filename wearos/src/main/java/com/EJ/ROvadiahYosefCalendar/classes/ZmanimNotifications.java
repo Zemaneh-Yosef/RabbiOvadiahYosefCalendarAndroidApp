@@ -128,6 +128,7 @@ public class ZmanimNotifications extends BroadcastReceiver {
         addZmanim(zmanimOver3Days, false, mSharedPreferences, c, jDateInfo, false);
 
         AlarmManager am = (AlarmManager) context.getSystemService(ALARM_SERVICE);
+        if (am == null) { return; }
 
         int max = 5;
         for (int i = 0; i < max; i++) {// since we only set a max of 5 zmanim every half an hour, we only need to cancel 5 intents every time
@@ -168,9 +169,10 @@ public class ZmanimNotifications extends BroadcastReceiver {
                     set,
                     new Intent(context, ZmanNotification.class)
                             .setAction(String.valueOf(set))
-                            .putExtra("zman", entry.getTitle() + ":" + zman) //save the zman name and time for the notification e.g. "Chatzot Layla:1331313311"
-                            .putExtra("zmanKey", entry.getNotificationKey())
-                            .putExtra("secondsTreatment", entry.getSecondTreatment().getValue()),
+                            .putExtra(ZmanNotification.EXTRA_ZMAN_NAME, entry.getTitle())
+                            .putExtra(ZmanNotification.EXTRA_ZMAN_TIME, zman)
+                            .putExtra(ZmanNotification.EXTRA_ZMAN_KEY, entry.getNotificationKey())
+                            .putExtra(ZmanNotification.EXTRA_SECONDS_TREATMENT, entry.getSecondTreatment().getValue()),
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_ONE_SHOT);
             setExactAndAllowWhileIdle(am, notifyAt, zmanPendingIntent);
             scheduled = ZmanReminders.save(scheduled, entry.getNotificationKey(), entry.getTitle(), zman, zman);

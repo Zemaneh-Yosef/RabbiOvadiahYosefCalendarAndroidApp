@@ -5,7 +5,7 @@ buildscript {
         horologist_version = '0.7.15'
         wear_tiles_version = '1.6.2'
         protolayout_version = '1.4.2'
-        kotlin_version = '2.5.0'
+        kotlin_version = '2.4.21'
     }
     repositories {
         google()
@@ -13,8 +13,8 @@ buildscript {
     }
 
     dependencies {
-        classpath 'com.android.tools.build:gradle:9.3.3'
-        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.10'
+        classpath 'com.android.tools.build:gradle:9.5.3'
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
         classpath 'com.google.android.libraries.mapsplatform.secrets-gradle-plugin:secrets-gradle-plugin:2.0.1'
         classpath "org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:$kotlin_version"
         classpath "org.jetbrains.kotlin:compose-compiler-gradle-plugin:$kotlin_version"

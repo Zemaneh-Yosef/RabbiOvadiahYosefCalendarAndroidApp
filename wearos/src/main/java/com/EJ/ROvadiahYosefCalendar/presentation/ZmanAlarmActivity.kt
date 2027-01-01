@@ -38,12 +38,8 @@ import com.EJ.ROvadiahYosefCalendar.R
 import com.EJ.ROvadiahYosefCalendar.classes.SecondTreatment
 import com.EJ.ROvadiahYosefCalendar.classes.Utils
 import com.EJ.ROvadiahYosefCalendar.classes.ZmanAlarmService
-import java.text.SimpleDateFormat
+import com.EJ.ROvadiahYosefCalendar.classes.ZmanNotification
 import java.time.Instant
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
 
 private val Gold = Color(0xFFC6AA14)
 
@@ -105,12 +101,15 @@ class ZmanAlarmActivity : ComponentActivity() {
     // ── Intent ────────────────────────────────────────────────────────────────
 
     private fun processIntent(intent: Intent) {
-        val name     = intent.getStringExtra("zmanName") ?: return finish()
-        val timeStr  = intent.getStringExtra("zmanTime") ?: return finish()
-        val timeLong = timeStr.toLongOrNull()             ?: return finish()
+        val name = intent.getStringExtra(ZmanNotification.EXTRA_ZMAN_NAME) ?: return finish()
+        val timeLong = intent.getLongExtra(ZmanNotification.EXTRA_ZMAN_TIME, -1L).takeIf { it > 0L }
+            ?: intent.getStringExtra(ZmanNotification.EXTRA_ZMAN_TIME)?.toLongOrNull()
+            ?: return finish()
 
+        val treatmentIndex = intent.getIntExtra(ZmanNotification.EXTRA_SECONDS_TREATMENT, 0)
+        val treatment = SecondTreatment.entries.getOrElse(treatmentIndex) { SecondTreatment.ALWAYS_DISPLAY }
         zmanName.value = name
-        zmanTime.value = Utils.formatZmanTime(applicationContext,Instant.ofEpochMilli(timeLong), SecondTreatment.entries[intent.getIntExtra("secondsTreatment", 0)])
+        zmanTime.value = Utils.formatZmanTime(applicationContext, Instant.ofEpochMilli(timeLong), treatment)
     }
 
     // ── Dismiss ───────────────────────────────────────────────────────────────

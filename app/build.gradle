@@ -45,18 +45,14 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_19
-        targetCompatibility JavaVersion.VERSION_19
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
     }
 
     buildFeatures {
         viewBinding true
         buildConfig true
         compose true
-    }
-
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.10"
     }
 
     namespace 'com.ej.rovadiahyosefcalendar'
@@ -90,7 +86,6 @@ dependencies {
     implementation 'androidx.vectordrawable:vectordrawable:1.2.0'
     implementation 'androidx.navigation:navigation-fragment-ktx:2.10.2'
     implementation 'androidx.navigation:navigation-ui-ktx:2.10.2'
-    implementation 'androidx.lifecycle:lifecycle-extensions:2.2.0'
     implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.2.0'
     implementation "com.kosherjava:zmanim:3.1.0"
     // the Moon's place and phase (Astronomy Engine, as the ROYZmanim website's mooncalc)
@@ -104,7 +99,7 @@ dependencies {
     implementation 'androidx.preference:preference-ktx:1.2.1'
     implementation 'androidx.recyclerview:recyclerview:1.4.0'
     implementation 'com.github.skydoves:colorpickerview:2.5.0'
-    implementation 'com.atlassian.commonmark:commonmark:0.17.0'
+    implementation 'org.commonmark:commonmark:0.33.0'
     implementation 'com.google.android.gms:play-services-wearable:20.0.1'
     implementation 'com.google.code.gson:gson:2.15.0'
     implementation 'com.google.android.gms:play-services-maps:20.1.0'

@@ -150,6 +150,7 @@
 
         <activity
             android:name=".presentation.ZmanAlarmActivity"
+            android:exported="false"
             android:noHistory="true"
             android:showWhenLocked="true"
             android:turnScreenOn="true"
@@ -163,8 +164,12 @@
             android:name=".classes.ZmanAlarmService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
-        <receiver android:name=".classes.ZmanimNotifications" />
-        <receiver android:name=".classes.ZmanNotification" />
+        <receiver
+            android:name=".classes.ZmanimNotifications"
+            android:exported="false" />
+        <receiver
+            android:name=".classes.ZmanNotification"
+            android:exported="false" />
         <receiver
             android:name=".classes.BootReceiver"
             android:exported="true">

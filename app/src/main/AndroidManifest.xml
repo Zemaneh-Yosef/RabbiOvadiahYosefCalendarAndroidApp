@@ -42,8 +42,6 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
-    <uses-permission android:name="android.permission.WRITE_INTERNAL_STORAGE" />
-    <uses-permission android:name="android.permission.READ_INTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -76,7 +74,7 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/AppTheme"
-        android:usesCleartextTraffic="true"
+        android:usesCleartextTraffic="false"
         tools:targetApi="tiramisu">
         <activity
             android:name=".activities.AllTehillimActivity"
@@ -158,16 +156,21 @@
             android:label="@string/title_activity_notification_settings" />
         <activity
             android:name=".activities.MoladActivity"
-            android:exported="true"
+            android:exported="false"
             android:label="@string/molad_calculator" />
         <activity
             android:name=".activities.ZmanimLanguageActivity"
-            android:exported="true" />
-        <activity android:name=".activities.InIsraelActivity" />
+            android:exported="false" />
+        <activity
+            android:name=".activities.InIsraelActivity"
+            android:exported="false" />
         <activity
             android:name=".activities.SettingsActivity"
+            android:exported="false"
             android:label="@string/title_activity_settings" />
-        <activity android:name=".activities.SetupElevationActivity" />
+        <activity
+            android:name=".activities.SetupElevationActivity"
+            android:exported="false" />
         <activity
             android:name=".activities.MainFragmentManagerActivity"
             android:exported="true"
@@ -218,25 +221,25 @@
 
         <receiver
             android:name=".notifications.DailyNotifications"
-            android:exported="true" />
+            android:exported="false" />
         <receiver
             android:name=".notifications.ZmanimNotifications"
-            android:exported="true" />
+            android:exported="false" />
         <receiver
             android:name=".notifications.ZmanNotification"
-            android:exported="true" />
+            android:exported="false" />
         <receiver
             android:name=".notifications.OmerNotifications"
-            android:exported="true" />
+            android:exported="false" />
         <receiver
             android:name=".notifications.TekufaNotifications"
-            android:exported="true" />
+            android:exported="false" />
         <receiver
             android:name=".notifications.CombinedTekufaNotifications"
-            android:exported="true" />
+            android:exported="false" />
         <receiver
             android:name=".notifications.AmudeiHoraahTekufaNotifications"
-            android:exported="true" />
+            android:exported="false" />
         <receiver
             android:name=".notifications.BootNotifications"
             android:exported="true">
