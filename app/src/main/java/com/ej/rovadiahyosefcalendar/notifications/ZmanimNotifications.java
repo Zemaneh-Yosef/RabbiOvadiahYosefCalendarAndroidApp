@@ -126,52 +126,38 @@ public class ZmanimNotifications extends BroadcastReceiver implements Consumer<L
         AlarmManager am = (AlarmManager) context.getSystemService(ALARM_SERVICE);
         if (am == null) { return; }
 
-        int max = 5;
-        for (int i = 0; i < max; i++) {// since we only set a max of 5 zmanim every half an hour, we only need to cancel 5 intents every time
+        for (int i = 0; i < ZmanReminders.MOST; i++) {
             PendingIntent zmanPendingIntent = PendingIntent.getBroadcast(
                     context.getApplicationContext(),
                     i,
                     new Intent(context, ZmanNotification.class).setAction(String.valueOf(i)),
-                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_ONE_SHOT);
-            am.cancel(zmanPendingIntent);
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_ONE_SHOT);
+            if (zmanPendingIntent != null) {// null: no such alarm was set
+                am.cancel(zmanPendingIntent);
+            }
         }
 
-        long now = System.currentTimeMillis();
-        String lastScheduled = mSharedPreferences.getString(ZmanReminders.SCHEDULED, "");
-        String notified = mSharedPreferences.getString(ZmanReminders.NOTIFIED, "");
         String scheduled = "";
-        int set = 0;// only set 5 zmanim an hour
-        for (ZmanListEntry entry : zmanimOver3Days) {
-            if (set == max) {
-                break;
-            }
-            if (entry.getZman() == null || entry.getNotificationKey().isEmpty()) {
-                continue;
-            }
-            int delay = entry.getNotificationDelay(mSettingsPreferences);
-            if (delay == -1) {// only notify if the user wants to be notified i.e. anything greater than -1
-                continue;
-            }
-            long zman = entry.getZman().toEpochMilli();
-            long notifyAt = zman - (60_000L * delay);
-            if (notifyAt <= now) {
-                if (!ZmanReminders.wasMissed(lastScheduled, notified, entry.getNotificationKey(), entry.getTitle(), zman, now)) {
-                    continue;
-                }
-                notifyAt = now;
-            }
+        int set = 0;
+        for (ZmanReminders.Reminder reminder : ZmanReminders.next(
+                zmanimOver3Days,
+                entry -> entry.getNotificationDelay(mSettingsPreferences),
+                mSharedPreferences.getString(ZmanReminders.SCHEDULED, ""),
+                mSharedPreferences.getString(ZmanReminders.NOTIFIED, ""),
+                System.currentTimeMillis())) {
+            ZmanListEntry entry = reminder.entry;
             PendingIntent zmanPendingIntent = PendingIntent.getBroadcast(
                     context.getApplicationContext(),
                     set,
                     new Intent(context, ZmanNotification.class)
                             .setAction(String.valueOf(set))
                             .putExtra(ZmanNotification.EXTRA_ZMAN_NAME, entry.getTitle())
-                            .putExtra(ZmanNotification.EXTRA_ZMAN_TIME, zman)
+                            .putExtra(ZmanNotification.EXTRA_ZMAN_TIME, reminder.zman)
                             .putExtra(ZmanNotification.EXTRA_ZMAN_KEY, entry.getNotificationKey())
                             .putExtra(ZmanNotification.EXTRA_SECONDS_TREATMENT, entry.getSecondTreatment().getValue()),
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_ONE_SHOT);
-            setExactAndAllowWhileIdle(am, notifyAt, zmanPendingIntent);
-            scheduled = ZmanReminders.save(scheduled, entry.getNotificationKey(), entry.getTitle(), zman, zman);
+            setExactAndAllowWhileIdle(am, reminder.notifyAt, zmanPendingIntent);
+            scheduled = ZmanReminders.save(scheduled, entry.getNotificationKey(), entry.getTitle(), reminder.zman, reminder.zman);
             set++;
         }
         mSharedPreferences.edit().putString(ZmanReminders.SCHEDULED, scheduled).apply();
