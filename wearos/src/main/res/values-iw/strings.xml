@@ -543,6 +543,9 @@
     <string name="choose_timezone">בחר אזור זמן</string>
     <string name="dismiss_notifications">לבטל הודעות באופן אוטומטי</string>
     <string name="settings_not_recieved">הגדרות לא התקבלו מהאפליקציה הראשית. אנא ודא שהשעון שלך מחובר לטלפון, ופתח את האפליקציה בטלפון שלך.</string>
+    <string name="no_place_no_zemanim">עדיין אין מיקום, ולכן לא מוצגים זמנים. אפשר גישה למיקום בשעון, או הגדר מיקום באפליקציה בטלפון.</string>
+    <string name="no_place">אין מיקום</string>
+    <string name="open_the_app_on_your_phone">פתח את האפליקציה בטלפון</string>
     <string name="next_zman">זמן הבא:</string>
     <string name="next_zman_complication_label">זמן הבא</string>
     <string name="zmanim_notifications_will_not_work">התראות לזמנים לא יעבדו!</string>

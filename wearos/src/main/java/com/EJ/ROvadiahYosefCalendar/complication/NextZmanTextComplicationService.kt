@@ -19,10 +19,11 @@ import com.EJ.ROvadiahYosefCalendar.presentation.MainActivity
 class NextZmanTextComplicationService : BaseZmanComplicationService() {
 
     override fun getPreviewData(type: ComplicationType): ComplicationData? =
-        build(type, getUpcomingZmanim(applicationContext).firstOrNull())
+        if (!hasPlace()) noPlaceData(type) else build(type, getUpcomingZmanim(applicationContext).firstOrNull())
 
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationDataTimeline? =
-        timelineOf(getUpcomingZmanim(applicationContext)) { zman, _ -> build(request.complicationType, zman) }
+        if (!hasPlace()) noPlaceTimeline(request.complicationType)
+        else timelineOf(getUpcomingZmanim(applicationContext)) { zman, _ -> build(request.complicationType, zman) }
 
     private fun build(type: ComplicationType, zman: ZmanListEntry?): ComplicationData? =
         when (type) {

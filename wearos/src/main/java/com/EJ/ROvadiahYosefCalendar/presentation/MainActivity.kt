@@ -213,6 +213,11 @@ class MainActivity : ComponentActivity() {
     private val shownZmanim = mutableStateOf<List<ZmanListEntry>>(listOf(ZmanListEntry("")))
     private val shownVersion = mutableIntStateOf(0)
     private var contentSet = false
+    /** Whether the last refresh had no place, so the tiles and the watch face show none either. */
+    private var placeWasMissing = false
+
+    /** Whether there is a place to calculate for (acquireLatitudeAndLongitude). Without one, no zmanim are shown. */
+    private fun hasPlace() = LocationResolver.isPlace(sLatitude, sLongitude)
 
     /** Shows the current list (call on the main thread). */
     private fun showZmanim() {
@@ -516,6 +521,11 @@ class MainActivity : ComponentActivity() {
             updateZmanimList()
             setNextUpcomingZman()
             createBackgroundThreadForNextUpcomingZman()
+            if (hasPlace() && placeWasMissing) {// the first place: the tiles and the watch face can show zmanim now
+                MainTileService.requestUpdates(applicationContext)
+                refreshAllComplications(applicationContext)
+            }
+            placeWasMissing = !hasPlace()
             // Both UI operations MUST run on the main thread.
             // setNotifications() can show an AlertDialog which requires the UI thread.
             runOnUiThread {
@@ -633,7 +643,8 @@ class MainActivity : ComponentActivity() {
     private fun updateZmanimList() {
         zmanim = CopyOnWriteArrayList()
 
-        zmanim.add(ZmanListEntry(mROZmanimCalendar.geoLocation.locationName))
+        val hasPlace = hasPlace()
+        zmanim.add(ZmanListEntry(if (hasPlace) mROZmanimCalendar.geoLocation.locationName else getString(R.string.no_place_no_zemanim)))
 
         val sb = StringBuilder()
 
@@ -755,7 +766,7 @@ class MainActivity : ComponentActivity() {
         }
 
         val tekufaOpinions: String? = sharedPref.getString("tekufaOpinions", "1")
-        when (tekufaOpinions) {
+        if (hasPlace) when (tekufaOpinions) {
             "1" -> addTekufaTime(
                 zmanim,
                 sharedPref.getBoolean("LuachAmudeiHoraah", false)
@@ -767,13 +778,13 @@ class MainActivity : ComponentActivity() {
                 addTekufaTime(zmanim, false)
             }
         }
-        addTekufaLength(
+        if (hasPlace) addTekufaLength(
             zmanim,
             tekufaOpinions!!,
             sharedPref.getBoolean("LuachAmudeiHoraah", false)
         )
 
-        addZmanim(zmanim, false, sharedPref, mROZmanimCalendar, mJewishDateInfo, true)
+        if (hasPlace) addZmanim(zmanim, false, sharedPref, mROZmanimCalendar, mJewishDateInfo, true)
 
         if (!mCurrentDateShown.isBefore(dafYomiStartDate)) {
             zmanim.add(
@@ -804,7 +815,9 @@ class MainActivity : ComponentActivity() {
 
         zmanim.add(ZmanListEntry(getSeasonalPrayerChanges()))
 
-        if (!sharedPref.getBoolean("LuachAmudeiHoraah", false)) {
+        if (!hasPlace) {
+            // the lengths of the hours depend on the place too
+        } else if (!sharedPref.getBoolean("LuachAmudeiHoraah", false)) {
             zmanim.add(
                 ZmanListEntry(
                     getString(R.string.shaah_zmanit_gr_a) + " " + formatDuration(
@@ -860,7 +873,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        if (sharedPref.getBoolean("ShowElevation", false)) {
+        if (hasPlace && sharedPref.getBoolean("ShowElevation", false)) {
             zmanim.add(
                 ZmanListEntry(
                     getString(R.string.elevation) + " " + mROZmanimCalendar.geoLocation.elevation + " " + getString(
@@ -1119,6 +1132,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun setNextUpcomingZman() {
+        if (!hasPlace()) {// nothing to count down to; the list starts at its top, where the reason is
+            sNextUpcomingZman = null
+            nextUpcomingZmanIndex = 0
+            return
+        }
         val nextZman = ZmanimFactory.getNextUpcomingZman(mCurrentDateShown, mROZmanimCalendar, mJewishDateInfo, sharedPref)
         sNextUpcomingZman = if (nextZman == null || nextZman.zman == null) {
             Instant.fromEpochSeconds(Clock.System.now().epochSeconds + 30) // try again in 30 seconds
@@ -1201,6 +1219,7 @@ class MainActivity : ComponentActivity() {
             withContext(Dispatchers.IO) {
                 locationResolver.acquireLatitudeAndLongitude()
             }
+            if (!hasPlace()) refreshDeviceLocation() // try for a fix again
             // Resume on main — all Compose / UI calls must stay here.
             initZmanimCalendar()
             lastToday = LocalDate.now(mROZmanimCalendar.geoLocation.zoneId)

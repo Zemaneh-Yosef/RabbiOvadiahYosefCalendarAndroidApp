@@ -44,6 +44,7 @@ private fun globeFraction(device: DeviceParametersBuilders.DeviceParameters) =
 class EarthTileService : MainTileService() {
 
     override fun onTileRequest(requestParams: RequestBuilders.TileRequest): ListenableFuture<Tile> {
+        if (!LocationResolver.hasPlace(sharedPref)) return super.onTileRequest(requestParams)// no place to show the Earth above
         val (_, next) = getPreviousAndNextZman(applicationContext)
         val nextTime = next?.zman
         val device = requestParams.deviceConfiguration
@@ -115,6 +116,7 @@ class EarthTileService : MainTileService() {
     private fun resourcesVersion(now: Instant) = "earth-" + now.epochSecond / REDRAW.seconds
 
     override fun onTileResourcesRequest(requestParams: RequestBuilders.ResourcesRequest): ListenableFuture<ResourceBuilders.Resources> {
+        if (!LocationResolver.hasPlace(sharedPref)) return super.onTileResourcesRequest(requestParams)
         val geo = LocationResolver.getLastGeoLocation(sharedPref)
         val device = requestParams.deviceConfiguration
         val sizePx = (device.screenWidthDp * globeFraction(device) * device.screenDensity).toInt().coerceIn(120, 600)

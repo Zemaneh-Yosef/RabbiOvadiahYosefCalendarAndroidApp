@@ -29,7 +29,6 @@ public class ZmanimNotifications extends BroadcastReceiver {
     private PendingResult mPendingResult;
     private final AtomicBoolean mFinished = new AtomicBoolean();
     private final AtomicBoolean mGotLocation = new AtomicBoolean();
-    private boolean mWaitingForLocation;
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -45,7 +44,7 @@ public class ZmanimNotifications extends BroadcastReceiver {
 
                     ROZmanimCalendar zmanimCalendar = getROZmanimCalendar();
 
-                    if (!zmanimCalendar.getGeoLocation().equals(new GeoLocation())) {// if equal, we will get the user's location in the accept method
+                    if (LocationResolver.isPlace(zmanimCalendar.getGeoLocation().getLatitude(), zmanimCalendar.getGeoLocation().getLongitude())) {// else set when the app gets a place
                         JewishDateInfo jDateInfo = new JewishDateInfo(mSharedPreferences.getBoolean("inIsrael", false));
 
                         zmanimCalendar.setExternalFilesDir(context.getExternalFilesDir(null));
@@ -70,15 +69,11 @@ public class ZmanimNotifications extends BroadcastReceiver {
                                 .apply();
 
                         setAlarms(zmanimCalendar, jDateInfo);
-                    } else {
-                        mWaitingForLocation = true;
                     }
                 }
 
             } finally {
-                if (!mWaitingForLocation) {
-                    finishBroadcast();
-                }
+                finishBroadcast();
             }
         }).start();
     }
