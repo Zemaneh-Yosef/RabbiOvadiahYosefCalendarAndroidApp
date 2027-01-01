@@ -61,7 +61,7 @@ public class BootNotifications extends BroadcastReceiver {
                                 0,// it barely makes a difference on when the notification sends, not worth the network call IMO
                                 mLocationResolver.getZoneID())));
                     } else {
-                        setDailyNotifications(context, new ROZmanimCalendar(mLocationResolver.getLastKnownGeoLocation()));
+                        setDailyNotifications(context, new ROZmanimCalendar(mLocationResolver.getLastFixGeoLocation()));
                     }
                     finishBroadcast();
                 }
@@ -75,7 +75,7 @@ public class BootNotifications extends BroadcastReceiver {
                     new Handler(Looper.getMainLooper()).postDelayed(() -> new Thread(() -> {
                         if (mGotLocation.compareAndSet(false, true)) {
                             try {
-                                setDailyNotifications(context, new ROZmanimCalendar(mLocationResolver.getLastKnownGeoLocation()));
+                                setDailyNotifications(context, new ROZmanimCalendar(mLocationResolver.getLastFixGeoLocation()));
                             } finally {
                                 finishBroadcast();
                             }

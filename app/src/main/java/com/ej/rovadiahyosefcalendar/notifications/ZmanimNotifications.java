@@ -13,7 +13,6 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.location.Location;
 
 import androidx.preference.PreferenceManager;
 
@@ -26,11 +25,9 @@ import com.kosherjava.zmanim.util.GeoLocation;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Consumer;
 
-public class ZmanimNotifications extends BroadcastReceiver implements Consumer<Location> {
+public class ZmanimNotifications extends BroadcastReceiver {
 
     private SharedPreferences mSharedPreferences;
     private SharedPreferences mSettingsPreferences;
@@ -38,14 +35,13 @@ public class ZmanimNotifications extends BroadcastReceiver implements Consumer<L
     private Context context;
     private PendingResult mPendingResult;
     private final AtomicBoolean mFinished = new AtomicBoolean();
-    private final AtomicBoolean mGotLocation = new AtomicBoolean();
-    private boolean mWaitingForLocation;
 
     @Override
     public void onReceive(Context context, Intent intent) {
         mPendingResult = goAsync();
 
         new Thread(() -> {
+            boolean waiting = false;
             try {
                 this.context = context;
                 mSharedPreferences = context.getSharedPreferences(SHARED_PREF, MODE_PRIVATE);
@@ -55,39 +51,12 @@ public class ZmanimNotifications extends BroadcastReceiver implements Consumer<L
                 if (mSharedPreferences.getBoolean("isSetup", false) &&
                         mSettingsPreferences.getBoolean("zmanim_notifications", true)) {
 
-                    ROZmanimCalendar zmanimCalendar = getROZmanimCalendar();
-
-                    if (!zmanimCalendar.getGeoLocation().equals(new GeoLocation())) {// if equal, we will get the user's location in the accept method
-                        JewishDateInfo jDateInfo = new JewishDateInfo(mSharedPreferences.getBoolean("inIsrael", false));
-
-
-                        String candles = mSettingsPreferences.getString("CandleLightingOffset", "20");
-
-                        zmanimCalendar.setCandleLightingOffset(Utils.parseDoubleOrDefault(candles, 20));
-
-                        String shabbat = mSettingsPreferences.getString(
-                                "EndOfShabbatOffset",
-                                mSharedPreferences.getBoolean("inIsrael", false) ? "30" : "40"
-                        );
-
-                        zmanimCalendar.setAteretTorahSunsetOffset(Utils.parseDoubleOrDefault(shabbat, mSharedPreferences.getBoolean("inIsrael", false) ? 30 : 40));
-
-                        if (mSharedPreferences.getBoolean("inIsrael", false) && shabbat.equals("40")) {
-                            zmanimCalendar.setAteretTorahSunsetOffset(30);
-                        }
-
-                        mSharedPreferences.edit()
-                                .putString("locationNameFN", zmanimCalendar.getGeoLocation().getLocationName())
-                                .apply();
-
-                        setAlarms(zmanimCalendar, jDateInfo);
-                    } else {
-                        mWaitingForLocation = true;
-                    }
+                    setRefresh();// before the location, which can take long: if the app is stopped meanwhile, this is still there
+                    ReminderPlace.find(mLocationResolver, false, this::setAlarms, this::finishBroadcast);
+                    waiting = true;
                 }
-
             } finally {
-                if (!mWaitingForLocation) {
+                if (!waiting) {
                     finishBroadcast();
                 }
             }
@@ -100,8 +69,26 @@ public class ZmanimNotifications extends BroadcastReceiver implements Consumer<L
         }
     }
 
-    private ROZmanimCalendar getROZmanimCalendar() {
-        return new ROZmanimCalendar(mLocationResolver.getRealtimeNotificationData(this, false));// we will continue in the accept method
+    private void setAlarms(GeoLocation place) {
+        boolean inIsrael = mSharedPreferences.getBoolean("inIsrael", false);
+        ROZmanimCalendar zmanimCalendar = new ROZmanimCalendar(place);
+        zmanimCalendar.setCandleLightingOffset(Utils.parseDoubleOrDefault(mSettingsPreferences.getString("CandleLightingOffset", "20"), 20));
+        String shabbat = mSettingsPreferences.getString("EndOfShabbatOffset", inIsrael ? "30" : "40");
+        zmanimCalendar.setAteretTorahSunsetOffset(inIsrael && shabbat.equals("40") ? 30 : Utils.parseDoubleOrDefault(shabbat, inIsrael ? 30 : 40));
+        mSharedPreferences.edit().putString("locationNameFN", place.getLocationName()).apply();
+        setAlarms(zmanimCalendar, new JewishDateInfo(inIsrael));
+    }
+
+    /** Has this receiver run again in half an hour. */
+    private void setRefresh() {
+        AlarmManager am = (AlarmManager) context.getSystemService(ALARM_SERVICE);
+        if (am == null) { return; }
+        PendingIntent schedulePendingIntent = PendingIntent.getBroadcast(
+                context.getApplicationContext(),
+                0,
+                new Intent(context, ZmanimNotifications.class),
+                PendingIntent.FLAG_IMMUTABLE);
+        setExactAndAllowWhileIdle(am, System.currentTimeMillis() + 1_800_000, schedulePendingIntent);
     }
 
     /**
@@ -176,13 +163,7 @@ public class ZmanimNotifications extends BroadcastReceiver implements Consumer<L
         }
         mSharedPreferences.edit().putString(ZmanReminders.SCHEDULED, scheduled).apply();
 
-        PendingIntent schedulePendingIntent = PendingIntent.getBroadcast(
-                context.getApplicationContext(),
-                0,
-                new Intent(context, ZmanimNotifications.class),
-                PendingIntent.FLAG_IMMUTABLE);
-
-        setExactAndAllowWhileIdle(am, new Date().getTime() + 1_800_000, schedulePendingIntent);//every half hour
+        setRefresh();
 
         // The alarms above use the weather data already downloaded. When they are stale, download new ones in a job (waiting for
         // them here could cause an ANR); the alarms are set again with them when they arrive (see ZemanehYosefApplication).
@@ -196,46 +177,6 @@ public class ZmanimNotifications extends BroadcastReceiver implements Consumer<L
         c.setLocalDate(c.getLocalDate().plusDays(1));
         if (haNetzMissing) {
             VisibleSunriseJob.schedule(context, c.getGeoLocation());
-        }
-    }
-
-    @Override
-    public void accept(Location location) {
-        if (!mGotLocation.compareAndSet(false, true)) {
-            return;
-        }
-        if (location != null) {
-            mLocationResolver.getFullLocationName(location.getLatitude(), location.getLongitude(), false, locationName ->
-                    mLocationResolver.resolveElevation(() -> {
-                ROZmanimCalendar zmanimCalendar = new ROZmanimCalendar(new GeoLocation(
-                        locationName,
-                        location.getLatitude(),
-                        location.getLongitude(),
-                        mLocationResolver.getElevation(),
-                        mLocationResolver.getZoneID()));
-                String candles = mSettingsPreferences.getString("CandleLightingOffset", "20");
-                zmanimCalendar.setCandleLightingOffset(Utils.parseDoubleOrDefault(candles, 20));
-                String shabbat = mSettingsPreferences.getString("EndOfShabbatOffset", mSharedPreferences.getBoolean("inIsrael", false) ? "30" : "40");
-                zmanimCalendar.setAteretTorahSunsetOffset(Utils.parseDoubleOrDefault(shabbat, mSharedPreferences.getBoolean("inIsrael", false) ? 30 : 40));
-                if (mSharedPreferences.getBoolean("inIsrael", false) && shabbat.equals("40")) {
-                    zmanimCalendar.setAteretTorahSunsetOffset(30);
-                }
-                mSharedPreferences.edit().putString("locationNameFN", zmanimCalendar.getGeoLocation().getLocationName()).apply();
-                setAlarms(zmanimCalendar, new JewishDateInfo(mSharedPreferences.getBoolean("inIsrael", false)));
-                finishBroadcast();
-            }));
-        } else {
-            ROZmanimCalendar zmanimCalendar = new ROZmanimCalendar(mLocationResolver.getLastKnownGeoLocation());
-            String candles = mSettingsPreferences.getString("CandleLightingOffset", "20");
-            zmanimCalendar.setCandleLightingOffset(Utils.parseDoubleOrDefault(candles, 20));
-            String shabbat = mSettingsPreferences.getString("EndOfShabbatOffset", mSharedPreferences.getBoolean("inIsrael", false) ? "30" : "40");
-            zmanimCalendar.setAteretTorahSunsetOffset(Utils.parseDoubleOrDefault(shabbat, mSharedPreferences.getBoolean("inIsrael", false) ? 30 : 40));
-            if (mSharedPreferences.getBoolean("inIsrael", false) && shabbat.equals("40")) {
-                zmanimCalendar.setAteretTorahSunsetOffset(30);
-            }
-            mSharedPreferences.edit().putString("locationNameFN", zmanimCalendar.getGeoLocation().getLocationName()).apply();
-            setAlarms(zmanimCalendar, new JewishDateInfo(mSharedPreferences.getBoolean("inIsrael", false)));
-            finishBroadcast();
         }
     }
 }

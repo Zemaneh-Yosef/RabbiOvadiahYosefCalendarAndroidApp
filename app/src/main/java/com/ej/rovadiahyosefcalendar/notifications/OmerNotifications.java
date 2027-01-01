@@ -16,7 +16,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.drawable.Icon;
-import android.location.Location;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
@@ -39,16 +38,14 @@ import com.kosherjava.zmanim.util.GeoLocation;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Consumer;
 
-public class OmerNotifications extends BroadcastReceiver implements Consumer<Location> {
+public class OmerNotifications extends BroadcastReceiver {
 
     private LocationResolver mLocationResolver;
     private SharedPreferences mSharedPreferences;
     private Context context;
     private PendingResult mPendingResult;
     private final AtomicBoolean mFinished = new AtomicBoolean();
-    private final AtomicBoolean mGotLocation = new AtomicBoolean();
     private static volatile boolean channelCreated = false;
     private static final String PREF_HALEVANA_DONE_MONTH = "birkatHalevanaDoneMonth";
     private static final String PREF_HALEVANA_LAST_NIGHT = "birkatHalevanaLastNotified";
@@ -72,14 +69,10 @@ public class OmerNotifications extends BroadcastReceiver implements Consumer<Loc
         JewishDateInfo jewishDateInfo = new JewishDateInfo(mSharedPreferences.getBoolean("inIsrael", false));
         mLocationResolver = new LocationResolver(context, null);
         if (mSharedPreferences.getBoolean("isSetup", false)) {
-            ROZmanimCalendar c = getROZmanimCalendar();
-            if (!c.getGeoLocation().equals(new GeoLocation())) {
-                if (BuildConfig.DEBUG) {
-                    mSharedPreferences.edit().putString("debugNotifs", mSharedPreferences.getString("debugNotifs", "") + "Omer notifications init called with a saved location/zipcode" + "\n\n").apply();
-                }
-                init(jewishDateInfo, c);
-                finishBroadcast();
-            }
+            // in case the app is stopped while it waits for the location; set to the exact time after that
+            NotificationUtils.setExactAndAllowWhileIdle((AlarmManager) context.getSystemService(ALARM_SERVICE), System.currentTimeMillis() + 86_400_000,
+                    PendingIntent.getBroadcast(context.getApplicationContext(), 0, new Intent(context.getApplicationContext(), OmerNotifications.class), PendingIntent.FLAG_IMMUTABLE));
+            ReminderPlace.find(mLocationResolver, false, place -> init(jewishDateInfo, new ROZmanimCalendar(place)), this::finishBroadcast);
         } else {
             finishBroadcast();
         }
@@ -324,10 +317,6 @@ public class OmerNotifications extends BroadcastReceiver implements Consumer<Loc
         context.getSystemService(NotificationManager.class).cancel(53);
     }
 
-    private ROZmanimCalendar getROZmanimCalendar() {
-        return new ROZmanimCalendar(mLocationResolver.getRealtimeNotificationData(this, false));// we will continue in the accept method
-    }
-
     private void updateAlarm(ROZmanimCalendar c) {
         AlarmManager am = (AlarmManager) context.getSystemService(ALARM_SERVICE);
         ROZmanimCalendar tomorrow = c.getCopy();
@@ -348,37 +337,6 @@ public class OmerNotifications extends BroadcastReceiver implements Consumer<Loc
         NotificationUtils.setExactAndAllowWhileIdle(am, tzeit.toEpochMilli(), omerPendingIntent);
         if (BuildConfig.DEBUG) {
             mSharedPreferences.edit().putString("debugNotifs", mSharedPreferences.getString("debugNotifs", "") + "Omer notifications alarm was updated to: " + tzeit + "\n\n").apply();
-        }
-    }
-
-    @Override
-    public void accept(Location location) {
-        if (!mGotLocation.compareAndSet(false, true)) {
-            return;
-        }
-        if (BuildConfig.DEBUG) {
-            mSharedPreferences.edit().putString("debugNotifs", mSharedPreferences.getString("debugNotifs", "") + "got a location object in OmerNotifications" + "\n\n").apply();
-        }
-        if (location != null) {
-            if (BuildConfig.DEBUG) {
-                mSharedPreferences.edit().putString("debugNotifs", mSharedPreferences.getString("debugNotifs", "") + "location object in OmerNotifications was not null" + "\n\n").apply();
-            }
-            String locationName = mLocationResolver.getLocationAsName(location.getLatitude(), location.getLongitude());
-            mLocationResolver.resolveElevation(() -> {
-                init(new JewishDateInfo(mSharedPreferences.getBoolean("inIsrael", false)), new ROZmanimCalendar(new GeoLocation(
-                        locationName,
-                        location.getLatitude(),
-                        location.getLongitude(),
-                        mLocationResolver.getElevation(),
-                        mLocationResolver.getZoneID())));
-                finishBroadcast();
-            });
-        } else {
-            if (BuildConfig.DEBUG) {
-                mSharedPreferences.edit().putString("debugNotifs", mSharedPreferences.getString("debugNotifs", "") + "location object in OmerNotifications WAS null" + "\n\n").apply();
-            }
-            init(new JewishDateInfo(mSharedPreferences.getBoolean("inIsrael", false)), new ROZmanimCalendar(mLocationResolver.getLastKnownGeoLocation()));
-            finishBroadcast();
         }
     }
 }
