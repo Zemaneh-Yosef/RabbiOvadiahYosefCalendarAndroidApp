@@ -38,10 +38,9 @@ public class BootNotifications extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        String action = intent.getAction();
-        if (Intent.ACTION_BOOT_COMPLETED.equals(action) || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
+        SharedPreferences mSharedPreferences = context.getSharedPreferences(SHARED_PREF, MODE_PRIVATE);
+        if (ReminderClock.needsReminders(intent.getAction(), mSharedPreferences)) {
             mPendingResult = goAsync();
-            SharedPreferences mSharedPreferences = context.getSharedPreferences(SHARED_PREF, MODE_PRIVATE);
             LocationResolver mLocationResolver = new LocationResolver(context, null);
             if (!mSharedPreferences.getBoolean("isSetup", false)) {
                 finishBroadcast();

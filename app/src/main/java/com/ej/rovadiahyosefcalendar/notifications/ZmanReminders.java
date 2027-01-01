@@ -9,6 +9,8 @@ final class ZmanReminders {
 
     static final String NOTIFIED = "notifiedZmanim";
     static final String SCHEDULED = "scheduledZmanim";
+    /** More than the hour a reminder can come before its zman, and than the zman can move. */
+    private static final long EARLIEST_MILLI = 2 * 3_600_000L;
     /** Covers driving and new data. After a flight, a zman hours later is notified again. */
     private static final long SAME_ZMAN_MILLI = 30 * 60_000L;
     /** A reminder set for the time of the zman itself is still given if the zman moved to a few minutes ago. */
@@ -39,6 +41,18 @@ final class ZmanReminders {
             }
         }
         return list.append(zmanKey).append("\t").append(title).append("\t").append(time).append("\t").append(notificationID).toString();
+    }
+
+    /** @return the list without the zmanim that can't have been notified yet: the clock was ahead when they were */
+    static String withoutFuture(String notified, long now) {
+        StringBuilder list = new StringBuilder();
+        for (String line : notified.split("\n")) {
+            String[] zman = line.split("\t");
+            if (zman.length == 4 && Long.parseLong(zman[2]) <= now + EARLIEST_MILLI) {
+                list.append(list.length() == 0 ? "" : "\n").append(line);
+            }
+        }
+        return list.toString();
     }
 
     /**
