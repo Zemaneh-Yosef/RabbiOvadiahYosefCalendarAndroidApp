@@ -872,6 +872,7 @@ public class LocationResolver {
                     .putLong("steadyFixLat", Double.doubleToRawLongBits(location.getLatitude()))
                     .putLong("steadyFixLong", Double.doubleToRawLongBits(location.getLongitude()))
                     .putFloat("steadyFixAccuracy", location.getAccuracy())
+                    .remove("steadyFixName")
                     .apply();
             return location;
         }
@@ -890,6 +891,37 @@ public class LocationResolver {
                 mElevation,
                 ZoneId.systemDefault()
         );
+    }
+
+    /** Keeps the name of the last GPS / network fix, for {@link #getLastFixGeoLocation}. Nothing is kept if the phone moved on since. */
+    public void rememberFixName(Location fix, String name) {
+        synchronized (LocationResolver.class) {
+            if (Double.longBitsToDouble(mSharedPreferences.getLong("steadyFixLat", 0)) == fix.getLatitude()
+                    && Double.longBitsToDouble(mSharedPreferences.getLong("steadyFixLong", 0)) == fix.getLongitude()) {
+                mSharedPreferences.edit().putString("steadyFixName", name).apply();
+            }
+        }
+    }
+
+    /**
+     * @return where the phone was at the last GPS / network fix, also one made in the background. {@link #getLastKnownGeoLocation} is
+     * where it was when the app was last open, which may be another city.
+     */
+    public @NonNull GeoLocation getLastFixGeoLocation() {
+        long lat, lon;
+        String name;
+        synchronized (LocationResolver.class) {
+            lat = mSharedPreferences.getLong("steadyFixLat", 0);
+            lon = mSharedPreferences.getLong("steadyFixLong", 0);
+            name = mSharedPreferences.getString("steadyFixName", "");
+        }
+        if (!mSharedPreferences.contains("steadyFixLat") || (name.isEmpty()
+                && lat == mSharedPreferences.getLong("Lat", 0) && lon == mSharedPreferences.getLong("Long", 0))) {
+            return getLastKnownGeoLocation();
+        }
+        double elevation = ElevationSetting.isEnabled(mContext) && !name.isEmpty()
+                ? Utils.parseDoubleOrDefault(mSharedPreferences.getString("elevation" + name, "0"), 0) : 0;
+        return new GeoLocation(name, Double.longBitsToDouble(lat), Double.longBitsToDouble(lon), elevation, ZoneId.systemDefault());
     }
 
     public void resolveElevation(Runnable codeToRunAfter) {

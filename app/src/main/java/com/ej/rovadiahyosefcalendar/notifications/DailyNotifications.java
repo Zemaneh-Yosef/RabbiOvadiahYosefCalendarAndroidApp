@@ -15,7 +15,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.drawable.Icon;
-import android.location.Location;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
@@ -35,16 +34,14 @@ import com.kosherjava.zmanim.util.GeoLocation;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Consumer;
 
-public class DailyNotifications extends BroadcastReceiver implements Consumer<Location> {
+public class DailyNotifications extends BroadcastReceiver {
 
     private LocationResolver mLocationResolver;
     private SharedPreferences mSharedPreferences;
     private Context context;
     private PendingResult mPendingResult;
     private final AtomicBoolean mFinished = new AtomicBoolean();
-    private final AtomicBoolean mGotLocation = new AtomicBoolean();
     private static volatile boolean channelCreated = false;
 
     @Override
@@ -58,14 +55,10 @@ public class DailyNotifications extends BroadcastReceiver implements Consumer<Lo
         JewishDateInfo jewishDateInfo = new JewishDateInfo(mSharedPreferences.getBoolean("inIsrael",false));
         mLocationResolver = new LocationResolver(context, null);
         if (mSharedPreferences.getBoolean("isSetup",false)) {
-            ROZmanimCalendar calendar = getROZmanimCalendar();
-            if (!calendar.getGeoLocation().equals(new GeoLocation())) {
-                if (BuildConfig.DEBUG) {
-                    mSharedPreferences.edit().putString("debugNotifs", mSharedPreferences.getString("debugNotifs", "") + "Daily notifications init called with a saved location/zipcode" + "\n\n").apply();
-                }
-                init(jewishDateInfo, calendar);
-                finishBroadcast();
-            }
+            // in case the app is stopped while it waits for the location; set to the exact time after that
+            NotificationUtils.setExactAndAllowWhileIdle((AlarmManager) context.getSystemService(ALARM_SERVICE), System.currentTimeMillis() + 86_400_000,
+                    PendingIntent.getBroadcast(context.getApplicationContext(), 0, new Intent(context.getApplicationContext(), DailyNotifications.class), PendingIntent.FLAG_IMMUTABLE));
+            ReminderPlace.find(mLocationResolver, true, place -> init(jewishDateInfo, new ROZmanimCalendar(place)), this::finishBroadcast);
         } else {
             finishBroadcast();
         }
@@ -185,10 +178,6 @@ public class DailyNotifications extends BroadcastReceiver implements Consumer<Lo
         }
     }
 
-    private ROZmanimCalendar getROZmanimCalendar() {
-        return new ROZmanimCalendar(mLocationResolver.getRealtimeNotificationData(this, false));// we will continue in the accept method
-    }
-
     /**
      * This method makes sure to only create the channel once per process to avoid unneeded computation.
      * @param context the context
@@ -242,37 +231,6 @@ public class DailyNotifications extends BroadcastReceiver implements Consumer<Lo
         NotificationUtils.setExactAndAllowWhileIdle(am, sunrise.toEpochMilli(), dailyPendingIntent);
         if (BuildConfig.DEBUG) {
             mSharedPreferences.edit().putString("debugNotifs", mSharedPreferences.getString("debugNotifs", "") + "Daily notifications alarm was updated to: " + sunrise.toEpochMilli() + "\n\n").apply();
-        }
-    }
-
-    @Override
-    public void accept(Location location) {
-        if (!mGotLocation.compareAndSet(false, true)) {
-            return;
-        }
-        if (BuildConfig.DEBUG) {
-            mSharedPreferences.edit().putString("debugNotifs", mSharedPreferences.getString("debugNotifs", "") + "got a location object in DailyNotifications" + "\n\n").apply();
-        }
-        if (location != null) {
-            if (BuildConfig.DEBUG) {
-                mSharedPreferences.edit().putString("debugNotifs", mSharedPreferences.getString("debugNotifs", "") + "location object in DailyNotifications was not null" + "\n\n").apply();
-            }
-            String locationName = mLocationResolver.getLocationAsName(location.getLatitude(), location.getLongitude());
-            mLocationResolver.resolveElevation(() -> {
-                init(new JewishDateInfo(mSharedPreferences.getBoolean("inIsrael", false)), new ROZmanimCalendar(new GeoLocation(
-                        locationName,
-                        location.getLatitude(),
-                        location.getLongitude(),
-                        mLocationResolver.getElevation(),
-                        mLocationResolver.getZoneID())));
-                finishBroadcast();
-            });
-        } else {
-            if (BuildConfig.DEBUG) {
-                mSharedPreferences.edit().putString("debugNotifs", mSharedPreferences.getString("debugNotifs", "") + "location object in DailyNotifications WAS null" + "\n\n").apply();
-            }
-            init(new JewishDateInfo(mSharedPreferences.getBoolean("inIsrael", false)), new ROZmanimCalendar(mLocationResolver.getLastKnownGeoLocation()));
-            finishBroadcast();
         }
     }
 }
