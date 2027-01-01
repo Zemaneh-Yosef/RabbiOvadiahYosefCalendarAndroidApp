@@ -88,7 +88,7 @@ internal class TileMaintenance(private val root: File, private val executor: Exe
             val retired = synchronized(this) {
                 if (users != 0 || version != keep) return
                 if (folder.name.startsWith(".retired-")) folder else {
-                    val dest = File(server, ".retired-" + System.nanoTime())
+                    val dest = File(server, ".retired-" + java.util.UUID.randomUUID())
                     if (!folder.renameTo(dest)) throw java.io.IOException()
                     dest
                 }
