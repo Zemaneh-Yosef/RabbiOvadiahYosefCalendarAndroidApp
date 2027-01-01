@@ -238,11 +238,11 @@ open class MainTileService : TileService() {
             sUserIsOffline = true
             elevation =
                 sharedPref.getString("elevation" + sharedPref.getString("name", ""), "0")
-                    ?.toDouble() ?: 0.0 //lastKnownLocation
+                    ?.toDoubleOrNull() ?: 0.0 //lastKnownLocation
         } else { //user is online, get the elevation from the shared preferences for the current location
             elevation =
                 sharedPref.getString("elevation${mROZmanimCalendar.geoLocation.locationName}", "0")
-                    ?.toDouble()
+                    ?.toDoubleOrNull()
                     ?: 0.0 //get the last value of the current location or 0 if it doesn't exist
         }
         if (!sUserIsOffline && sharedPref.getBoolean(
@@ -252,7 +252,7 @@ open class MainTileService : TileService() {
         ) { //update if the user is online and the elevation setting is enabled
             elevation =
                 sharedPref.getString("elevation${mROZmanimCalendar.geoLocation.locationName}", "0")
-                    ?.toDouble() ?: 0.0
+                    ?.toDoubleOrNull() ?: 0.0
         }
         if (!sharedPref.getBoolean(
                 "useGroundAndHorizonElevation",

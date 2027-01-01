@@ -33,13 +33,14 @@ import com.ej.rovadiahyosefcalendar.activities.MainFragmentManagerActivity;
 import com.kosherjava.zmanim.util.GeoLocation;
 
 import java.io.IOException;
+import java.time.DateTimeException;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -439,22 +440,18 @@ public class LocationResolver {
      * @param whenKnown runs once the timezone is final: before this method returns, or on another thread if a new zipcode's has to be looked up
      */
     public void setTimeZoneID(@NonNull Runnable whenKnown) {
-        if (mSharedPreferences.getBoolean("useAdvanced", false)) {
-            mTimeZone = ZoneId.of(mSharedPreferences.getString("advancedTimezone", TimeZone.getDefault().getID()));
-        } else if (mSharedPreferences.getBoolean("useLocation1", false)) {
-            mTimeZone = ZoneId.of(mSharedPreferences.getString("location1Timezone", TimeZone.getDefault().getID()));
-        } else if (mSharedPreferences.getBoolean("useLocation2", false)) {
-            mTimeZone = ZoneId.of(mSharedPreferences.getString("location2Timezone", TimeZone.getDefault().getID()));
-        } else if (mSharedPreferences.getBoolean("useLocation3", false)) {
-            mTimeZone = ZoneId.of(mSharedPreferences.getString("location3Timezone", TimeZone.getDefault().getID()));
-        } else if (mSharedPreferences.getBoolean("useLocation4", false)) {
-            mTimeZone = ZoneId.of(mSharedPreferences.getString("location4Timezone", TimeZone.getDefault().getID()));
-        } else if (mSharedPreferences.getBoolean("useLocation5", false)) {
-            mTimeZone = ZoneId.of(mSharedPreferences.getString("location5Timezone", TimeZone.getDefault().getID()));
+        String place = savedPlace();
+        if (place != null) {
+            mTimeZone = zoneOrNull(mSharedPreferences.getString(place + "Timezone", null));
+            if (mTimeZone == null) {
+                findZoneOfSavedPlace(place, whenKnown);
+                return;
+            }
         } else {
             if (mSharedPreferences.getBoolean("useZipcode", false)) {
-                if (!mSharedPreferences.getString("savedZipcodeTimezone" + mSharedPreferences.getString("Zipcode", ""), "").isEmpty()) {
-                    mTimeZone = ZoneId.of(mSharedPreferences.getString("savedZipcodeTimezone" + mSharedPreferences.getString("Zipcode", ""), TimeZone.getDefault().getID()));
+                ZoneId saved = zoneOrNull(mSharedPreferences.getString("savedZipcodeTimezone" + mSharedPreferences.getString("Zipcode", ""), null));
+                if (saved != null) {
+                    mTimeZone = saved;
                     sCurrentTimeZoneID = mTimeZone.getId();
                 } else {// we never set a timezone for this zipcode before
                     double latitude = sLatitude != 0.0 && sLongitude != 0.0 ? sLatitude : mLatitude;
@@ -484,6 +481,59 @@ public class LocationResolver {
         mTimeZone = withoutGazaZones(mTimeZone);
         sCurrentTimeZoneID = mTimeZone.getId();
         whenKnown.run();
+    }
+
+    /** @return what the keys of the saved place in use start with, or null if it is the device's location or a zipcode */
+    @Nullable
+    private String savedPlace() {
+        if (mSharedPreferences.getBoolean("useAdvanced", false)) {
+            return "advanced";
+        }
+        for (int i = 1; i <= 5; i++) {
+            if (mSharedPreferences.getBoolean("useLocation" + i, false)) {
+                return "location" + i;
+            }
+        }
+        return null;
+    }
+
+    private double[] coordinatesOf(String place) {
+        if (place.equals("advanced")) {
+            return new double[]{Utils.parseDoubleOrDefault(mSharedPreferences.getString("advancedLat", "0"), 0),
+                    Utils.parseDoubleOrDefault(mSharedPreferences.getString("advancedLong", "0"), 0)};
+        }
+        return new double[]{Double.longBitsToDouble(mSharedPreferences.getLong(place + "Lat", 0)),
+                Double.longBitsToDouble(mSharedPreferences.getLong(place + "Long", 0))};
+    }
+
+    /**
+     * For a place without a (valid) timezone: those saved before the app kept it have none, or an empty one once they moved down the list.
+     * The device's is used until the place's own is found, which is then saved.
+     */
+    private void findZoneOfSavedPlace(String place, Runnable whenKnown) {
+        double[] coordinates = coordinatesOf(place);
+        mTimeZone = withoutGazaZones(ZoneId.systemDefault());
+        sCurrentTimeZoneID = mTimeZone.getId();
+        TimeZoneLookup.find(coordinates[0], coordinates[1], zones -> {
+            if (zones != null && !zones.isEmpty() && Arrays.equals(coordinates, coordinatesOf(place))) {// not if the list moved meanwhile
+                ZoneId zone = chooseTimeZone(zones);
+                mSharedPreferences.edit().putString(place + "Timezone", zone.getId()).apply();
+                if (place.equals(savedPlace())) {
+                    mTimeZone = zone;
+                    sCurrentTimeZoneID = zone.getId();
+                }
+            }
+            whenKnown.run();
+        });
+    }
+
+    @Nullable
+    static ZoneId zoneOrNull(@Nullable String id) {
+        try {
+            return id == null ? null : ZoneId.of(id);
+        } catch (DateTimeException e) {
+            return null;
+        }
     }
 
     /**

@@ -17,7 +17,6 @@ import android.content.SharedPreferences;
 import com.kosherjava.zmanim.util.GeoLocation;
 
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -97,10 +96,10 @@ public class ZmanimNotifications extends BroadcastReceiver {
         }
         return new ROZmanimCalendar(new GeoLocation(
                 mSharedPreferences.getString("currentLN", ""),
-                Double.parseDouble(mSharedPreferences.getString("currentLat", "0")),
-                Double.parseDouble(mSharedPreferences.getString("currentLong", "0")),
+                Utils.parseDoubleOrDefault(mSharedPreferences.getString("currentLat", "0"), 0),
+                Utils.parseDoubleOrDefault(mSharedPreferences.getString("currentLong", "0"), 0),
                 getLastKnownElevation(mSharedPreferences.getString("currentLN", "")),
-                ZoneId.of(mSharedPreferences.getString("currentTimezone", ZoneId.systemDefault().getId()))), mSharedPreferences);
+                Utils.zoneOrDefault(mSharedPreferences.getString("currentTimezone", null))), mSharedPreferences);
     }
 
     private double getLastKnownElevation(String locationName) {
@@ -108,7 +107,7 @@ public class ZmanimNotifications extends BroadcastReceiver {
         if (!mSharedPreferences.getBoolean("useGroundAndHorizonElevation", true)) {//if the user has disabled the elevation setting, set the elevation to 0
             elevation = 0;
         } else {
-            elevation = Double.parseDouble(mSharedPreferences.getString("elevation" + locationName, "0"));//lastKnownLocation
+            elevation = Utils.parseDoubleOrDefault(mSharedPreferences.getString("elevation" + locationName, "0"), 0);//lastKnownLocation
         }
         return Math.max(elevation, 0);//GeoLocation.setElevation rejects negative values
     }
