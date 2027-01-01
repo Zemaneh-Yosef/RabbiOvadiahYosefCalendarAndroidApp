@@ -39,6 +39,7 @@ public class ZmanimNotifications extends BroadcastReceiver {
             try {
                 this.context = context;
                 mSharedPreferences = context.getSharedPreferences(SHARED_PREF, MODE_PRIVATE);
+                ReminderClock.remember(mSharedPreferences);
 
                 if (mSharedPreferences.getBoolean("isSetup", false) &&
                         mSharedPreferences.getBoolean("zmanim_notifications", true)) {

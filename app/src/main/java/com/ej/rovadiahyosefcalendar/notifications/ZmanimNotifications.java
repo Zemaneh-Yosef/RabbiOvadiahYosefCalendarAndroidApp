@@ -49,6 +49,7 @@ public class ZmanimNotifications extends BroadcastReceiver implements Consumer<L
             try {
                 this.context = context;
                 mSharedPreferences = context.getSharedPreferences(SHARED_PREF, MODE_PRIVATE);
+                ReminderClock.remember(mSharedPreferences);
                 mSettingsPreferences = PreferenceManager.getDefaultSharedPreferences(context);
                 mLocationResolver = new LocationResolver(context, null);
 
