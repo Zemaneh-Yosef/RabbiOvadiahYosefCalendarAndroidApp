@@ -51,15 +51,15 @@ abstract class BaseZmanComplicationService : SuspendingTimelineComplicationDataS
             sharedPref.getBoolean("SetElevationToLastKnownLocation", false)) {
             sUserIsOffline = true
             elevation = sharedPref.getString("elevation" + sharedPref.getString("name", ""), "0")
-                ?.toDouble() ?: 0.0
+                ?.toDoubleOrNull() ?: 0.0
         } else {
             elevation = sharedPref.getString("elevation${mROZmanimCalendar.geoLocation.locationName}", "0")
-                ?.toDouble() ?: 0.0
+                ?.toDoubleOrNull() ?: 0.0
         }
         if (!sUserIsOffline && sharedPref.getBoolean("useGroundAndHorizonElevation", true) &&
             !sharedPref.getBoolean("LuachAmudeiHoraah", false)) {
             elevation = sharedPref.getString("elevation${mROZmanimCalendar.geoLocation.locationName}", "0")
-                ?.toDouble() ?: 0.0
+                ?.toDoubleOrNull() ?: 0.0
         }
         if (!sharedPref.getBoolean("useGroundAndHorizonElevation", true)) elevation = 0.0
         mROZmanimCalendar.geoLocation.elevation = elevation.coerceAtLeast(0.0) //GeoLocation.setElevation rejects negative values

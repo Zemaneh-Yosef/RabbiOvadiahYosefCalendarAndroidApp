@@ -16,7 +16,6 @@ import com.EJ.ROvadiahYosefCalendar.presentation.MainActivity;
 import com.kosherjava.zmanim.util.GeoLocation;
 
 import java.io.IOException;
-import java.time.ZoneId;
 import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
@@ -47,13 +46,8 @@ public class LocationResolver {
     public void acquireLatitudeAndLongitude() {
         if (mSharedPreferences.getBoolean("useAdvanced", false)) {
             sCurrentLocationName = mSharedPreferences.getString("advancedLN", "");
-            try {
-                sLatitude = Double.parseDouble(mSharedPreferences.getString("advancedLat", "0.0"));
-                sLongitude = Double.parseDouble(mSharedPreferences.getString("advancedLong", "0.0"));
-            } catch (NumberFormatException e) {
-                sLatitude = 0.0;
-                sLongitude = 0.0;
-            }
+            sLatitude = Utils.parseDoubleOrDefault(mSharedPreferences.getString("advancedLat", "0.0"), 0);
+            sLongitude = Utils.parseDoubleOrDefault(mSharedPreferences.getString("advancedLong", "0.0"), 0);
             sCurrentTimeZoneID = mSharedPreferences.getString("advancedTimezone", TimeZone.getDefault().getID());
         } else if (mSharedPreferences.getBoolean("useLocation1", false)) {
             sCurrentLocationName = mSharedPreferences.getString("location1", "");
@@ -85,8 +79,8 @@ public class LocationResolver {
         } else {
             //TODO when wear os apps have a bare minimum requirement of API 30 and above, look into replacing this with actually getting the watch's location
             sCurrentLocationName = mSharedPreferences.getString("currentLN", "");
-            sLatitude = Double.parseDouble(mSharedPreferences.getString("currentLat", "0.0"));
-            sLongitude = Double.parseDouble(mSharedPreferences.getString("currentLong", "0.0"));
+            sLatitude = Utils.parseDoubleOrDefault(mSharedPreferences.getString("currentLat", "0.0"), 0);
+            sLongitude = Utils.parseDoubleOrDefault(mSharedPreferences.getString("currentLong", "0.0"), 0);
             sCurrentTimeZoneID = mSharedPreferences.getString("currentTimezone", TimeZone.getDefault().getID());
             if (DeviceLocation.inUse(mSharedPreferences)) {// the watch is a few km from the phone: its own place
                 sCurrentLocationName = DeviceLocation.name(mSharedPreferences);
@@ -249,6 +243,7 @@ public class LocationResolver {
      * If the latitude and longitude are not known, it will use the default timezone ID.
      */
     public void setTimeZoneID() {
+        sCurrentTimeZoneID = Utils.zoneOrDefault(sCurrentTimeZoneID).getId();
         if (mSharedPreferences.getBoolean("useAdvanced", false) ||
                 mSharedPreferences.getBoolean("useLocation1", false) ||
                 mSharedPreferences.getBoolean("useLocation2", false) ||
@@ -258,7 +253,7 @@ public class LocationResolver {
             return;
         }
         if (mSharedPreferences.getBoolean("useZipcode", false)) {
-            sCurrentTimeZoneID = mSharedPreferences.getString("currentTimezone", TimeZone.getDefault().getID());
+            sCurrentTimeZoneID = Utils.zoneOrDefault(mSharedPreferences.getString("currentTimezone", null)).getId();
         } else {
             sCurrentTimeZoneID = TimeZone.getDefault().getID();
         }
@@ -275,8 +270,8 @@ public class LocationResolver {
 
         if (mSharedPreferences.getBoolean("useAdvanced", false)) {
             locationName = mSharedPreferences.getString("advancedLN", "");
-            lat = Double.parseDouble(mSharedPreferences.getString("advancedLat", "0"));
-            longitude = Double.parseDouble(mSharedPreferences.getString("advancedLong", "0"));
+            lat = Utils.parseDoubleOrDefault(mSharedPreferences.getString("advancedLat", "0"), 0);
+            longitude = Utils.parseDoubleOrDefault(mSharedPreferences.getString("advancedLong", "0"), 0);
             timeZone = mSharedPreferences.getString("advancedTimezone", TimeZone.getDefault().getID());
         } else if (mSharedPreferences.getBoolean("useLocation1", false)) {
             locationName = mSharedPreferences.getString("location1", "");
@@ -315,8 +310,8 @@ public class LocationResolver {
         } else {
             //TODO when wear os apps have a bare minimum requirement of API 30 and above, look into replacing this with actually getting the watch's location
             locationName = mSharedPreferences.getString("currentLN", "");
-            lat = Double.parseDouble(mSharedPreferences.getString("currentLat", "0"));
-            longitude = Double.parseDouble(mSharedPreferences.getString("currentLong", "0"));
+            lat = Utils.parseDoubleOrDefault(mSharedPreferences.getString("currentLat", "0"), 0);
+            longitude = Utils.parseDoubleOrDefault(mSharedPreferences.getString("currentLong", "0"), 0);
             timeZone = mSharedPreferences.getString("currentTimezone", TimeZone.getDefault().getID());
             if (DeviceLocation.inUse(mSharedPreferences)) {// the watch is a few km from the phone: its own place
                 locationName = DeviceLocation.name(mSharedPreferences);
@@ -325,7 +320,7 @@ public class LocationResolver {
                 timeZone = DeviceLocation.timeZone(mSharedPreferences);
             }
         }
-        return new GeoLocation(locationName, lat, longitude, ZoneId.of(timeZone
+        return new GeoLocation(locationName, lat, longitude, Utils.zoneOrDefault(timeZone
                 .replace("Asia/Gaza", "Asia/Jerusalem")
                 .replace("Asia/Hebron", "Asia/Jerusalem")
         ));

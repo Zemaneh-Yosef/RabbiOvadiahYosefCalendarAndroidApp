@@ -17,13 +17,22 @@ final class ZmanReminders {
 
     private ZmanReminders() {}
 
+    /** @return the time and notification ID of a saved line, or null if it is damaged: only that zman is lost */
+    private static long[] times(String[] zman) {
+        try {
+            return zman.length == 4 ? new long[]{Long.parseLong(zman[2]), Long.parseLong(zman[3])} : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     /** @return the time and notification ID saved for this zman, or null if it isn't in the list */
     static long[] find(String saved, String zmanKey, String title, long time) {
         for (String line : saved.split("\n")) {
             String[] zman = line.split("\t");
-            if (zman.length == 4 && zman[0].equals(zmanKey) && zman[1].equals(title)
-                    && Math.abs(Long.parseLong(zman[2]) - time) <= SAME_ZMAN_MILLI) {
-                return new long[]{Long.parseLong(zman[2]), Long.parseLong(zman[3])};
+            long[] times = times(zman);
+            if (times != null && zman[0].equals(zmanKey) && zman[1].equals(title) && Math.abs(times[0] - time) <= SAME_ZMAN_MILLI) {
+                return times;
             }
         }
         return null;
@@ -33,8 +42,8 @@ final class ZmanReminders {
     static String save(String saved, String zmanKey, String title, long time, long notificationID) {
         StringBuilder list = new StringBuilder();
         for (String line : saved.split("\n")) {
-            String[] zman = line.split("\t");
-            if (zman.length == 4 && Long.parseLong(zman[2]) > time - KEEP_MILLI && find(line, zmanKey, title, time) == null) {
+            long[] times = times(line.split("\t"));
+            if (times != null && times[0] > time - KEEP_MILLI && find(line, zmanKey, title, time) == null) {
                 list.append(line).append("\n");
             }
         }

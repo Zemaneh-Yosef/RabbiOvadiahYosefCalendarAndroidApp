@@ -14,6 +14,7 @@ import com.EJ.ROvadiahYosefCalendar.R;
 import com.zemanehyosef.time.ZmanTime;
 
 import java.time.Instant;
+import java.time.DateTimeException;
 import java.time.ZoneId;
 import java.util.Locale;
 
@@ -107,6 +108,15 @@ public class Utils {
      * @param defaultValue the value to return if the string cannot be parsed
      * @return the parsed value, or defaultValue if the string is null, empty or not a number
      */
+    /** @return the saved timezone, or the watch's own if it is missing or damaged */
+    public static ZoneId zoneOrDefault(String id) {
+        try {
+            return ZoneId.of(id);
+        } catch (DateTimeException | NullPointerException e) {
+            return ZoneId.systemDefault();
+        }
+    }
+
     public static double parseDoubleOrDefault(String value, double defaultValue) {
         try {
             return Double.parseDouble(value);

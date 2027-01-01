@@ -616,13 +616,13 @@ class MainActivity : ComponentActivity() {
         ) { //only if the user has enabled the setting to set the elevation to the last known location
             sUserIsOffline = true
             sElevation =
-                sharedPref.getString("elevation" + sharedPref.getString("name", ""), "0")?.toDouble() ?: 0.0 //lastKnownLocation
+                sharedPref.getString("elevation" + sharedPref.getString("name", ""), "0")?.toDoubleOrNull() ?: 0.0 //lastKnownLocation
         } else { //user is online, get the elevation from the shared preferences for the current location
             sElevation =
-                sharedPref.getString("elevation$sCurrentLocationName", "0")?.toDouble() ?: 0.0 //get the last value of the current location or 0 if it doesn't exist
+                sharedPref.getString("elevation$sCurrentLocationName", "0")?.toDoubleOrNull() ?: 0.0 //get the last value of the current location or 0 if it doesn't exist
         }
         if (!sUserIsOffline && sharedPref.getBoolean("useGroundAndHorizonElevation", true) && !sharedPref.getBoolean("LuachAmudeiHoraah", false)) { //update if the user is online and the elevation setting is enabled
-            sElevation = sharedPref.getString("elevation$sCurrentLocationName", "0")?.toDouble() ?: 0.0
+            sElevation = sharedPref.getString("elevation$sCurrentLocationName", "0")?.toDoubleOrNull() ?: 0.0
         }
         if (!sharedPref.getBoolean("useGroundAndHorizonElevation", true)) { //if the user has disabled the elevation setting, set the elevation to 0
             sElevation = 0.0
