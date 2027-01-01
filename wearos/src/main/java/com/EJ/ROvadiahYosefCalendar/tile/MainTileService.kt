@@ -194,7 +194,7 @@ open class MainTileService : TileService() {
     }
 
     /** No zmanim yet (the phone hasn't sent a place): ask to open the app. */
-    private fun MaterialScope.emptyLayout(): LayoutElementBuilders.LayoutElement = primaryLayout(
+    protected fun MaterialScope.emptyLayout(): LayoutElementBuilders.LayoutElement = primaryLayout(
         mainSlot = { text((if (hebrew()) "פתח את האפליקציה בטלפון" else "Open the app on your phone").layoutString, maxLines = 3) },
         bottomSlot = {
             textEdgeButton(onClick = openApp(), modifier = LayoutModifier.contentDescription(if (hebrew()) "פתח" else "Open")) {
@@ -210,10 +210,12 @@ open class MainTileService : TileService() {
             .setVersion(RESOURCES_VERSION)
             .build())
 
+    /** The last zman and the next one; neither when no place is known yet. */
     protected fun getPreviousAndNextZman(context: Context?): Array<ZmanListEntry?> {
         if (context != null) {
             sharedPref = context.getSharedPreferences(MainActivity.SHARED_PREF, MODE_PRIVATE)
         }
+        if (!LocationResolver.hasPlace(sharedPref)) return arrayOf(null, null)
         mROZmanimCalendar = ROZmanimCalendar(LocationResolver.getLastGeoLocation(sharedPref), sharedPref)
         mROZmanimCalendar.candleLightingOffset =
             sharedPref.getString("CandleLightingOffset", "20")?.toDoubleOrNull() ?: 20.0

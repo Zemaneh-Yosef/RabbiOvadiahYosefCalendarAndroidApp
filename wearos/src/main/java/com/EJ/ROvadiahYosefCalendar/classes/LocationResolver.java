@@ -267,6 +267,20 @@ public class LocationResolver {
         }
     }
 
+    /**
+     * Whether these are a place: 0, 0 (what is read when none is stored) means none is known yet. Zmanim must not be shown or
+     * scheduled then, they would be those of a point in the ocean.
+     */
+    public static boolean isPlace(double latitude, double longitude) {
+        return latitude != 0 || longitude != 0;
+    }
+
+    /** Whether there is a place to calculate for: from the phone, or the watch's own. */
+    public static boolean hasPlace(SharedPreferences preferences) {
+        GeoLocation place = getLastGeoLocation(preferences);
+        return isPlace(place.getLatitude(), place.getLongitude());
+    }
+
     public static GeoLocation getLastGeoLocation(SharedPreferences mSharedPreferences) {
         String locationName;
         double lat;

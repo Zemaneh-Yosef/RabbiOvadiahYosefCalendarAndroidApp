@@ -33,12 +33,13 @@ class NextZmanComplicationService : BaseZmanComplicationService() {
     }
 
     override fun getPreviewData(type: ComplicationType): ComplicationData? =
-        getUpcomingZmanim(applicationContext).firstOrNull()?.let { build(it, true) }
+        if (!hasPlace()) noPlaceData(type) else getUpcomingZmanim(applicationContext).firstOrNull()?.let { build(it, true) }
 
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationDataTimeline? {
         if (request.complicationType != ComplicationType.RANGED_VALUE) {
             return null
         }
+        if (!hasPlace()) return noPlaceTimeline(request.complicationType)
         return timelineOf(getUpcomingZmanim(applicationContext), ::build)
     }
 
